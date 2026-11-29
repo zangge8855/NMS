@@ -42,7 +42,7 @@ const CLIENT_ACTIONS = new Set(['add', 'update', 'enable', 'disable', 'delete', 
 const INBOUND_ACTIONS = new Set(['add', 'update', 'enable', 'disable', 'delete', 'resetTraffic', 'syncExistingUsers']);
 const FLOW_PROTOCOLS = new Set(['vless']);
 const UUID_PROTOCOLS = new Set(['vmess', 'vless', 'tuic']);
-const PASSWORD_PROTOCOLS = new Set(['trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'hy2', 'anytls', 'naive', 'socks', 'http', 'mixed']);
+const PASSWORD_PROTOCOLS = new Set(['trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'hy2', 'anytls', 'naive', 'shadowtls', 'snell', 'socks', 'http', 'mixed']);
 const AUTH_PROTOCOLS = new Set(['hysteria', 'hysteria2', 'hy2']);
 const SENSITIVE_BATCH_ACTIONS = new Set(['delete', 'disable']);
 const JOB_ID_PATTERN = '[0-9a-fA-F-]{36}';
@@ -740,8 +740,10 @@ async function executeInboundAction({ action, target, payload, targetIndex }) {
 
         if (action === 'add') {
             const inboundData = normalizeInboundSnapshot(payload || {});
+            const protocolLower = String(inboundData.protocol || '').trim().toLowerCase();
+            const isPortlessProtocol = protocolLower === 'tun' || protocolLower === 'cloudflared';
             if (!inboundData.protocol) throw new Error('Missing protocol');
-            if (!inboundData.port) throw new Error('Missing port');
+            if (!isPortlessProtocol && !inboundData.port) throw new Error('Missing port');
 
             const response = await postAddInboundCompat(client, inboundData);
             const createdInbound = response?.data?.obj && typeof response.data.obj === 'object'

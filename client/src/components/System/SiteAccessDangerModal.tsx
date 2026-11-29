@@ -32,6 +32,15 @@ export default function SiteAccessDangerModal({
                 <div className="modal site-danger-modal" onClick={(event) => event.stopPropagation()}>
                     <div className="modal-header">
                         <h3 className="modal-title">{t('comp.siteAccessDanger.title')}</h3>
+                        <button
+                            type="button"
+                            className="modal-close"
+                            onClick={onClose}
+                            disabled={saving}
+                            aria-label={t('comp.common.close')}
+                        >
+                            ×
+                        </button>
                     </div>
                     <div className="modal-body">
                         <div className="site-danger-copy">

@@ -178,12 +178,13 @@ async function fetchServerLogPayload(serverId: string, options: any = {}, deps: 
             };
         } catch (error) {
             if (!isUnsupportedLogEndpoint(error)) throw error;
+            const isSui = String(server?.panelType || '').trim().toLowerCase() === 'sui';
             return {
                 serverId,
                 source,
                 supported: false,
                 lines: [],
-                warning: '当前 3x-ui 版本不支持 Xray 日志接口',
+                warning: isSui ? '当前 s-ui 版本不支持 sing-box 日志接口' : '当前 3x-ui 版本不支持 Xray 日志接口',
                 sourcePath: `/panel/api/server/xraylogs/${count}`,
             };
         }

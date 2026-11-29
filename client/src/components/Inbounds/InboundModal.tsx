@@ -7,6 +7,7 @@ import { copyToClipboard, getErrorMessage } from '../../utils/format';
 import { useI18n } from '../../contexts/LanguageContext';
 import ModalShell from '../UI/ModalShell';
 import { invalidateServerPanelDataCache } from '../../utils/serverPanelDataCache';
+import { isSuiServer } from '../../utils/panelType';
 import toast from 'react-hot-toast';
 import ProtocolSettingsPanel from './ProtocolSettingsPanel';
 import {
@@ -37,6 +38,29 @@ const PROTOCOL_SCHEMA_FALLBACK = [
     { key: 'http', label: 'HTTP', legacyKeys: [], supports: { transports: [], securities: [] } },
     { key: 'tunnel', label: 'Tunnel', legacyKeys: ['dokodemo-door'], supports: { transports: [], securities: [] } },
     { key: 'tun', label: 'TUN', legacyKeys: [], supports: { transports: [], securities: [] } },
+];
+
+const SUI_STREAM_TRANSPORTS_FALLBACK = ['tcp', 'ws', 'grpc', 'httpupgrade', 'h2', 'quic'];
+const SUI_PROTOCOL_SCHEMA_FALLBACK = [
+    { key: 'vless', label: 'VLESS', legacyKeys: [], supports: { transports: SUI_STREAM_TRANSPORTS_FALLBACK, securities: ['none', 'tls', 'reality'], tlsTransports: SUI_STREAM_TRANSPORTS_FALLBACK, realityTransports: ['tcp', 'grpc', 'h2'] } },
+    { key: 'vmess', label: 'VMess', legacyKeys: [], supports: { transports: SUI_STREAM_TRANSPORTS_FALLBACK, securities: ['none', 'tls'], tlsTransports: SUI_STREAM_TRANSPORTS_FALLBACK } },
+    { key: 'trojan', label: 'Trojan', legacyKeys: [], supports: { transports: SUI_STREAM_TRANSPORTS_FALLBACK, securities: ['none', 'tls', 'reality'], tlsTransports: SUI_STREAM_TRANSPORTS_FALLBACK, realityTransports: ['tcp', 'grpc', 'h2'] } },
+    { key: 'shadowsocks', label: 'Shadowsocks', legacyKeys: [], supports: { transports: [], securities: [] } },
+    { key: 'hysteria2', label: 'Hysteria2', legacyKeys: ['hy2'], supports: { transports: [], securities: ['tls'] } },
+    { key: 'hysteria', label: 'Hysteria (v1)', legacyKeys: [], supports: { transports: [], securities: ['tls'] } },
+    { key: 'tuic', label: 'TUIC', legacyKeys: [], supports: { transports: [], securities: ['tls'] } },
+    { key: 'anytls', label: 'AnyTLS', legacyKeys: [], supports: { transports: [], securities: ['tls'] } },
+    { key: 'naive', label: 'NaiveProxy', legacyKeys: [], supports: { transports: [], securities: ['tls'] } },
+    { key: 'shadowtls', label: 'ShadowTLS', legacyKeys: [], supports: { transports: [], securities: ['none', 'tls'] } },
+    { key: 'snell', label: 'Snell', legacyKeys: [], supports: { transports: [], securities: [] } },
+    { key: 'mixed', label: 'Mixed', legacyKeys: [], supports: { transports: [], securities: [] } },
+    { key: 'socks', label: 'SOCKS', legacyKeys: [], supports: { transports: [], securities: [] } },
+    { key: 'http', label: 'HTTP', legacyKeys: [], supports: { transports: [], securities: ['none', 'tls'] } },
+    { key: 'direct', label: 'Direct', legacyKeys: [], supports: { transports: [], securities: [] } },
+    { key: 'redirect', label: 'Redirect', legacyKeys: [], supports: { transports: [], securities: [] } },
+    { key: 'tproxy', label: 'TProxy', legacyKeys: [], supports: { transports: [], securities: [] } },
+    { key: 'tun', label: 'TUN', legacyKeys: [], supports: { transports: [], securities: [] } },
+    { key: 'cloudflared', label: 'Cloudflared', legacyKeys: [], supports: { transports: [], securities: [] } },
 ];
 const _PROTOCOL_FALLBACK = PROTOCOL_SCHEMA_FALLBACK.map((item) => item.key);
 
@@ -116,7 +140,8 @@ const XHTTP_HTTP_METHOD_OPTIONS = ['', 'POST', 'PUT', 'GET'];
 const XHTTP_SESSION_SEQ_PLACEMENT_OPTIONS = ['', 'path', 'header', 'cookie', 'query'];
 const XHTTP_UPLINK_DATA_PLACEMENT_OPTIONS = ['', 'body', 'header', 'query'];
 
-const STREAM_PROTOCOLS = new Set(['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'tuic', 'masque']);
+const STREAM_PROTOCOLS = new Set(['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'tuic', 'masque', 'anytls', 'naive', 'http', 'shadowtls']);
+const PORTLESS_PROTOCOLS = new Set(['tun', 'cloudflared']);
 // Protocols that only run over QUIC and so need ALPN h3.
 const QUIC_TLS_PROTOCOLS = new Set(['hysteria', 'hysteria2', 'hy2', 'tuic', 'masque']);
 const DEFAULT_MASQUE_PATH = '/.well-known/masque/ip/*/*/';
@@ -556,7 +581,14 @@ export function normalizeStreamForSubmission(rawStream, protocolKey) {
             ? source.realitySettings
             : createDefaultRealitySettings();
     }
-    if (hasKeys(source.finalmask) && Array.isArray(source.finalmask.udp) && source.finalmask.udp.length > 0) {
+    if (
+        hasKeys(source.finalmask)
+        && (
+            (Array.isArray(source.finalmask.udp) && source.finalmask.udp.length > 0)
+            || (Array.isArray(source.finalmask.tcp) && source.finalmask.tcp.length > 0)
+            || hasKeys(source.finalmask.quicParams)
+        )
+    ) {
         normalized.finalmask = source.finalmask;
     }
     if (network === 'hysteria' && hasKeys(source.hysteriaSettings)) {
@@ -747,8 +779,14 @@ export function validateInboundPayload(protocol, port, stream, protocolSchema = 
     const t = typeof translate === 'function'
         ? translate
         : (key) => key;
+    const protocolKey = String(protocol || '').trim().toLowerCase();
+    const isPortless = PORTLESS_PROTOCOLS.has(protocolKey);
     const normalizedPort = Number(port);
-    if (!Number.isInteger(normalizedPort) || normalizedPort <= 0 || normalizedPort > 65535) {
+    if (isPortless) {
+        if (port !== '' && port !== null && port !== undefined && (!Number.isInteger(normalizedPort) || normalizedPort < 0 || normalizedPort > 65535)) {
+            return { ok: false, msg: t('comp.inbounds.validationPortRange') };
+        }
+    } else if (!Number.isInteger(normalizedPort) || normalizedPort <= 0 || normalizedPort > 65535) {
         return { ok: false, msg: t('comp.inbounds.validationPortRange') };
     }
 
@@ -899,6 +937,9 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
     const [loading, setLoading] = useState(false);
     const [isAdvanced, setIsAdvanced] = useState(false);
     const [schemaProtocols, setSchemaProtocols] = useState<any[]>(PROTOCOL_SCHEMA_FALLBACK);
+    const [suiSchemaProtocols, setSuiSchemaProtocols] = useState<any[]>(SUI_PROTOCOL_SCHEMA_FALLBACK);
+    const [suiTlsProfiles, setSuiTlsProfiles] = useState<any[]>([]);
+    const [suiTlsId, setSuiTlsId] = useState<string>('');
 
     // Form State
     const [remark, setRemark] = useState('');
@@ -1075,10 +1116,35 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
         return draft.clients[0];
     };
 
+    const targetServers = useMemo(() => {
+        const list = Array.isArray(servers) ? servers : [];
+        if (editingInbound?.serverId) {
+            const matched = list.find((item) => String(item?.id || '') === String(editingInbound.serverId));
+            return matched ? [matched] : [];
+        }
+        const selectedSet = new Set((selectedServerIds || []).map((id) => String(id || '')));
+        return list.filter((item) => selectedSet.has(String(item?.id || '')));
+    }, [editingInbound, selectedServerIds, servers]);
+
+    const isSuiTarget = useMemo(
+        () => targetServers.length > 0 && targetServers.every((item) => isSuiServer(item)),
+        [targetServers]
+    );
+
+    const primarySuiServerId = useMemo(
+        () => (isSuiTarget && targetServers.length === 1 ? String(targetServers[0]?.id || '') : ''),
+        [isSuiTarget, targetServers]
+    );
+
     const protocolSchemas = useMemo(() => {
+        if (isSuiTarget) {
+            return Array.isArray(suiSchemaProtocols) && suiSchemaProtocols.length > 0
+                ? suiSchemaProtocols
+                : SUI_PROTOCOL_SCHEMA_FALLBACK;
+        }
         if (!Array.isArray(schemaProtocols) || schemaProtocols.length === 0) return PROTOCOL_SCHEMA_FALLBACK;
         return schemaProtocols;
-    }, [schemaProtocols]);
+    }, [isSuiTarget, schemaProtocols, suiSchemaProtocols]);
 
     const protocolOptions = useMemo(
         () => protocolSchemas.map((item) => ({
@@ -1100,8 +1166,8 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
     }, [protocolSchemas]);
 
     const currentProtocolSchema = useMemo(
-        () => protocolSchemaMap.get(String(protocol || '').toLowerCase()) || PROTOCOL_SCHEMA_FALLBACK[0],
-        [protocol, protocolSchemaMap]
+        () => protocolSchemaMap.get(String(protocol || '').toLowerCase()) || protocolSchemas[0] || PROTOCOL_SCHEMA_FALLBACK[0],
+        [protocol, protocolSchemaMap, protocolSchemas]
     );
 
     const networkOptions = useMemo(() => {
@@ -1173,8 +1239,15 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
         if (targetInbound) {
             setRemark(targetInbound.remark || '');
             setHiddenFromUsers(targetInbound.hiddenFromUsers === true);
-            const resolvedProto = normalizeProtocolName(targetInbound.protocol, latestSchemasRef.current) || defaultProtocol;
+            const targetServer = (latestServersRef.current || []).find(
+                (item) => String(item?.id || '') === String(targetInbound.serverId || '')
+            );
+            const activeSchemasForTarget = isSuiServer(targetServer)
+                ? SUI_PROTOCOL_SCHEMA_FALLBACK
+                : latestSchemasRef.current;
+            const resolvedProto = normalizeProtocolName(targetInbound.protocol, activeSchemasForTarget) || defaultProtocol;
             setProtocol(resolvedProto);
+            setSuiTlsId(String(targetInbound.suiTlsId ?? targetInbound.tls_id ?? ''));
             setPort(targetInbound.port);
             setListen(targetInbound.listen || '');
             setInboundEnabled(targetInbound.enable !== false);
@@ -1326,15 +1399,53 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                 if (!cancelled && normalized.length > 0) {
                     setSchemaProtocols(normalized);
                 }
+                const suiList = Array.isArray(res.data?.obj?.suiProtocols) ? res.data.obj.suiProtocols : [];
+                if (!cancelled && suiList.length > 0) {
+                    const suiNormalized = suiList
+                        .map((item) => ({
+                            key: String(item?.key || '').toLowerCase(),
+                            label: String(item?.label || item?.key || '').trim() || String(item?.key || '').toUpperCase(),
+                            legacyKeys: Array.isArray(item?.legacyKeys) ? item.legacyKeys : [],
+                            supports: {
+                                transports: Array.isArray(item?.supports?.transports) ? item.supports.transports : [],
+                                securities: Array.isArray(item?.supports?.securities) ? item.supports.securities : [],
+                                tlsTransports: Array.isArray(item?.supports?.tlsTransports) ? item.supports.tlsTransports : undefined,
+                                realityTransports: Array.isArray(item?.supports?.realityTransports) ? item.supports.realityTransports : undefined,
+                            },
+                        }))
+                        .filter((item) => item.key);
+                    if (suiNormalized.length > 0) {
+                        setSuiSchemaProtocols(suiNormalized);
+                    }
+                }
             } catch {
                 if (!cancelled) {
                     setSchemaProtocols(PROTOCOL_SCHEMA_FALLBACK);
+                    setSuiSchemaProtocols(SUI_PROTOCOL_SCHEMA_FALLBACK);
                 }
             }
         };
         loadProtocolSchemas();
         return () => { cancelled = true; };
     }, [isOpen]);
+
+    useEffect(() => {
+        if (!isOpen || !primarySuiServerId) {
+            setSuiTlsProfiles([]);
+            return;
+        }
+        let cancelled = false;
+        api.get(`/panel/${primarySuiServerId}/sui/tls`)
+            .then((res) => {
+                if (cancelled) return;
+                const raw = res.data?.obj?.tls ?? res.data?.obj;
+                setSuiTlsProfiles(Array.isArray(raw) ? raw : []);
+            })
+            .catch(() => {
+                if (!cancelled) setSuiTlsProfiles([]);
+            });
+        return () => { cancelled = true; };
+    }, [isOpen, primarySuiServerId]);
 
     useEffect(() => {
         if (!isOpen || !STREAM_PROTOCOLS.has(normalizedProtocol)) return;
@@ -1856,6 +1967,9 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
         }
         params.append('sniffing', typeof sniffingValue === 'string' ? sniffingValue : JSON.stringify(sniffingValue || {}));
         params.append('enable', String(inboundEnabled));
+        if (isSuiTarget && String(suiTlsId || '').trim()) {
+            params.append('suiTlsId', String(suiTlsId).trim());
+        }
         return params;
     };
 
@@ -3407,6 +3521,36 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                 }}
                                             />
                                         </div>
+                                    </div>
+                                )}
+
+                                {isSuiTarget && suiTlsProfiles.length > 0 && STREAM_PROTOCOLS.has(normalizedProtocol) && (simpleStream.security === 'tls' || simpleStream.security === 'reality') && (
+                                    <div className="form-group mb-3">
+                                        <label htmlFor="inbound-modal-sui-tls-id" className="form-label">
+                                            {locale === 'en-US' ? 's-ui TLS / REALITY Profile' : 's-ui TLS / REALITY 复用模板'}
+                                        </label>
+                                        <select
+                                            id="inbound-modal-sui-tls-id"
+                                            name="inboundModalSuiTlsId"
+                                            className="form-select"
+                                            value={suiTlsId}
+                                            onChange={(e) => setSuiTlsId(e.target.value)}
+                                        >
+                                            <option value="">
+                                                {locale === 'en-US' ? 'Auto-match or create profile from fields below' : '自动匹配或根据下方参数创建模板'}
+                                            </option>
+                                            {suiTlsProfiles.map((tpl: any) => {
+                                                const id = String(tpl?.id ?? '');
+                                                const name = String(tpl?.name || `#${id}`).trim();
+                                                const serverName = String(tpl?.server?.server_name || '').trim();
+                                                const isRealityTpl = tpl?.server?.reality?.enabled === true;
+                                                return (
+                                                    <option key={id} value={id}>
+                                                        {name}{serverName ? ` (${serverName})` : ''}{isRealityTpl ? ' · REALITY' : ' · TLS'}
+                                                    </option>
+                                                );
+                                            })}
+                                        </select>
                                     </div>
                                 )}
 

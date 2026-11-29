@@ -513,6 +513,11 @@ function buildXhttpExtra(xhttpSettings: any = {}) {
         extra.headers = headers;
     }
 
+    const xmux = xhttpSettings.xmux || xhttpSettings.extra?.xmux;
+    if (xmux && typeof xmux === 'object' && Object.keys(xmux).length > 0) {
+        extra.xmux = xmux;
+    }
+
     return Object.keys(extra).length > 0 ? extra : null;
 }
 
@@ -595,6 +600,13 @@ function applyTransportParams(params, stream) {
             stream.httpupgradeSettings?.host,
             getHeaderValue(stream.httpupgradeSettings?.headers, 'Host')
         ));
+    } else if (net === 'h2' || net === 'http') {
+        const httpSettings = stream.httpSettings || {};
+        setParamIfPresent(params, 'path', httpSettings.path || '/');
+        const hosts = toTrimmedList(httpSettings.host);
+        if (hosts.length > 0) {
+            params.set('host', hosts.join(','));
+        }
     } else if (net === 'xhttp') {
         applyXhttpExtraToParams(stream.xhttpSettings, params);
     } else if (net === 'kcp') {
@@ -930,10 +942,40 @@ function buildTuicLink({ server, inbound, client, settings, stream, diagnostics,
     if (udpRelayMode) {
         params.set('udp_relay_mode', udpRelayMode);
     }
+    if (tuicServer.zero_rtt_handshake === true || settings?.zero_rtt_handshake === true) {
+        params.set('zero-rtt', '1');
+    }
 
     const queryStr = params.toString();
     const tag = encodeURIComponent(getTag(server, inbound, client.email || '', extraBinding));
     return `tuic://${encodeURIComponent(uuid)}:${encodeURIComponent(password)}@${host}:${inbound.port}${queryStr ? `?${queryStr}` : ''}#${tag}`;
+}
+
+function buildHysteria1Link({ server, inbound, client, settings, stream, diagnostics, extraBinding = null }: any) {
+    const auth = client.auth || client.password || client.auth_str || settings?.auth_str;
+    if (!auth) {
+        diagnostics.push('missing hysteria auth');
+        return null;
+    }
+    const host = getServerHost(server.url);
+    const params = new URLSearchParams();
+    params.set('auth', String(auth));
+    const tlsSettings = stream?.tlsSettings || {};
+    const sni = tlsSettings.serverName || stream?.externalProxy?.[0]?.dest || '';
+    if (sni) params.set('peer', sni);
+    const alpn = joinCsv(tlsSettings.alpn);
+    if (alpn) params.set('alpn', alpn);
+    if (tlsSettings.allowInsecure === true || tlsSettings.settings?.allowInsecure === true) {
+        params.set('insecure', '1');
+    }
+    if (settings?.up_mbps) params.set('upmbps', String(settings.up_mbps));
+    if (settings?.down_mbps) params.set('downmbps', String(settings.down_mbps));
+    if (settings?.obfs && typeof settings.obfs === 'string') {
+        params.set('obfsParam', settings.obfs);
+    }
+    const queryStr = params.toString();
+    const tag = encodeURIComponent(getTag(server, inbound, client.email || '', extraBinding));
+    return `hysteria://${host}:${inbound.port}${queryStr ? `?${queryStr}` : ''}#${tag}`;
 }
 
 function buildClientLink({ server, inbound, client, settings, stream, diagnostics, extraBinding = null }: any) {
@@ -946,8 +988,12 @@ function buildClientLink({ server, inbound, client, settings, stream, diagnostic
             return buildTrojanLink({ server, inbound, client, stream, diagnostics, extraBinding });
         case 'shadowsocks':
             return buildShadowsocksLink({ server, inbound, client, settings, diagnostics, extraBinding });
-        // 3x-ui v3 stores Hysteria2 as `hysteria`; xray-core only runs version 2.
+        // 3x-ui v3 stores Hysteria2 as `hysteria` (version 2); s-ui distinguishes `hysteria` (v1) vs `hysteria2`.
         case 'hysteria':
+            if (Number(settings?.version) === 1 || (server?.panelType === 'sui' && Number(settings?.version) !== 2)) {
+                return buildHysteria1Link({ server, inbound, client, settings, stream, diagnostics, extraBinding });
+            }
+            return buildHysteria2Link({ server, inbound, client, settings, stream, diagnostics, extraBinding });
         case 'hysteria2':
         case 'hy2':
             return buildHysteria2Link({ server, inbound, client, settings, stream, diagnostics, extraBinding });
@@ -997,8 +1043,8 @@ function isNativeLinkAllowedByPolicy(link: string, protocolScopeMode: string = '
     if (scheme === 'ss') {
         return allowedProtocols.has('shadowsocks') || allowedProtocols.has('ss');
     }
-    if (scheme === 'hy2' || scheme === 'hysteria2') {
-        return allowedProtocols.has('hysteria2') || allowedProtocols.has('hy2');
+    if (scheme === 'hy2' || scheme === 'hysteria2' || scheme === 'hysteria') {
+        return allowedProtocols.has('hysteria2') || allowedProtocols.has('hy2') || allowedProtocols.has('hysteria');
     }
     if (scheme === 'socks' || scheme === 'socks5') {
         return allowedProtocols.has('socks') || allowedProtocols.has('mixed');
@@ -1012,6 +1058,25 @@ function isNativeLinkAllowedByPolicy(link: string, protocolScopeMode: string = '
     return allowedProtocols.has(scheme);
 }
 
+const SUBSCRIPTION_SERVER_FETCH_TIMEOUT_MS = 8_000;
+const SUBSCRIPTION_NATIVE_LINK_TIMEOUT_MS = 6_000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+    if (!(timeoutMs > 0)) return promise;
+    let timer: NodeJS.Timeout | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error(timeoutMessage));
+        }, timeoutMs);
+        if (typeof timer?.unref === 'function') {
+            timer.unref();
+        }
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+        if (timer) clearTimeout(timer);
+    });
+}
+
 async function collectNativeLinks({
     client,
     subIds,
@@ -1021,6 +1086,7 @@ async function collectNativeLinks({
     protocolScopeMode = 'all',
     allowedProtocols = new Set(),
     subIdExtraLabels = new Map(),
+    timeoutMs = SUBSCRIPTION_NATIVE_LINK_TIMEOUT_MS,
 }: {
     client: any;
     subIds: any[];
@@ -1030,46 +1096,36 @@ async function collectNativeLinks({
     protocolScopeMode?: string;
     allowedProtocols?: Set<string>;
     subIdExtraLabels?: Map<string, string>;
+    timeoutMs?: number;
 }) {
     const links = new Set();
     const explicitFlag = countryCodeToFlag(serverMeta?.countryCode);
-    for (const subId of subIds) {
-        try {
-            const response = await client.get(`/sub/${encodeURIComponent(subId)}`, {
-                responseType: 'text',
-                transformResponse: [(data) => data],
-            });
-            const payload = typeof response.data === 'string'
-                ? response.data
-                : Buffer.from(response.data || '').toString('utf8');
-            const parsed = parseSubscriptionLinks(payload);
-            if (parsed.length === 0) {
-                const reason = `native subscription returned no parseable links for subId=${subId}`;
-                const detail = {
-                    type: 'native-empty',
-                    server: serverMeta.name,
-                    subId,
-                    reason,
-                };
-                warnings.push(detail);
-                perServer.warnings.push(detail);
-                continue;
+    const settled = await Promise.all(
+        subIds.map(async (subId) => {
+            try {
+                const response = await withTimeout<any>(
+                    client.get(`/sub/${encodeURIComponent(subId)}`, {
+                        responseType: 'text',
+                        transformResponse: [(data) => data],
+                        timeout: timeoutMs,
+                    }),
+                    timeoutMs + 500,
+                    `native subscription timeout after ${timeoutMs}ms`
+                );
+                const payload = typeof response.data === 'string'
+                    ? response.data
+                    : Buffer.from(response.data || '').toString('utf8');
+                const parsed = parseSubscriptionLinks(payload);
+                return { subId, parsed, error: null };
+            } catch (error) {
+                return { subId, parsed: [], error };
             }
+        })
+    );
 
-            const extraSuffix = sanitizeNodeLabel(subIdExtraLabels.get(String(subId || '').trim()));
-            parsed
-                .filter((line) => isNativeLinkAllowedByPolicy(line, protocolScopeMode, allowedProtocols))
-                .forEach((line) => {
-                    let label = `NODE-${links.size + 1}`;
-                    if (extraSuffix) {
-                        label = `${label} - ${extraSuffix}`;
-                    }
-                    if (explicitFlag) {
-                        label = formatFlaggedLabel(label, explicitFlag);
-                    }
-                    links.add(rewriteNativeLinkLabel(line, label));
-                });
-        } catch (error) {
+    for (const item of settled) {
+        const { subId, parsed, error } = item;
+        if (error) {
             const reason = `native subscription failed for subId=${subId}: ${error.message}`;
             const detail = {
                 type: 'native-error',
@@ -1079,7 +1135,34 @@ async function collectNativeLinks({
             };
             warnings.push(detail);
             perServer.warnings.push(detail);
+            continue;
         }
+        if (parsed.length === 0) {
+            const reason = `native subscription returned no parseable links for subId=${subId}`;
+            const detail = {
+                type: 'native-empty',
+                server: serverMeta.name,
+                subId,
+                reason,
+            };
+            warnings.push(detail);
+            perServer.warnings.push(detail);
+            continue;
+        }
+
+        const extraSuffix = sanitizeNodeLabel(subIdExtraLabels.get(String(subId || '').trim()));
+        parsed
+            .filter((line) => isNativeLinkAllowedByPolicy(line, protocolScopeMode, allowedProtocols))
+            .forEach((line) => {
+                let label = `NODE-${links.size + 1}`;
+                if (extraSuffix) {
+                    label = `${label} - ${extraSuffix}`;
+                }
+                if (explicitFlag) {
+                    label = formatFlaggedLabel(label, explicitFlag);
+                }
+                links.add(rewriteNativeLinkLabel(line, label));
+            });
     }
     return Array.from(links);
 }
@@ -1117,6 +1200,7 @@ async function collectByServer(serverMeta, normalizedEmail, mode, options: any =
     const allowedProtocols = new Set<string>(allowedProtocolList.map((item) => String(item || '').trim().toLowerCase()).filter(Boolean));
     const blockedServerIds = new Set<string>(blockedServerIdList.map((item) => String(item || '').trim()).filter(Boolean));
     const nowTs = Number(options.nowTs || Date.now());
+    const serverTimeoutMs = Number(options.serverTimeoutMs ?? SUBSCRIPTION_SERVER_FETCH_TIMEOUT_MS);
 
     const perServer = {
         serverId: serverMeta.id,
@@ -1193,9 +1277,14 @@ async function collectByServer(serverMeta, normalizedEmail, mode, options: any =
 
     try {
         let client = null;
-        const panelSnapshot = await getServerPanelSnapshot(serverMeta, {
-            includeOnlines: false,
-        });
+        const panelSnapshot = await withTimeout(
+            getServerPanelSnapshot(serverMeta, {
+                includeOnlines: false,
+                allowStale: true,
+            }),
+            serverTimeoutMs,
+            `server snapshot timed out after ${serverTimeoutMs}ms`
+        );
         const inbounds = sortInboundsForServer(serverMeta.id, panelSnapshot?.inbounds || []);
         const serverIsSui = isSuiPanelServer(serverMeta) || inbounds.some((item) => isSuiPanelContext(item));
         const hasInboundScopePolicy = (Array.isArray(options.policy?.allowedInboundKeys) && options.policy.allowedInboundKeys.length > 0)
@@ -1248,7 +1337,13 @@ async function collectByServer(serverMeta, normalizedEmail, mode, options: any =
                     perServer.filteredByPolicy += 1;
                     continue;
                 }
-                if (protocolScopeMode === 'selected' && !allowedProtocols.has(protocol)) {
+                const isProtocolAllowed = protocolScopeMode !== 'selected'
+                    || allowedProtocols.has(protocol)
+                    || (
+                        (protocol === 'hysteria' || protocol === 'hysteria2' || protocol === 'hy2')
+                        && (allowedProtocols.has('hysteria') || allowedProtocols.has('hysteria2') || allowedProtocols.has('hy2'))
+                    );
+                if (!isProtocolAllowed) {
                     perServer.filteredByPolicy += 1;
                     continue;
                 }
@@ -1394,10 +1489,94 @@ async function collectByServer(serverMeta, normalizedEmail, mode, options: any =
     }
 }
 
+const MERGED_LINKS_CACHE = new Map<string, { value: any; timestamp: number }>();
+const MERGED_LINKS_IN_FLIGHT = new Map<string, Promise<any>>();
+const MERGED_LINKS_CACHE_TTL_MS = 15_000;
+const MERGED_LINKS_CACHE_MAX_ENTRIES = 500;
+
+function invalidateMergedLinksCache(email: string = ''): void {
+    if (!email) {
+        MERGED_LINKS_CACHE.clear();
+        MERGED_LINKS_IN_FLIGHT.clear();
+        return;
+    }
+    const norm = normalizeEmail(email);
+    for (const key of Array.from(MERGED_LINKS_CACHE.keys())) {
+        if (key.startsWith(`${norm}:`)) {
+            MERGED_LINKS_CACHE.delete(key);
+        }
+    }
+    for (const key of Array.from(MERGED_LINKS_IN_FLIGHT.keys())) {
+        if (key.startsWith(`${norm}:`)) {
+            MERGED_LINKS_IN_FLIGHT.delete(key);
+        }
+    }
+}
+
+function getMergedLinksCacheEntry(cacheKey: string, now: number = Date.now()) {
+    const entry = MERGED_LINKS_CACHE.get(cacheKey);
+    if (!entry) return null;
+    if ((now - entry.timestamp) >= MERGED_LINKS_CACHE_TTL_MS) {
+        MERGED_LINKS_CACHE.delete(cacheKey);
+        return null;
+    }
+    MERGED_LINKS_CACHE.delete(cacheKey);
+    MERGED_LINKS_CACHE.set(cacheKey, entry);
+    return entry.value;
+}
+
+function setMergedLinksCacheEntry(cacheKey: string, value: any, now: number = Date.now()) {
+    if (MERGED_LINKS_CACHE.has(cacheKey)) {
+        MERGED_LINKS_CACHE.delete(cacheKey);
+    } else if (MERGED_LINKS_CACHE.size >= MERGED_LINKS_CACHE_MAX_ENTRIES) {
+        for (const [k, item] of MERGED_LINKS_CACHE.entries()) {
+            if (!item || (now - item.timestamp) >= MERGED_LINKS_CACHE_TTL_MS) {
+                MERGED_LINKS_CACHE.delete(k);
+            }
+        }
+        while (MERGED_LINKS_CACHE.size >= MERGED_LINKS_CACHE_MAX_ENTRIES) {
+            const oldestKey = MERGED_LINKS_CACHE.keys().next().value;
+            if (oldestKey === undefined) break;
+            MERGED_LINKS_CACHE.delete(oldestKey);
+        }
+    }
+    MERGED_LINKS_CACHE.set(cacheKey, { value, timestamp: now });
+}
+
 async function buildMergedLinksByEmail(email, options: any = {}) {
     const normalizedEmail = normalizeEmail(email);
     const mode = normalizeMode(options.mode);
     const requestedServerId = normalizeServerId(options.serverId);
+    const bypassCache = options.bypassCache === true;
+    const cacheKey = `${normalizedEmail}:${mode}:${requestedServerId || 'all'}`;
+
+    if (normalizedEmail && !bypassCache) {
+        const cached = getMergedLinksCacheEntry(cacheKey);
+        if (cached) return cached;
+        const inFlight = MERGED_LINKS_IN_FLIGHT.get(cacheKey);
+        if (inFlight) return inFlight;
+    }
+
+    const work = computeMergedLinksByEmail(normalizedEmail, mode, requestedServerId, options)
+        .then((result) => {
+            if (normalizedEmail && !bypassCache && !result?.serverNotFound) {
+                setMergedLinksCacheEntry(cacheKey, result);
+            }
+            return result;
+        })
+        .finally(() => {
+            if (MERGED_LINKS_IN_FLIGHT.get(cacheKey) === work) {
+                MERGED_LINKS_IN_FLIGHT.delete(cacheKey);
+            }
+        });
+
+    if (normalizedEmail && !bypassCache) {
+        MERGED_LINKS_IN_FLIGHT.set(cacheKey, work);
+    }
+    return work;
+}
+
+async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerId, _options: any = {}) {
     const nowTs = Date.now();
     const policy = resolveEffectivePolicyForEmail(normalizedEmail);
     const policyAllowedServerIds = Array.isArray(policy.allowedServerIds) ? policy.allowedServerIds : [];
@@ -1796,6 +1975,7 @@ function applySharedTlsConfig(proxy, options: any = {}) {
     const clientFingerprint = firstNonEmpty(options.clientFingerprint);
     const publicKey = firstNonEmpty(options.publicKey);
     const shortId = firstNonEmpty(options.shortId);
+    const echConfig = firstNonEmpty(options.ech);
 
     if (security === 'tls' || security === 'reality' || options.forceTls === true) {
         if (options.tlsField !== false) {
@@ -1810,6 +1990,12 @@ function applySharedTlsConfig(proxy, options: any = {}) {
         if (fingerprint) proxy.fingerprint = fingerprint;
         if (clientFingerprint) proxy['client-fingerprint'] = clientFingerprint;
         if (options.skipCertVerify === true) proxy['skip-cert-verify'] = true;
+        if (echConfig) {
+            proxy['ech-opts'] = {
+                enable: true,
+                config: echConfig,
+            };
+        }
     }
 
     if (security === 'reality' || publicKey) {
@@ -1962,6 +2148,7 @@ function parseVmessProxy(link, usedNames, index) {
         publicKey: payload.pbk,
         shortId: payload.sid,
         clientFingerprint: payload.fp,
+        ech: payload.ech,
         skipCertVerify: pickObjectInsecure(payload),
     })) {
         return null;
@@ -2017,6 +2204,7 @@ function parseVlessProxy(link, usedNames, index) {
         publicKey: query.get('pbk'),
         shortId: query.get('sid'),
         clientFingerprint: query.get('fp'),
+        ech: query.get('ech'),
         skipCertVerify: pickQueryInsecure(query, false),
     })) {
         return null;
@@ -2070,6 +2258,7 @@ function parseTrojanProxy(link, usedNames, index) {
         publicKey: query.get('pbk'),
         shortId: query.get('sid'),
         clientFingerprint: query.get('fp'),
+        ech: query.get('ech'),
         skipCertVerify: pickQueryInsecure(query, false),
     })) {
         return null;
@@ -3076,6 +3265,7 @@ function applySharedSingboxTls(outbound, options: any = {}) {
     const alpn = splitCommaValues(options.alpn);
     const publicKey = firstNonEmpty(options.publicKey);
     const shortId = firstNonEmpty(options.shortId);
+    const echConfig = firstNonEmpty(options.ech);
     const skipCertVerify = normalizeBoolean(options.allowInsecure, false) || options.skipCertVerify === true;
 
     if (security === 'tls' || security === 'reality' || options.forceTls === true) {
@@ -3089,6 +3279,12 @@ function applySharedSingboxTls(outbound, options: any = {}) {
             outbound.tls.utls = {
                 enabled: true,
                 fingerprint,
+            };
+        }
+        if (echConfig) {
+            outbound.tls.ech = {
+                enabled: true,
+                config: [echConfig],
             };
         }
     }
@@ -3151,6 +3347,7 @@ function parseSingboxVmessOutbound(link, usedNames, index) {
         publicKey: payload.pbk,
         shortId: payload.sid,
         clientFingerprint: payload.fp,
+        ech: payload.ech,
         allowInsecure: pickObjectInsecure(payload),
     })) {
         return null;
@@ -3203,6 +3400,7 @@ function parseSingboxVlessOutbound(link, usedNames, index) {
         publicKey: query.get('pbk'),
         shortId: query.get('sid'),
         clientFingerprint: query.get('fp'),
+        ech: query.get('ech'),
         allowInsecure: pickQueryInsecure(query, false),
     })) {
         return null;
@@ -3248,6 +3446,7 @@ function parseSingboxTrojanOutbound(link, usedNames, index) {
         publicKey: query.get('pbk'),
         shortId: query.get('sid'),
         clientFingerprint: query.get('fp'),
+        ech: query.get('ech'),
         allowInsecure: pickQueryInsecure(query, false),
         forceTls: true,
     })) {
@@ -3307,12 +3506,65 @@ function parseSingboxShadowsocksOutbound(link, usedNames, index) {
     return outbound;
 }
 
+function formatSingboxServerPorts(rawPorts: unknown): string[] {
+    const items = Array.isArray(rawPorts)
+        ? rawPorts
+        : String(rawPorts || '').split(/[,\s]+/);
+    return items
+        .map((item) => String(item || '').trim())
+        .filter(Boolean)
+        .map((entry) => {
+            if (entry.includes(':')) return entry;
+            if (entry.includes('-')) return entry.replace('-', ':');
+            return `${entry}:${entry}`;
+        });
+}
+
 function parseSingboxHysteria2Outbound(link, usedNames, index) {
-    return parseHysteria2Outbound(link, usedNames, index);
+    const base = parseHysteria2Outbound(link, usedNames, index);
+    if (!base) return null;
+    const outbound: any = {
+        type: 'hysteria2',
+        tag: base.tag,
+        server: base.server,
+        server_port: base.server_port,
+        password: base.password,
+        tls: base.tls,
+    };
+    if (base.obfs?.type && base.obfs?.password) {
+        outbound.obfs = {
+            type: base.obfs.type,
+            password: base.obfs.password,
+        };
+    }
+    const serverPorts = formatSingboxServerPorts(base.server_ports);
+    if (serverPorts.length > 0) {
+        outbound.server_ports = serverPorts;
+    }
+    if (base.hop_interval !== undefined) outbound.hop_interval = base.hop_interval;
+    if (base.up_mbps !== undefined) outbound.up_mbps = base.up_mbps;
+    if (base.down_mbps !== undefined) outbound.down_mbps = base.down_mbps;
+    return outbound;
 }
 
 function parseSingboxTuicOutbound(link, usedNames, index) {
-    return parseTuicOutbound(link, usedNames, index);
+    const base = parseTuicOutbound(link, usedNames, index);
+    if (!base) return null;
+    const outbound: any = {
+        type: 'tuic',
+        tag: base.tag,
+        server: base.server,
+        server_port: base.server_port,
+        uuid: base.uuid,
+        password: base.password,
+        tls: base.tls,
+    };
+    if (base.congestion_control) outbound.congestion_control = base.congestion_control;
+    if (base.udp_relay_mode) outbound.udp_relay_mode = base.udp_relay_mode;
+    if (typeof base.zero_rtt === 'boolean') {
+        outbound.zero_rtt_handshake = base.zero_rtt;
+    }
+    return outbound;
 }
 
 function parseSingboxOutboundFromLink(link, usedNames, index) {
@@ -4077,6 +4329,7 @@ export function getPublicSubCacheSize(): number {
 }
 
 export function invalidatePublicSubCache(email: string = ''): void {
+    invalidateMergedLinksCache(email);
     if (!email) {
         PUBLIC_SUB_CACHE.clear();
         return;

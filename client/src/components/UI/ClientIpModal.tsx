@@ -35,7 +35,7 @@ export interface ClientIpModalProps {
 const CLIENT_IP_COPY = {
     'zh-CN': {
         title: '节点访问 IP',
-        description: '3x-ui 记录的是节点代理访问 IP，不是订阅链接访问 IP。',
+        description: '此处显示节点面板（3x-ui / s-ui）记录的代理访问 IP，而非订阅链接访问 IP。',
         refresh: '刷新',
         clear: '清空记录',
         loadFailed: '加载失败',
@@ -51,7 +51,7 @@ const CLIENT_IP_COPY = {
     },
     'en-US': {
         title: 'Node Access IPs',
-        description: '3x-ui records proxy access IPs from nodes, not subscription-link access IPs.',
+        description: 'Shows proxy access IPs recorded by the node panel (3x-ui / s-ui), not subscription-link access IPs.',
         refresh: 'Refresh',
         clear: 'Clear Records',
         loadFailed: 'Load Failed',

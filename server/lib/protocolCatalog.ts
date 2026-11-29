@@ -328,6 +328,274 @@ const PROTOCOL_SCHEMAS: ProtocolSchema[] = [
     },
 ];
 
+const SUI_STREAM_TRANSPORTS = ['tcp', 'ws', 'grpc', 'httpupgrade', 'h2', 'quic'];
+const SUI_TLS_TRANSPORTS = ['tcp', 'ws', 'grpc', 'httpupgrade', 'h2', 'quic'];
+
+const SUI_PROTOCOL_SCHEMAS: ProtocolSchema[] = [
+    {
+        key: 'vless',
+        label: 'VLESS',
+        legacyKeys: [],
+        defaultSettings: {
+            clients: [{ id: '', flow: '', ...BASE_CLIENT }],
+            decryption: 'none',
+            fallbacks: [],
+        },
+        supports: {
+            transports: SUI_STREAM_TRANSPORTS,
+            securities: ['none', 'tls', 'reality'],
+            tlsTransports: SUI_TLS_TRANSPORTS,
+            realityTransports: ['tcp', 'grpc', 'h2'],
+        },
+    },
+    {
+        key: 'vmess',
+        label: 'VMess',
+        legacyKeys: [],
+        defaultSettings: {
+            clients: [{ id: '', security: 'auto', ...BASE_CLIENT }],
+        },
+        supports: {
+            transports: SUI_STREAM_TRANSPORTS,
+            securities: ['none', 'tls'],
+            tlsTransports: SUI_TLS_TRANSPORTS,
+        },
+    },
+    {
+        key: 'trojan',
+        label: 'Trojan',
+        legacyKeys: [],
+        defaultSettings: {
+            clients: [{ password: '', ...BASE_CLIENT }],
+            fallbacks: [],
+        },
+        supports: {
+            transports: SUI_STREAM_TRANSPORTS,
+            securities: ['none', 'tls', 'reality'],
+            tlsTransports: SUI_TLS_TRANSPORTS,
+            realityTransports: ['tcp', 'grpc', 'h2'],
+        },
+    },
+    {
+        key: 'shadowsocks',
+        label: 'Shadowsocks',
+        legacyKeys: [],
+        defaultSettings: {
+            method: '2022-blake3-aes-256-gcm',
+            password: '',
+            network: 'tcp,udp',
+            clients: [{ password: '', ...BASE_CLIENT }],
+        },
+        supports: {
+            transports: [],
+            securities: [],
+        },
+    },
+    {
+        key: 'hysteria2',
+        label: 'Hysteria2',
+        legacyKeys: ['hy2'],
+        defaultSettings: {
+            clients: [{ password: '', auth: '', ...BASE_CLIENT }],
+            up_mbps: 0,
+            down_mbps: 0,
+            ignore_client_bandwidth: false,
+            obfs: { type: '', password: '' },
+        },
+        supports: {
+            transports: [],
+            securities: ['tls'],
+        },
+    },
+    {
+        key: 'hysteria',
+        label: 'Hysteria (v1)',
+        legacyKeys: [],
+        defaultSettings: {
+            version: 1,
+            clients: [{ auth: '', ...BASE_CLIENT }],
+            up_mbps: 100,
+            down_mbps: 100,
+            obfs: '',
+        },
+        supports: {
+            transports: [],
+            securities: ['tls'],
+        },
+    },
+    {
+        key: 'tuic',
+        label: 'TUIC',
+        legacyKeys: [],
+        defaultSettings: {
+            clients: [{ uuid: '', password: '', ...BASE_CLIENT }],
+            congestion_control: 'bbr',
+            zero_rtt_handshake: false,
+        },
+        supports: {
+            transports: [],
+            securities: ['tls'],
+        },
+    },
+    {
+        key: 'anytls',
+        label: 'AnyTLS',
+        legacyKeys: [],
+        defaultSettings: {
+            clients: [{ password: '', ...BASE_CLIENT }],
+            padding_scheme: [],
+        },
+        supports: {
+            transports: [],
+            securities: ['tls'],
+        },
+    },
+    {
+        key: 'naive',
+        label: 'NaiveProxy',
+        legacyKeys: [],
+        defaultSettings: {
+            clients: [{ password: '', ...BASE_CLIENT }],
+            network: 'tcp',
+        },
+        supports: {
+            transports: [],
+            securities: ['tls'],
+        },
+    },
+    {
+        key: 'shadowtls',
+        label: 'ShadowTLS',
+        legacyKeys: [],
+        defaultSettings: {
+            version: 3,
+            handshake: { server: 'www.microsoft.com', server_port: 443 },
+            strict_mode: true,
+            clients: [{ password: '', ...BASE_CLIENT }],
+        },
+        supports: {
+            transports: [],
+            securities: ['none', 'tls'],
+        },
+    },
+    {
+        key: 'snell',
+        label: 'Snell',
+        legacyKeys: [],
+        defaultSettings: {
+            version: 4,
+            clients: [{ password: '', ...BASE_CLIENT }],
+        },
+        supports: {
+            transports: [],
+            securities: [],
+        },
+    },
+    {
+        key: 'mixed',
+        label: 'Mixed',
+        legacyKeys: [],
+        defaultSettings: {
+            clients: [{ password: '', ...BASE_CLIENT }],
+            set_system_proxy: false,
+        },
+        supports: {
+            transports: [],
+            securities: [],
+        },
+    },
+    {
+        key: 'socks',
+        label: 'SOCKS',
+        legacyKeys: [],
+        defaultSettings: {
+            clients: [{ password: '', ...BASE_CLIENT }],
+        },
+        supports: {
+            transports: [],
+            securities: [],
+        },
+    },
+    {
+        key: 'http',
+        label: 'HTTP',
+        legacyKeys: [],
+        defaultSettings: {
+            clients: [{ password: '', ...BASE_CLIENT }],
+        },
+        supports: {
+            transports: [],
+            securities: ['none', 'tls'],
+        },
+    },
+    {
+        key: 'direct',
+        label: 'Direct',
+        legacyKeys: [],
+        defaultSettings: {
+            network: 'tcp,udp',
+            override_address: '',
+            override_port: 0,
+        },
+        supports: {
+            transports: [],
+            securities: [],
+        },
+    },
+    {
+        key: 'redirect',
+        label: 'Redirect',
+        legacyKeys: [],
+        defaultSettings: {},
+        supports: {
+            transports: [],
+            securities: [],
+        },
+    },
+    {
+        key: 'tproxy',
+        label: 'TProxy',
+        legacyKeys: [],
+        defaultSettings: {
+            network: 'tcp,udp',
+        },
+        supports: {
+            transports: [],
+            securities: [],
+        },
+    },
+    {
+        key: 'tun',
+        label: 'TUN',
+        legacyKeys: [],
+        defaultSettings: {
+            interface_name: 'tun0',
+            mtu: 9000,
+            stack: 'system',
+            auto_route: true,
+            strict_route: false,
+        },
+        supports: {
+            transports: [],
+            securities: [],
+        },
+    },
+    {
+        key: 'cloudflared',
+        label: 'Cloudflared',
+        legacyKeys: [],
+        defaultSettings: {
+            token: '',
+            ha_connections: 4,
+            protocol: 'auto',
+        },
+        supports: {
+            transports: [],
+            securities: [],
+        },
+    },
+];
+
 const PROTOCOL_SCHEMA_MAP = new Map(PROTOCOL_SCHEMAS.map((item) => [item.key, item]));
 
 function normalizeProtocolKey(input: unknown): string {
@@ -368,6 +636,7 @@ function buildProtocolSummary(input: unknown): { key: string; label: string; leg
 export {
     LEGACY_PROTOCOL_ALIASES,
     PROTOCOL_SCHEMAS,
+    SUI_PROTOCOL_SCHEMAS,
     buildProtocolSummary,
     canonicalizeProtocolList,
     getProtocolSchema,

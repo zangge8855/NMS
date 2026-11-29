@@ -36,13 +36,15 @@ const Sidebar = lazyWithRetry(() => import('./components/Layout/Sidebar'), 'Side
 const loadDashboardPage = () => import('./components/Dashboard/Dashboard');
 const loadInboundsPage = () => import('./components/Inbounds/Inbounds');
 const loadUsersHubPage = () => import('./components/Users/UsersHub');
+const loadSubscriptionsPage = () => import('./components/Subscriptions/Subscriptions');
+const loadDownloadsCenterPage = () => import('./components/Subscriptions/DownloadsCenter');
 
 const Dashboard = lazyWithRetry(loadDashboardPage, 'Dashboard');
 const Inbounds = lazyWithRetry(loadInboundsPage, 'Inbounds');
 const UsersHub = lazyWithRetry(loadUsersHubPage, 'UsersHub');
 const UserDetail = lazyWithRetry(() => import('./components/Users/UserDetail'), 'UserDetail');
-const Subscriptions = lazyWithRetry(() => import('./components/Subscriptions/Subscriptions'), 'Subscriptions');
-const DownloadsCenter = lazyWithRetry(() => import('./components/Subscriptions/DownloadsCenter'), 'DownloadsCenter');
+const Subscriptions = lazyWithRetry(loadSubscriptionsPage, 'Subscriptions');
+const DownloadsCenter = lazyWithRetry(loadDownloadsCenterPage, 'DownloadsCenter');
 const AccountCenter = lazyWithRetry(() => import('./components/Account/AccountCenter'), 'AccountCenter');
 const Logs = lazyWithRetry(() => import('./components/Logs/Logs'), 'Logs');
 const Tools = lazyWithRetry(() => import('./components/Tools/Tools'), 'Tools');
@@ -326,16 +328,21 @@ function ProtectedLayout() {
     }, [token]);
 
     useEffect(() => {
-        if (!isStaff || !token) return undefined;
-        const preloadAdminWorkspaces = () => {
-            loadUsersHubPage().catch(() => {});
-            loadInboundsPage().catch(() => {});
+        if (!token) return undefined;
+        const preloadWorkspaces = () => {
+            if (isStaff) {
+                loadUsersHubPage().catch(() => {});
+                loadInboundsPage().catch(() => {});
+            } else {
+                loadSubscriptionsPage().catch(() => {});
+                loadDownloadsCenterPage().catch(() => {});
+            }
         };
         if (typeof (window as any).requestIdleCallback === 'function') {
-            const idleId = (window as any).requestIdleCallback(preloadAdminWorkspaces, { timeout: 2500 });
+            const idleId = (window as any).requestIdleCallback(preloadWorkspaces, { timeout: 2500 });
             return () => (window as any).cancelIdleCallback?.(idleId);
         }
-        const timer = window.setTimeout(preloadAdminWorkspaces, 1200);
+        const timer = window.setTimeout(preloadWorkspaces, 1200);
         return () => window.clearTimeout(timer);
     }, [isStaff, token]);
 

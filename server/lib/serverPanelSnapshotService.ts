@@ -106,7 +106,9 @@ async function fetchServerPanelSnapshot(server: any, options: any = {}): Promise
         includeOnlines
             ? fetchPanelLastOnlineClients(client)
             : Promise.resolve({ data: { obj: {} } }),
-        client.get('/panel/api/nodes/list'),
+        includeOnlines
+            ? client.get('/panel/api/nodes/list')
+            : Promise.resolve({ data: { obj: [] } }),
     ]);
 
     let inbounds: any = null;
@@ -177,7 +179,9 @@ function withAppliedInboundRemarks(serverId: string, snapshot: any) {
 export async function getServerPanelSnapshot(server: any, options: any = {}): Promise<any> {
     const includeOnlines = options.includeOnlines !== false;
     const force = options.force === true;
+    const allowStale = options.allowStale === true;
     const ttlMs = Number(options.ttlMs || DEFAULT_TTL_MS);
+    const staleMaxAgeMs = Number(options.staleMaxAgeMs || Math.max(ttlMs * 5, 300_000));
     const record = getRecord(server?.id);
     const ageMs = Date.now() - Number(record.checkedAtMs || 0);
     const cachedSupportsRequest = !includeOnlines || record.valueIncludesOnlines === true;
@@ -187,27 +191,56 @@ export async function getServerPanelSnapshot(server: any, options: any = {}): Pr
         return withAppliedInboundRemarks(server?.id, record.value);
     }
 
+    const triggerFetch = () => {
+        const request = fetchServerPanelSnapshot(server, options)
+            .then((snapshot) => {
+                // Keep previous valid inbounds when a background SWR refresh fails transiently.
+                if (
+                    allowStale
+                    && !force
+                    && !Array.isArray(snapshot?.inbounds)
+                    && Array.isArray(record.value?.inbounds)
+                ) {
+                    return record.value;
+                }
+                record.value = snapshot;
+                record.valueIncludesOnlines = includeOnlines;
+                record.checkedAtMs = Date.now();
+                return snapshot;
+            })
+            .finally(() => {
+                if (record.promise === request) {
+                    record.promise = null;
+                    record.promiseIncludesOnlines = false;
+                }
+            });
+
+        record.promise = request;
+        record.promiseIncludesOnlines = includeOnlines;
+        return request;
+    };
+
+    // Stale-while-revalidate: serve recent cached snapshot immediately and refresh in background.
+    if (
+        !force
+        && allowStale
+        && record.value
+        && cachedSupportsRequest
+        && Array.isArray(record.value.inbounds)
+        && ageMs >= 0
+        && ageMs <= staleMaxAgeMs
+    ) {
+        if (!record.promise) {
+            void triggerFetch().catch(() => {});
+        }
+        return withAppliedInboundRemarks(server?.id, record.value);
+    }
+
     if (!force && record.promise && pendingSupportsRequest) {
         return record.promise;
     }
 
-    const request = fetchServerPanelSnapshot(server, options)
-        .then((snapshot) => {
-            record.value = snapshot;
-            record.valueIncludesOnlines = includeOnlines;
-            record.checkedAtMs = Date.now();
-            return snapshot;
-        })
-        .finally(() => {
-            if (record.promise === request) {
-                record.promise = null;
-                record.promiseIncludesOnlines = false;
-            }
-        });
-
-    record.promise = request;
-    record.promiseIncludesOnlines = includeOnlines;
-    return request;
+    return triggerFetch();
 }
 
 export async function getServerPanelSnapshots(options: any = {}): Promise<any[]> {

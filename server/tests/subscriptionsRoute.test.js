@@ -866,10 +866,16 @@ describe('sing-box config generation', () => {
         assert.equal(parsed.outbounds.find((item) => item.tag === 'NODE-SS')?.plugin_opts, 'obfs=http;obfs-host=cdn.example.com');
         assert.equal(parsed.outbounds.find((item) => item.tag === 'NODE-SS2')?.plugin, 'v2ray-plugin');
         assert.equal(parsed.outbounds.find((item) => item.tag === 'NODE-SS2')?.plugin_opts, 'mode=websocket;host=example.com;path=/v2ray;tls');
-        assert.equal(parsed.outbounds.find((item) => item.tag === 'NODE-C')?.server_ports, '8443,8444');
+        assert.deepEqual(parsed.outbounds.find((item) => item.tag === 'NODE-C')?.server_ports, ['8443:8443', '8444:8444']);
+        assert.equal(parsed.outbounds.find((item) => item.tag === 'NODE-C')?.fast_open, undefined);
         assert.equal(parsed.outbounds.find((item) => item.tag === 'NODE-C')?.up_mbps, 50);
         assert.equal(parsed.outbounds.find((item) => item.tag === 'NODE-C')?.down_mbps, 100);
         assert.equal(parsed.outbounds.find((item) => item.tag === 'NODE-C')?.hop_interval, '120s');
+        const tuicOutbound = parsed.outbounds.find((item) => item.type === 'tuic');
+        assert.equal(tuicOutbound?.zero_rtt, undefined);
+        assert.equal(tuicOutbound?.flow, undefined);
+        assert.equal(tuicOutbound?.reduce_rtt, undefined);
+        assert.equal(tuicOutbound?.fast_open, undefined);
         assert.doesNotMatch(profile, /unsupported\.example\.com/);
     });
 

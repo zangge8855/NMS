@@ -1478,6 +1478,9 @@ export function suiTlsProfileMatches(profile: any, wanted: WantedSuiTls): boolea
     const alpn = Array.isArray(server.alpn) ? server.alpn.map((item: any) => normalizeText(item)) : [];
     // sing-box offers h3 itself on QUIC inbounds whose profile sets no ALPN.
     if (wanted.needsH3) return alpn.length === 0 || alpn.includes('h3');
+    if (Array.isArray(wanted.alpn) && wanted.alpn.length > 0) {
+        return alpn.length === 0 || wanted.alpn.every((proto) => alpn.includes(proto));
+    }
     // Go's TLS server fails the handshake when no ALPN protocol overlaps.
     return alpn.length === 0 || alpn.includes('h2') || alpn.includes('http/1.1');
 }
@@ -1869,7 +1872,7 @@ async function rollbackClientChanges(ctx: FacadeContext, change: ClientMembershi
     }
 }
 
-const CLIENT_FIELD_KEYS = ['enable', 'totalGB', 'expiryTime', 'reset', 'comment'];
+const CLIENT_FIELD_KEYS = ['enable', 'totalGB', 'expiryTime', 'reset', 'comment', 'group'];
 const CLIENT_CREDENTIAL_KEYS = ['id', 'password', 'auth', 'flow'];
 
 /** The fields of `input` that differ from what the node shows for this client on `inbound`. */
@@ -2162,6 +2165,7 @@ async function handleResetAllTraffic(ctx: FacadeContext): Promise<FacadeResult> 
 }
 
 function isDepleted(client: any, nowSeconds: number): boolean {
+    if (client?.autoReset === true) return false;
     const volume = toNonNegativeInt(client?.volume);
     const used = toNonNegativeInt(client?.up) + toNonNegativeInt(client?.down);
     const expiry = toNonNegativeInt(client?.expiry);
@@ -2311,6 +2315,63 @@ async function handleX25519(ctx: FacadeContext): Promise<FacadeResult> {
     return ok({ privateKey: parsed.privatekey, publicKey: parsed.publickey });
 }
 
+async function handleWireguardKeypair(ctx: FacadeContext): Promise<FacadeResult> {
+    const lines = await ctx.transport.request('GET', 'keypairs', { params: { k: 'wireguard' } });
+    const parsed = parseKeypairLines(lines);
+    if (!parsed.privatekey || !parsed.publickey) {
+        return { data: { success: false, msg: 'Unable to generate a WireGuard key pair', obj: null } };
+    }
+    return ok({ privateKey: parsed.privatekey, publicKey: parsed.publickey });
+}
+
+async function handleEchCert(ctx: FacadeContext, req: FacadeRequest): Promise<FacadeResult> {
+    const sni = normalizeText(req.body?.sni || req.params?.sni);
+    const lines = await ctx.transport.request('GET', 'keypairs', {
+        params: sni ? { k: 'ech', o: sni } : { k: 'ech' },
+    });
+    const textLines = (Array.isArray(lines) ? lines : [lines]).map((item) => String(item || '').trim()).filter(Boolean);
+    const parsed = parseKeypairLines(textLines);
+    const echServerKeys = parsed['private key'] || parsed.privatekey || parsed.echserverkeys || parsed.key || '';
+    const echConfigList = parsed['config list'] || parsed.configlist || parsed.echconfiglist || parsed.config || parsed.publickey || '';
+    if (!echServerKeys && !echConfigList && textLines.length === 0) {
+        return { data: { success: false, msg: 'Unable to generate an ECH certificate', obj: null } };
+    }
+    return ok({
+        echServerKeys: echServerKeys || textLines.join('\n'),
+        echConfigList: echConfigList || textLines.join('\n'),
+        raw: textLines,
+    });
+}
+
+async function handleVlessEnc(ctx: FacadeContext): Promise<FacadeResult> {
+    const lines = await ctx.transport.request('GET', 'keypairs', { params: { k: 'vless_enc' } });
+    const textLines = (Array.isArray(lines) ? lines : [lines]).map((item) => String(item || '').trim()).filter(Boolean);
+    const parsed = parseKeypairLines(textLines);
+    const decryption = parsed.decryption || parsed.privatekey || '';
+    const encryption = parsed.encryption || parsed.publickey || '';
+    if (!decryption && !encryption) {
+        return { data: { success: false, msg: 'Unable to generate VLESS encryption parameters', obj: null } };
+    }
+    return ok({
+        auths: [{
+            label: 'mlkem768x25519plus',
+            decryption,
+            encryption,
+        }],
+        decryption,
+        encryption,
+    });
+}
+
+async function handleWebCertFiles(ctx: FacadeContext): Promise<FacadeResult> {
+    const panelSettings = await ctx.transport.request('GET', 'settings').catch(() => null);
+    return ok({
+        webCertFile: normalizeText(panelSettings?.webCertFile),
+        webKeyFile: normalizeText(panelSettings?.webKeyFile),
+        webDomain: normalizeText(panelSettings?.webDomain),
+    });
+}
+
 async function handleUuid(): Promise<FacadeResult> {
     return ok(crypto.randomUUID());
 }
@@ -2450,6 +2511,10 @@ const ROUTES: Array<[RegExp, Handler]> = [
     [/^\/panel\/api\/server\/(?:getDb|database\/export)$/, handleExportDb],
     [/^\/panel\/api\/server\/(?:importDB|database\/import)$/, handleImportDb],
     [/^\/panel\/api\/server\/getNewX25519Cert$/, handleX25519],
+    [/^\/panel\/api\/server\/getNewWireguardKeypair$/, handleWireguardKeypair],
+    [/^\/panel\/api\/server\/getNewEchCert$/, handleEchCert],
+    [/^\/panel\/api\/server\/getNewVlessEnc$/, handleVlessEnc],
+    [/^\/panel\/api\/server\/(?:getWebCertFiles|tlsCertPaths)$/, handleWebCertFiles],
     [/^\/panel\/api\/server\/getNewUUID$/, handleUuid],
     [/^\/panel\/api\/server\/(?:logs|xraylogs)\/(\d+)$/, handleLogs],
     [/^\/(?:panel|server)\/api\/server\/log$/, handleLogs],
@@ -2458,7 +2523,7 @@ const ROUTES: Array<[RegExp, Handler]> = [
     [/^\/panel\/api\/setting\/apiTokens\/delete\/([^/]+)$/, handleDeleteApiToken],
     [/^\/panel\/api\/nodes\/list$/, async () => ok([])],
     [/^\/sub\/([^/]+)$/, handleSubscription],
-    [/^\/sui\/([A-Za-z]+)$/, handleNative],
+    [/^\/sui\/([A-Za-z0-9-]+)$/, handleNative],
 ];
 
 const UNSUPPORTED_FEATURES: Array<[RegExp, string]> = [

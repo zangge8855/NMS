@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
-import { LEGACY_PROTOCOL_ALIASES, PROTOCOL_SCHEMAS } from '../lib/protocolCatalog.js';
+import { LEGACY_PROTOCOL_ALIASES, PROTOCOL_SCHEMAS, SUI_PROTOCOL_SCHEMAS } from '../lib/protocolCatalog.js';
 
 const router = Router();
 
@@ -53,6 +53,7 @@ router.get('/', (req: Request, res: Response) => {
                 aliases: LEGACY_PROTOCOL_ALIASES,
             },
             protocols: PROTOCOL_SCHEMAS,
+            suiProtocols: SUI_PROTOCOL_SCHEMAS,
             clientFlowOptions: CLIENT_FLOW_OPTIONS,
             clientFlowProtocols: CLIENT_FLOW_PROTOCOLS,
             linkRequirements: LINK_REQUIREMENTS,

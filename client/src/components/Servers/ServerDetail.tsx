@@ -7,6 +7,7 @@ import EmptyState from '../UI/EmptyState';
 import ClientIpModal from '../UI/ClientIpModal';
 import Capabilities from '../Capabilities/Capabilities';
 import PanelApiTokens from './PanelApiTokens';
+import PanelCoreConsole from './PanelCoreConsole';
 import PanelFeatures from './panelFeatures/PanelFeatures';
 import ClientHwidSection from './panelFeatures/ClientHwidSection';
 import useAnimatedCounter from '../../hooks/useAnimatedCounter';
@@ -42,6 +43,7 @@ const SERVER_DETAIL_TABS = [
     { key: 'overview', label: 'Overview' },
     { key: 'inbounds', label: 'Inbounds' },
     { key: 'onlines', label: 'Online Users' },
+    { key: 'console', label: 'Console' },
     { key: 'capabilities', label: 'Capabilities' },
     { key: 'panelFeatures', label: 'Panel Features', xuiOnly: true },
     { key: 'apiTokens', label: 'API Tokens', adminOnly: true },
@@ -409,8 +411,10 @@ export default function ServerDetail() {
         .filter((tab) => (isAdmin || !tab.adminOnly) && (!isSui || !tab.xuiOnly))
         .map((tab) => ({
             ...tab,
-            label: t(`pages.serverDetail.tabs.${tab.key}`),
-        })), [isAdmin, isSui, t]);
+            label: tab.key === 'console'
+                ? (locale === 'en-US' ? 'Core Console' : '核心控制')
+                : t(`pages.serverDetail.tabs.${tab.key}`),
+        })), [isAdmin, isSui, locale, t]);
     const rovingTabs = useMemo(() => tabs.map((tabItem) => ({ id: tabItem.key })), [tabs]);
     useEffect(() => {
         // s-ui has none of the 3x-ui v3 panel features.
@@ -924,6 +928,18 @@ export default function ServerDetail() {
                                     </div>
                                 )}
                             </div>
+                        )}
+
+                        {/* Core Console Tab */}
+                        {activeTab === 'console' && serverId && (
+                            <PanelCoreConsole
+                                serverId={serverId}
+                                serverName={server?.name || serverId}
+                                isSui={isSui}
+                                isAdmin={isAdmin}
+                                canMutate={canMutate}
+                                onCoreMutated={() => fetchSnapshot({ preserveCurrent: true, force: true })}
+                            />
                         )}
 
                         {/* Capabilities Tab */}

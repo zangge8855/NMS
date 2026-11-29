@@ -179,12 +179,23 @@ function isServerAllowedByPolicy(policy: any = {}, serverId: string = ''): boole
     return true;
 }
 
+const HYSTERIA_PROTOCOL_ALIASES = new Set(['hysteria', 'hysteria2', 'hy2']);
+
 function isProtocolAllowedByPolicy(policy: any = {}, protocol: string = ''): boolean {
     const normalizedProtocol = normalizeText(protocol).toLowerCase();
     if (!normalizedProtocol) return false;
     const sanitized = sanitizePolicy(policy);
     if (sanitized.protocolScopeMode === 'none') return false;
-    if (sanitized.protocolScopeMode === 'selected' && !sanitized.allowedProtocols.includes(normalizedProtocol)) return false;
+    if (sanitized.protocolScopeMode === 'selected') {
+        if (sanitized.allowedProtocols.includes(normalizedProtocol)) return true;
+        if (
+            HYSTERIA_PROTOCOL_ALIASES.has(normalizedProtocol)
+            && sanitized.allowedProtocols.some((item: string) => HYSTERIA_PROTOCOL_ALIASES.has(item))
+        ) {
+            return true;
+        }
+        return false;
+    }
     return true;
 }
 

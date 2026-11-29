@@ -43,40 +43,6 @@ function readLogsSnapshot(snapshotKey: string) {
     };
 }
 
-function getSummaryToneMeta(tone?: string) {
-    if (tone === 'danger') {
-        return {
-            badge: 'badge-danger',
-            iconColor: 'var(--accent-danger)',
-            style: {
-                borderColor: 'var(--accent-danger)',
-                background: 'var(--accent-danger-bg)',
-                color: 'var(--accent-danger)',
-            },
-        };
-    }
-    if (tone === 'warning') {
-        return {
-            badge: 'badge-warning',
-            iconColor: 'var(--accent-warning)',
-            style: {
-                borderColor: 'var(--accent-warning)',
-                background: 'var(--accent-warning-bg)',
-                color: 'var(--accent-warning)',
-            },
-        };
-    }
-    return {
-        badge: 'badge-info',
-        iconColor: 'var(--accent-info)',
-        style: {
-            borderColor: 'var(--accent-info)',
-            background: 'var(--accent-info-bg)',
-            color: 'var(--accent-info)',
-        },
-    };
-}
-
 // sing-box (s-ui) prints bare upper-case levels: "2026-03-10 07:04:45 WARN [tag] ..."
 const BARE_LEVEL_PATTERN = /(?:^|\s)(FATAL|PANIC|ERROR|WARN|WARNING|INFO|DEBUG|TRACE)(?=\s|:|$)/;
 
@@ -197,11 +163,12 @@ export default function Logs({ embedded = false, sourceMode = 'auto', displayLab
         { value: 'error', label: t('pages.logs.levelError') },
         { value: 'none', label: t('pages.logs.levelNone') },
     ]), [t]);
+    const isSuiNode = !isGlobal && String((activeServer as any)?.panelType || '').trim().toLowerCase() === 'sui';
     const logSources = useMemo(() => ([
         { value: 'panel', label: t('pages.logs.sourcePanel') },
-        { value: 'xray', label: t('pages.logs.sourceXray') },
+        { value: 'xray', label: isSuiNode ? (locale === 'en-US' ? 'sing-box Logs' : 'sing-box 日志') : t('pages.logs.sourceXray') },
         { value: 'system', label: t('pages.logs.sourceSystem') },
-    ]), [t]);
+    ]), [isSuiNode, locale, t]);
     const initialResolvedSource = lockedSourceMode === 'auto' ? 'panel' : lockedSourceMode;
     const initialSnapshotKey = buildLogsSnapshotKey({
         activeServerId,
@@ -295,7 +262,6 @@ export default function Logs({ embedded = false, sourceMode = 'auto', displayLab
     serversRef.current = servers;
     const logsSnapshotKeyRef = useRef(logsSnapshotKey);
     logsSnapshotKeyRef.current = logsSnapshotKey;
-    const fetchSummaryMeta = getSummaryToneMeta(fetchSummary?.tone);
     // Reuse the shared form surface and rounded tokens so controls stay visually consistent.
     const filterSelectClassName = 'form-select rounded-lg';
     const keywordInputClassName = 'form-input rounded-lg logs-keyword-input';
@@ -742,12 +708,15 @@ export default function Logs({ embedded = false, sourceMode = 'auto', displayLab
                 )}
 
                 {fetchSummary?.message && (
-                    <div className="card mb-4 logs-summary-card" style={fetchSummaryMeta.style}>
+                    <div
+                        className="card mb-4 logs-summary-card"
+                        data-tone={fetchSummary.tone || 'warning'}
+                    >
                         <SectionHeader
                             className="card-header card-header-flat-tight section-header section-header--compact"
                             title={(
                                 <div className="flex items-center gap-8">
-                                    <HiOutlineExclamationTriangle style={{ color: fetchSummaryMeta.iconColor }} />
+                                    <HiOutlineExclamationTriangle className="logs-summary-icon" />
                                     <span className="text-sm">{fetchSummary.message}</span>
                                 </div>
                             )}

@@ -956,10 +956,10 @@ export default function Tools() {
                                                     compact divider
                                                     title={tool.label || tool.key}
                                                     subtitle={(locale === 'en-US' ? '' : TOOL_DESCRIPTIONS_ZH[tool.key]) || tool.description || copy.currentTool}
-                                                    meta={(
-                                                        <span className={`badge ${tool.available === false ? 'badge-danger' : 'badge-success'}`}>
-                                                            {tool.available === false ? copy.unavailable : copy.executable}
-                                                        </span>
+                                                    meta={tool.available === false ? (
+                                                        <span className="badge badge-danger">{copy.unavailable}</span>
+                                                    ) : (
+                                                        <span className="tool-card-ready-meta">{copy.executable}</span>
                                                     )}
                                                 />
 
@@ -972,7 +972,7 @@ export default function Tools() {
                                                 <div className="tool-card-actions">
                                                     <button
                                                         type="button"
-                                                        className="btn btn-primary btn-sm"
+                                                        className="btn btn-secondary btn-sm"
                                                         onClick={() => handleGenerate(tool)}
                                                         disabled={loading[tool.key] || tool.available === false}
                                                     >
@@ -982,7 +982,7 @@ export default function Tools() {
                                                     {results[tool.key] && (
                                                         <button
                                                             type="button"
-                                                            className="btn btn-secondary btn-sm"
+                                                            className="btn btn-primary btn-sm"
                                                             onClick={() => handleCopy(results[tool.key])}
                                                         >
                                                             <HiOutlineClipboard /> {copy.copy}

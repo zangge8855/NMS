@@ -31,7 +31,7 @@ export interface ProxyAccessDecision {
 }
 
 const KEY_GENERATOR_PATHS = [
-    /^\/panel\/api\/server\/getNew(?:UUID|X25519Cert|mldsa65|mlkem768|VlessEnc|EchCert)$/,
+    /^\/panel\/api\/server\/getNew(?:UUID|X25519Cert|mldsa65|mlkem768|VlessEnc|EchCert|WireguardKeypair)$/,
     /^\/panel\/api\/inbounds\/getNew(?:X25519Cert|mlkem768)$/,
 ];
 

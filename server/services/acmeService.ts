@@ -1319,12 +1319,14 @@ export async function dispatchCertificateToServers(
                             const sniMatch = matchesCertificateHost(serverCfg?.server_name, certHosts);
                             if (!sniMatch && options.applyAllTlsInbounds !== true) continue;
                             tlsMatched += 1;
-                            const nextServerCfg = {
+                            const nextServerCfg: any = {
                                 ...serverCfg,
                                 enabled: serverCfg?.enabled !== false,
                                 certificate: certLines,
                                 key: keyLines,
                             };
+                            delete nextServerCfg.certificate_path;
+                            delete nextServerCfg.key_path;
                             const saveRes = await client.post('/sui/save', {
                                 object: 'tls',
                                 action: 'edit',
@@ -1379,14 +1381,22 @@ export async function dispatchCertificateToServers(
                 let serverUpdatedInbounds = 0;
 
                 for (const inbound of inbounds) {
+                    const protocolLower = String(inbound?.protocol || '').trim().toLowerCase();
                     const wasStringStream = typeof inbound?.streamSettings === 'string';
                     const streamSettings = parseJsonObjectLike(inbound?.streamSettings, {});
-                    if (String(streamSettings?.security || '').toLowerCase() !== 'tls') continue;
+                    const isTlsStream = String(streamSettings?.security || '').toLowerCase() === 'tls';
+                    const wasStringSettings = typeof inbound?.settings === 'string';
+                    const inboundSettings = parseJsonObjectLike(inbound?.settings, {});
+                    const isTuicServerCert = protocolLower === 'tuic' && inboundSettings?.server && typeof inboundSettings.server === 'object';
+                    if (!isTlsStream && !isTuicServerCert) continue;
 
                     const tlsSettings = parseJsonObjectLike(streamSettings?.tlsSettings, {});
                     const inboundIdStr = String(inbound?.id ?? '').trim();
-                    const sniMatch = matchesCertificateHost(tlsSettings?.serverName, certHosts);
-                    const emptySniServerMatch = !String(tlsSettings?.serverName || '').trim()
+                    const targetSni = isTlsStream
+                        ? tlsSettings?.serverName
+                        : (inboundSettings?.server?.serverName || inboundSettings?.server?.sni || '');
+                    const sniMatch = matchesCertificateHost(targetSni, certHosts);
+                    const emptySniServerMatch = !String(targetSni || '').trim()
                         && matchesCertificateHost(serverHost, certHosts);
                     const explicitMatch = explicitInboundIds.size > 0 && explicitInboundIds.has(inboundIdStr);
 
@@ -1397,32 +1407,49 @@ export async function dispatchCertificateToServers(
 
                     matchedInbounds += 1;
 
-                    const existingCerts = Array.isArray(tlsSettings.certificates) ? tlsSettings.certificates : [];
-                    const preservedOtherCerts = existingCerts.filter((entry: any) => {
-                        const usage = String(entry?.usage || 'encipherment').trim().toLowerCase();
-                        return usage && usage !== 'encipherment' && usage !== 'issue';
-                    });
+                    const updatePayload: any = { ...inbound };
 
-                    const nextTlsSettings = {
-                        ...tlsSettings,
-                        certificates: [
-                            {
-                                certificate: certLines,
-                                key: keyLines,
-                                usage: 'encipherment',
-                            },
-                            ...preservedOtherCerts,
-                        ],
-                    };
-                    const nextStreamSettings = {
-                        ...streamSettings,
-                        tlsSettings: nextTlsSettings,
-                    };
+                    if (isTlsStream) {
+                        const existingCerts = Array.isArray(tlsSettings.certificates) ? tlsSettings.certificates : [];
+                        const preservedOtherCerts = existingCerts.filter((entry: any) => {
+                            const usage = String(entry?.usage || 'encipherment').trim().toLowerCase();
+                            return usage && usage !== 'encipherment' && usage !== 'issue';
+                        });
 
-                    await postUpdateInboundCompat(client, inbound.id, {
-                        ...inbound,
-                        streamSettings: wasStringStream ? JSON.stringify(nextStreamSettings) : nextStreamSettings,
-                    });
+                        const nextTlsSettings = {
+                            ...tlsSettings,
+                            certificates: [
+                                {
+                                    certificate: certLines,
+                                    key: keyLines,
+                                    usage: 'encipherment',
+                                },
+                                ...preservedOtherCerts,
+                            ],
+                        };
+                        const nextStreamSettings = {
+                            ...streamSettings,
+                            tlsSettings: nextTlsSettings,
+                        };
+                        updatePayload.streamSettings = wasStringStream ? JSON.stringify(nextStreamSettings) : nextStreamSettings;
+                    }
+
+                    if (isTuicServerCert) {
+                        const nextServer = {
+                            ...inboundSettings.server,
+                            certificate: certLines.join('\n'),
+                            private_key: keyLines.join('\n'),
+                        };
+                        delete nextServer.certificateFile;
+                        delete nextServer.keyFile;
+                        const nextSettings = {
+                            ...inboundSettings,
+                            server: nextServer,
+                        };
+                        updatePayload.settings = wasStringSettings ? JSON.stringify(nextSettings) : nextSettings;
+                    }
+
+                    await postUpdateInboundCompat(client, inbound.id, updatePayload);
 
                     serverUpdatedInbounds += 1;
                     updatedInboundCount += 1;

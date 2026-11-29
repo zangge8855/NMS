@@ -453,6 +453,7 @@ export default function Subscriptions() {
     const [selectedServerId, setSelectedServerId] = useState(initialSelectedServerId);
     const [loading, setLoading] = useState(() => Boolean(initialSelectedEmail) && initialResult == null);
     const [refreshing, setRefreshing] = useState(false);
+    const [loadError, setLoadError] = useState('');
     const [result, setResult] = useState(initialResult);
     const [profileKey, setProfileKey] = useState(() => bootstrapRef.current?.profileKey || initialResult?.bundle?.defaultProfileKey || 'v2rayn');
     const [routingPolicy, setRoutingPolicy] = useState('rules');
@@ -654,6 +655,7 @@ export default function Subscriptions() {
         const preserveCurrent = options.preserveCurrent === true;
         const requestId = subscriptionRequestIdRef.current + 1;
         subscriptionRequestIdRef.current = requestId;
+        setLoadError('');
         if (!preserveCurrent) {
             setLoading(true);
         } else {
@@ -674,6 +676,7 @@ export default function Subscriptions() {
                 selectedServerId: requestServerId,
             });
             hasHydratedLiveRef.current = true;
+            setLoadError('');
             setResult(nextResult);
             setProfileKey((currentKey) => {
                 const availableKeys = Array.isArray(nextResult.bundle?.availableProfiles)
@@ -686,10 +689,11 @@ export default function Subscriptions() {
             });
         } catch (error) {
             if (requestId !== subscriptionRequestIdRef.current) return;
+            const msg = getErrorMessage(error, tRef.current('comp.subscriptions.subLoadFailed'), localeRef.current);
+            setLoadError(msg);
             if (!preserveCurrent) {
                 setResult(null);
             }
-            const msg = getErrorMessage(error, tRef.current('comp.subscriptions.subLoadFailed'), localeRef.current);
             toast.error(msg);
         } finally {
             if (requestId === subscriptionRequestIdRef.current) {
@@ -739,8 +743,8 @@ export default function Subscriptions() {
     }, []);
 
     useEffect(() => {
-        if (!isUserOnly) return;
-        if (!selectedEmail && defaultIdentity) {
+        if (!isUserOnly || !defaultIdentity) return;
+        if (selectedEmail !== defaultIdentity) {
             setSelectedEmail(defaultIdentity);
         }
     }, [defaultIdentity, isUserOnly, selectedEmail]);
@@ -896,38 +900,42 @@ export default function Subscriptions() {
                                             <p className="subscription-user-section-text">{ui.userStepText}</p>
                                         </div>
 
-                                        <div
-                                            className="subscription-profile-switches subscription-profile-switches--compact subscription-profile-switches--user-stage"
-                                            role="group"
-                                            aria-label={ui.userStepTitle}
-                                        >
-                                            {displayedProfiles.map((item) => (
-                                                <button
-                                                    key={item.key}
-                                                    type="button"
-                                                    className="btn btn-sm btn-secondary"
-                                                    aria-pressed={profileKey === item.key}
-                                                    onClick={() => setProfileKey(item.key)}
+                                        <div className="subscription-user-config-controls">
+                                            {displayedProfiles.length > 0 && (
+                                                <div
+                                                    className="subscription-profile-switches subscription-profile-switches--compact subscription-profile-switches--user-stage"
+                                                    role="group"
+                                                    aria-label={ui.userStepTitle}
                                                 >
-                                                    {item.label}
-                                                </button>
-                                            ))}
-                                        </div>
+                                                    {displayedProfiles.map((item) => (
+                                                        <button
+                                                            key={item.key}
+                                                            type="button"
+                                                            className="btn btn-sm btn-secondary"
+                                                            aria-pressed={profileKey === item.key}
+                                                            onClick={() => setProfileKey(item.key)}
+                                                        >
+                                                            {item.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
 
-                                        <div className="subscription-routing-policy">
-                                            <label htmlFor="subscription-user-routing-policy-select" className="subscription-routing-policy-label">
-                                                {locale === 'en-US' ? 'Routing policy' : '路由策略'}
-                                            </label>
-                                            <select
-                                                id="subscription-user-routing-policy-select"
-                                                className="form-select form-select-sm subscription-routing-policy-select"
-                                                value={routingPolicy}
-                                                onChange={e => setRoutingPolicy(e.target.value)}
-                                            >
-                                                <option value="rules">{locale === 'en-US' ? 'Rules' : '规则策略'}</option>
-                                                <option value="global">{locale === 'en-US' ? 'Global' : '全局代理'}</option>
-                                                <option value="auto">{locale === 'en-US' ? 'Auto Select' : '自动优选'}</option>
-                                            </select>
+                                            <div className="subscription-routing-policy">
+                                                <label htmlFor="subscription-user-routing-policy-select" className="subscription-routing-policy-label">
+                                                    {locale === 'en-US' ? 'Routing policy' : '路由策略'}
+                                                </label>
+                                                <select
+                                                    id="subscription-user-routing-policy-select"
+                                                    className="form-select form-select-sm subscription-routing-policy-select"
+                                                    value={routingPolicy}
+                                                    onChange={e => setRoutingPolicy(e.target.value)}
+                                                >
+                                                    <option value="rules">{locale === 'en-US' ? 'Rules' : '规则策略'}</option>
+                                                    <option value="global">{locale === 'en-US' ? 'Global' : '全局代理'}</option>
+                                                    <option value="auto">{locale === 'en-US' ? 'Auto Select' : '自动优选'}</option>
+                                                </select>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -1143,21 +1151,70 @@ export default function Subscriptions() {
                 <div className={`subscriptions-workbench${shouldShowSideColumn ? '' : ' subscriptions-workbench--simple'}${shouldShowUserSummarySideColumn ? ' subscriptions-workbench--user-split' : ''}`}>
                     <div className="subscriptions-main-column">
                         {!result ? (
-                            <div className="card subscription-empty-card">
-                                <EmptyState
-                                    title={isUserOnly ? (defaultIdentity ? ui.loadingAddress : ui.noAssignedLink) : ui.inputEmailHint}
-                                    icon={<HiOutlineLink className="empty-state-svg" />}
-                                    action={isUserOnly ? (
-                                        <button type="button" className="btn btn-secondary" onClick={() => loadSubscription()} disabled={subscriptionBusy || !defaultIdentity}>
-                                            <HiOutlineArrowPath /> {ui.reload}
-                                        </button>
-                                    ) : (
-                                        <button type="button" className="btn btn-secondary" onClick={loadUsers} disabled={usersLoading}>
-                                            <HiOutlineArrowPath /> {ui.refreshUsers}
-                                        </button>
-                                    )}
-                                />
-                            </div>
+                            isUserOnly && loading && defaultIdentity ? (
+                                <div className="subscription-user-workbench" role="status" aria-live="polite" aria-label={ui.loadingAddress}>
+                                    <div className="subscription-user-pass subscription-user-pass--with-stub subscription-pass-skeleton">
+                                        <div className="subscription-user-pass-sheet">
+                                            <div className="subscription-user-pass-body">
+                                                <div className="subscription-pass-skeleton-head">
+                                                    <div className="skeleton" style={{ width: '180px', height: '28px', borderRadius: '6px' }} />
+                                                    <div className="skeleton" style={{ width: '280px', height: '16px', borderRadius: '4px' }} />
+                                                </div>
+                                                <div className="subscription-pass-skeleton-meters">
+                                                    {[1, 2, 3].map((idx) => (
+                                                        <div key={idx} className="subscription-pass-skeleton-meter">
+                                                            <div className="skeleton" style={{ width: '64px', height: '13px', borderRadius: '4px' }} />
+                                                            <div className="skeleton" style={{ width: '104px', height: '28px', borderRadius: '6px' }} />
+                                                            <div className="skeleton" style={{ width: '100%', height: '4px', borderRadius: '999px' }} />
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                <div className="subscription-pass-skeleton-stage">
+                                                    <div className="skeleton" style={{ width: '72%', height: '38px', borderRadius: '9px' }} />
+                                                    <div className="skeleton" style={{ width: '100%', height: '44px', borderRadius: '9px' }} />
+                                                </div>
+                                            </div>
+                                            {shouldShowInlineQr ? (
+                                                <div className="subscription-inline-qr subscription-user-pass-stub subscription-pass-skeleton-stub">
+                                                    <div className="skeleton" style={{ width: '76px', height: '14px', borderRadius: '4px' }} />
+                                                    <div className="skeleton" style={{ width: '148px', height: '148px', borderRadius: '14px' }} />
+                                                    <div className="skeleton" style={{ width: '132px', height: '13px', borderRadius: '4px' }} />
+                                                </div>
+                                            ) : null}
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="card subscription-empty-card">
+                                    <EmptyState
+                                        title={
+                                            isUserOnly
+                                                ? (loadError
+                                                    ? (locale === 'en-US' ? 'Unable to load subscription' : '订阅地址加载失败')
+                                                    : (defaultIdentity ? ui.loadingAddress : ui.noAssignedLink))
+                                                : ui.inputEmailHint
+                                        }
+                                        subtitle={isUserOnly && loadError ? loadError : undefined}
+                                        icon={isUserOnly && loadError
+                                            ? <HiOutlineExclamationTriangle className="empty-state-svg" />
+                                            : <HiOutlineLink className="empty-state-svg" />}
+                                        action={isUserOnly ? (
+                                            <button
+                                                type="button"
+                                                className={`btn ${loadError ? 'btn-primary' : 'btn-secondary'}`}
+                                                onClick={() => loadSubscription(defaultIdentity)}
+                                                disabled={subscriptionBusy || !defaultIdentity}
+                                            >
+                                                <HiOutlineArrowPath className={subscriptionBusy ? 'spinning' : ''} /> {ui.reload}
+                                            </button>
+                                        ) : (
+                                            <button type="button" className="btn btn-secondary" onClick={loadUsers} disabled={usersLoading}>
+                                                <HiOutlineArrowPath /> {ui.refreshUsers}
+                                            </button>
+                                        )}
+                                    />
+                                </div>
+                            )
                         ) : (
                             <>
                                 <div className={`card subscription-primary-card${isUserOnly ? ' subscription-primary-card--user' : ''}`}>

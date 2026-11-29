@@ -227,13 +227,13 @@ describe('public/sw.js cache hygiene', () => {
 
         const { listeners, store } = bootSw(async () => fetchResponse);
 
-        // 1. Activate deletes legacy nms-shell-v4 cache
-        store.set('nms-shell-v4', new Map([[assetUrl, fetchResponse]]));
+        // 1. Activate deletes legacy nms-shell-v5 cache and keeps nms-shell-v6
+        store.set('nms-shell-v5', new Map([[assetUrl, fetchResponse]]));
         const activateWaits: Promise<any>[] = [];
         listeners.activate[0]({ waitUntil: (p: Promise<any>) => activateWaits.push(p) });
         await Promise.all(activateWaits);
-        expect(store.has('nms-shell-v4')).toBe(false);
-        expect(store.has('nms-shell-v5')).toBe(true);
+        expect(store.has('nms-shell-v5')).toBe(false);
+        expect(store.has('nms-shell-v6')).toBe(true);
 
         // 2. Network returns 200 text/html for Login-D_dhDcAv.js -> must NOT be stored in cache
         let responsePromise: Promise<any> | null = null;
@@ -243,10 +243,10 @@ describe('public/sw.js cache hygiene', () => {
         });
         await responsePromise;
         await new Promise((r) => setTimeout(r, 10));
-        expect(store.get('nms-shell-v5')?.has(assetUrl)).toBe(false);
+        expect(store.get('nms-shell-v6')?.has(assetUrl)).toBe(false);
 
         // 3. Even if cache somehow contains a poisoned text/html entry, SW evicts it and fetches real JS
-        store.get('nms-shell-v5')!.set(assetUrl, fetchResponse);
+        store.get('nms-shell-v6')!.set(assetUrl, fetchResponse);
         fetchResponse = createMockResponse('export default function Login() {}', {
             status: 200,
             contentType: 'application/javascript; charset=UTF-8',
@@ -258,6 +258,6 @@ describe('public/sw.js cache hygiene', () => {
         const resolved = await responsePromise;
         await new Promise((r) => setTimeout(r, 10));
         expect(resolved.headers.get('content-type')).toContain('application/javascript');
-        expect(store.get('nms-shell-v5')?.get(assetUrl)?.headers.get('content-type')).toContain('application/javascript');
+        expect(store.get('nms-shell-v6')?.get(assetUrl)?.headers.get('content-type')).toContain('application/javascript');
     });
 });

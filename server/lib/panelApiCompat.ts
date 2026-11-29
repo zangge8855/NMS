@@ -3,7 +3,7 @@ import { normalizePanelType, PANEL_TYPE_SUI } from './panelType.js';
 import { normalizeInboundPayloadForXui } from './xuiInboundNormalizer.js';
 
 const UUID_PROTOCOLS = new Set<string>(['vmess', 'vless', 'tuic']);
-const PASSWORD_PROTOCOLS = new Set<string>(['trojan', 'shadowsocks']);
+const PASSWORD_PROTOCOLS = new Set<string>(['trojan', 'shadowsocks', 'anytls', 'naive', 'shadowtls', 'snell', 'mixed', 'socks', 'http', 'masque']);
 const AUTH_PROTOCOLS = new Set<string>(['hysteria', 'hysteria2', 'hy2']);
 
 function normalizeText(value: unknown): string {
@@ -115,6 +115,18 @@ export function sanitizeClientPayloadForPanel(client: any = {}): any {
     }
     if ('reset' in sanitized) {
         sanitized.reset = Number(sanitized.reset) || 0;
+    }
+    if ('resetDay' in sanitized) {
+        sanitized.resetDay = Number(sanitized.resetDay) || 0;
+    }
+    if ('resetWeekday' in sanitized) {
+        sanitized.resetWeekday = Number(sanitized.resetWeekday) || 0;
+    }
+    if ('resetMax' in sanitized) {
+        sanitized.resetMax = Number(sanitized.resetMax) || 0;
+    }
+    if ('trafficResetDay' in sanitized) {
+        sanitized.trafficResetDay = Number(sanitized.trafficResetDay) || 0;
     }
     if ('speedLimitUp' in sanitized) {
         sanitized.speedLimitUp = Number(sanitized.speedLimitUp) || 0;
@@ -251,7 +263,7 @@ function assertPanelResponseSuccess(response: any, fallbackMessage: string): any
 function valuesEqual(field: string, left: any, right: any): boolean {
     // Exact: a case-only rename that the legacy route ignored must not pass as applied.
     if (field === 'email') return normalizeClientEmail(left) === normalizeClientEmail(right);
-    if (['expiryTime', 'limitIp', 'totalGB'].includes(field)) {
+    if (['expiryTime', 'limitIp', 'totalGB', 'tgId', 'reset', 'resetDay', 'resetWeekday', 'resetMax', 'trafficResetDay', 'speedLimitUp', 'speedLimitDown'].includes(field)) {
         return Number(left || 0) === Number(right || 0);
     }
     if (field === 'enable') return (left !== false) === (right !== false);
@@ -275,7 +287,11 @@ function resolveActualFieldForMatch(actual: any, field: string): any {
 }
 
 export function clientUpdateMatches(actual: any = {}, expected: any = {}): boolean {
-    const fields = ['email', 'id', 'uuid', 'password', 'auth', 'subId', 'flow', 'expiryTime', 'limitIp', 'totalGB', 'enable'];
+    const fields = [
+        'email', 'id', 'uuid', 'password', 'auth', 'subId', 'flow', 'expiryTime', 'limitIp', 'totalGB', 'enable',
+        'comment', 'tgId', 'reset', 'group', 'resetDay', 'resetWeekday', 'resetMax', 'trafficReset', 'trafficResetDay',
+        'speedLimitUp', 'speedLimitDown',
+    ];
     return fields.every((field) => {
         if (!Object.prototype.hasOwnProperty.call(expected || {}, field)) return true;
         return valuesEqual(field, resolveActualFieldForMatch(actual, field), expected?.[field]);
@@ -739,13 +755,17 @@ export async function postBulkAdjustClientsCompat(panelClient: any, payload: any
     ));
     const addDays = Number(payload.addDays || 0) || 0;
     const addBytes = Number(payload.addBytes || 0) || 0;
+    const body: Record<string, any> = {
+        emails,
+        addDays,
+        addBytes,
+    };
+    if (payload.limitHwid !== undefined && payload.limitHwid !== null && payload.limitHwid !== '') {
+        body.limitHwid = Math.max(0, Number(payload.limitHwid) || 0);
+    }
 
     try {
-        return await postJson(panelClient, '/panel/api/clients/bulkAdjust', {
-            emails,
-            addDays,
-            addBytes,
-        });
+        return await postJson(panelClient, '/panel/api/clients/bulkAdjust', body);
     } catch (error) {
         if (!isUnsupportedPanelEndpointError(error)) {
             throw error;
@@ -1215,8 +1235,9 @@ async function postAddInboundRequest(panelClient: any, payload: any): Promise<an
 
 const CLIENT_SYNC_FIELDS = [
     'id', 'uuid', 'password', 'auth', 'secret', 'flow', 'security', 'email', 'limitIp', 'totalGB',
-    'expiryTime', 'enable', 'tgId', 'subId', 'comment', 'reset', 'publicKey', 'privateKey',
-    'preSharedKey', 'allowedIPs', 'keepAlive', 'adTag',
+    'expiryTime', 'enable', 'tgId', 'subId', 'comment', 'reset', 'group', 'resetDay', 'resetWeekday',
+    'resetMax', 'trafficReset', 'trafficResetDay', 'speedLimitUp', 'speedLimitDown',
+    'publicKey', 'privateKey', 'preSharedKey', 'allowedIPs', 'keepAlive', 'adTag',
 ];
 
 function comparableClientValue(value: any): string {

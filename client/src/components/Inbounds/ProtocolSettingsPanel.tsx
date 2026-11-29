@@ -238,8 +238,21 @@ export default function ProtocolSettingsPanel({
             if (!nextMasquerade.type) delete draft.hysteriaSettings.masquerade;
             else draft.hysteriaSettings.masquerade = nextMasquerade;
         });
+        const udphopPorts = String(
+            (Array.isArray(stream?.finalmask?.udp) ? stream.finalmask.udp : []).find((item: any) => item?.type === 'udphop')?.settings?.remotePorts || ''
+        );
+        const setUdphopPorts = (next: string) => {
+            updateStream((draft) => {
+                const finalmask = isObject(draft.finalmask) ? draft.finalmask : {};
+                const udp = (Array.isArray(finalmask.udp) ? finalmask.udp : []).filter((item: any) => item?.type !== 'udphop');
+                const trimmed = next.trim();
+                if (trimmed) udp.push({ type: 'udphop', settings: { remotePorts: trimmed } });
+                draft.finalmask = { ...finalmask, udp, tcp: Array.isArray(finalmask.tcp) ? finalmask.tcp : [] };
+                if (draft.finalmask.udp.length === 0 && draft.finalmask.tcp.length === 0) delete draft.finalmask;
+            });
+        };
         return (
-            <Section title={L('Hysteria2 设置', 'Hysteria2 settings')}>
+            <Section title={protocol === 'hysteria' && Number(settings?.version) === 1 ? L('Hysteria (v1) 设置', 'Hysteria (v1) settings') : L('Hysteria2 设置', 'Hysteria2 settings')}>
                 <div className="form-group mb-3">
                     <label htmlFor="inbound-modal-client-password" className="form-label">{L('客户端密码', 'Client password')}</label>
                     <SecretInput
@@ -278,6 +291,54 @@ export default function ProtocolSettingsPanel({
                             })}
                         />
                         <Hint>{L('2–600，默认 60', '2–600, default 60')}</Hint>
+                    </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4 mb-3">
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-hy-up-mbps" className="form-label">{L('上行带宽上限 (Mbps)', 'Up bandwidth cap (Mbps)')}</label>
+                        <NumberInput
+                            id="inbound-modal-hy-up-mbps"
+                            value={settings?.up_mbps ?? 0}
+                            fallback={0}
+                            min={0}
+                            onChange={(next) => updateSettings((draft) => { draft.up_mbps = next; })}
+                        />
+                        <Hint>{L('0 = 由客户端协商（s-ui / Hysteria）', '0 = client negotiated (s-ui / Hysteria)')}</Hint>
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-hy-down-mbps" className="form-label">{L('下行带宽上限 (Mbps)', 'Down bandwidth cap (Mbps)')}</label>
+                        <NumberInput
+                            id="inbound-modal-hy-down-mbps"
+                            value={settings?.down_mbps ?? 0}
+                            fallback={0}
+                            min={0}
+                            onChange={(next) => updateSettings((draft) => { draft.down_mbps = next; })}
+                        />
+                    </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4 mb-3 items-end">
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-hy-udphop" className="form-label">{L('UDP 端口跳跃 (udphop)', 'UDP port hopping (udphop)')}</label>
+                        <input
+                            id="inbound-modal-hy-udphop"
+                            name="inbound-modal-hy-udphop"
+                            className="form-input font-mono"
+                            value={udphopPorts}
+                            placeholder="20000-30000"
+                            onChange={(e) => setUdphopPorts(e.target.value)}
+                        />
+                        <Hint>{L('例如 20000-30000，留空不启用', 'e.g. 20000-30000, empty = off')}</Hint>
+                    </div>
+                    <div className="form-group">
+                        <label className="inbound-inline-checkbox-label">
+                            <input
+                                name="inbound-modal-hy-ignore-bw"
+                                type="checkbox"
+                                checked={Boolean(settings?.ignore_client_bandwidth)}
+                                onChange={(e) => updateSettings((draft) => { draft.ignore_client_bandwidth = e.target.checked; })}
+                            />
+                            {L('忽略客户端声明带宽 (ignore_client_bandwidth)', 'Ignore client bandwidth')}
+                        </label>
                     </div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
@@ -998,6 +1059,290 @@ export default function ProtocolSettingsPanel({
                         'Creates a virtual adapter on the node for its own traffic. Needs root/administrator, and has no users or subscriptions. Any free port works.'
                     )}
                 </Hint>
+            </Section>
+        );
+    }
+
+    if (protocol === 'anytls') {
+        const secret = String(client?.password || '');
+        const setSecret = (next: string) => updateSettings((draft) => {
+            const target = firstClient(draft);
+            target.password = next;
+        });
+        return (
+            <Section title={L('AnyTLS 设置', 'AnyTLS settings')}>
+                <div className="form-group mb-3">
+                    <label htmlFor="inbound-modal-anytls-password" className="form-label">{L('客户端密码', 'Client password')}</label>
+                    <SecretInput
+                        id="inbound-modal-anytls-password"
+                        value={secret}
+                        onChange={setSecret}
+                        onGenerate={() => setSecret(randomString(16, ALPHA_NUM_CHARS))}
+                        generateLabel={generate}
+                    />
+                    <Hint>{clientHint}</Hint>
+                </div>
+                <Hint>{certHint}</Hint>
+            </Section>
+        );
+    }
+
+    if (protocol === 'naive') {
+        const secret = String(client?.password || '');
+        const setSecret = (next: string) => updateSettings((draft) => {
+            const target = firstClient(draft);
+            target.password = next;
+        });
+        return (
+            <Section title={L('NaiveProxy 设置', 'NaiveProxy settings')}>
+                <div className="grid grid-cols-2 gap-4 mb-3">
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-naive-password" className="form-label">{L('客户端密码', 'Client password')}</label>
+                        <SecretInput
+                            id="inbound-modal-naive-password"
+                            value={secret}
+                            onChange={setSecret}
+                            onGenerate={() => setSecret(randomString(16, ALPHA_NUM_CHARS))}
+                            generateLabel={generate}
+                        />
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-naive-network" className="form-label">{L('传输网络', 'Network')}</label>
+                        <select
+                            id="inbound-modal-naive-network"
+                            className="form-select"
+                            value={String(settings?.network || 'tcp')}
+                            onChange={(e) => updateSettings((draft) => { draft.network = e.target.value; })}
+                        >
+                            <option value="tcp">TCP (HTTPS)</option>
+                            <option value="udp">UDP (QUIC)</option>
+                        </select>
+                    </div>
+                </div>
+                <Hint>{certHint}</Hint>
+            </Section>
+        );
+    }
+
+    if (protocol === 'shadowtls') {
+        const secret = String(client?.password || '');
+        const handshake = isObject(settings?.handshake) ? settings.handshake : {};
+        return (
+            <Section title={L('ShadowTLS 设置', 'ShadowTLS settings')}>
+                <div className="grid grid-cols-2 gap-4 mb-3">
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-shadowtls-ver" className="form-label">{L('协议版本', 'Protocol version')}</label>
+                        <select
+                            id="inbound-modal-shadowtls-ver"
+                            className="form-select"
+                            value={String(settings?.version ?? 3)}
+                            onChange={(e) => updateSettings((draft) => { draft.version = Number(e.target.value) || 3; })}
+                        >
+                            <option value="3">v3</option>
+                            <option value="2">v2</option>
+                        </select>
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-shadowtls-password" className="form-label">{L('客户端密码', 'Client password')}</label>
+                        <SecretInput
+                            id="inbound-modal-shadowtls-password"
+                            value={secret}
+                            onChange={(next) => updateSettings((draft) => {
+                                const target = firstClient(draft);
+                                target.password = next;
+                            })}
+                            onGenerate={() => updateSettings((draft) => {
+                                const target = firstClient(draft);
+                                target.password = randomString(16, ALPHA_NUM_CHARS);
+                            })}
+                            generateLabel={generate}
+                        />
+                    </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4 mb-3">
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-shadowtls-hs-server" className="form-label">{L('握手目标域名', 'Handshake server')}</label>
+                        <input
+                            id="inbound-modal-shadowtls-hs-server"
+                            className="form-input font-mono"
+                            value={String(handshake.server || '')}
+                            placeholder="www.microsoft.com"
+                            onChange={(e) => updateSettings((draft) => {
+                                draft.handshake = { ...(isObject(draft.handshake) ? draft.handshake : {}), server: e.target.value.trim() };
+                            })}
+                        />
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-shadowtls-hs-port" className="form-label">{L('握手目标端口', 'Handshake port')}</label>
+                        <NumberInput
+                            id="inbound-modal-shadowtls-hs-port"
+                            value={handshake.server_port ?? 443}
+                            fallback={443}
+                            min={1}
+                            max={65535}
+                            onChange={(next) => updateSettings((draft) => {
+                                draft.handshake = { ...(isObject(draft.handshake) ? draft.handshake : {}), server_port: next };
+                            })}
+                        />
+                    </div>
+                </div>
+                <label className="inbound-inline-checkbox-label">
+                    <input
+                        type="checkbox"
+                        checked={settings?.strict_mode !== false}
+                        onChange={(e) => updateSettings((draft) => { draft.strict_mode = e.target.checked; })}
+                    />
+                    {L('严格模式 (strict_mode)', 'Strict mode')}
+                </label>
+            </Section>
+        );
+    }
+
+    if (protocol === 'snell') {
+        const secret = String(client?.password || '');
+        return (
+            <Section title={L('Snell 设置', 'Snell settings')}>
+                <div className="grid grid-cols-2 gap-4">
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-snell-ver" className="form-label">{L('协议版本', 'Protocol version')}</label>
+                        <select
+                            id="inbound-modal-snell-ver"
+                            className="form-select"
+                            value={String(settings?.version ?? 4)}
+                            onChange={(e) => updateSettings((draft) => { draft.version = Number(e.target.value) || 4; })}
+                        >
+                            <option value="4">v4</option>
+                            <option value="3">v3</option>
+                        </select>
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-snell-psk" className="form-label">{L('预共享密钥 (PSK)', 'Pre-shared key')}</label>
+                        <SecretInput
+                            id="inbound-modal-snell-psk"
+                            value={secret}
+                            onChange={(next) => updateSettings((draft) => {
+                                const target = firstClient(draft);
+                                target.password = next;
+                            })}
+                            onGenerate={() => updateSettings((draft) => {
+                                const target = firstClient(draft);
+                                target.password = randomString(24, ALPHA_NUM_CHARS);
+                            })}
+                            generateLabel={generate}
+                        />
+                    </div>
+                </div>
+            </Section>
+        );
+    }
+
+    if (protocol === 'socks') {
+        const accounts = Array.isArray(settings?.accounts) ? settings.accounts : [];
+        return (
+            <Section title={L('SOCKS 代理设置', 'SOCKS proxy settings')}>
+                <AccountsEditor
+                    idPrefix="inbound-modal-socks-account"
+                    accounts={accounts}
+                    onChange={(next) => updateSettings((draft) => { draft.accounts = next; })}
+                    labels={{
+                        user: L('用户名', 'Username'),
+                        pass: L('密码', 'Password'),
+                        add: L('添加账号', 'Add account'),
+                        remove: L('删除', 'Remove'),
+                        empty: L('留空时由 s-ui 客户端认证或无认证访问。', 'Leave empty to use s-ui clients or open access.'),
+                    }}
+                />
+            </Section>
+        );
+    }
+
+    if (protocol === 'direct' || protocol === 'tproxy') {
+        return (
+            <Section title={protocol === 'direct' ? L('Direct 转发设置', 'Direct inbound settings') : L('TProxy 透明代理设置', 'TProxy settings')}>
+                <div className="grid grid-cols-2 gap-4">
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-direct-net" className="form-label">{L('监听网络', 'Network')}</label>
+                        <select
+                            id="inbound-modal-direct-net"
+                            className="form-select"
+                            value={String(settings?.network || 'tcp,udp')}
+                            onChange={(e) => updateSettings((draft) => { draft.network = e.target.value; })}
+                        >
+                            <option value="tcp,udp">TCP + UDP</option>
+                            <option value="tcp">TCP</option>
+                            <option value="udp">UDP</option>
+                        </select>
+                    </div>
+                    {protocol === 'direct' && (
+                        <>
+                            <div className="form-group">
+                                <label htmlFor="inbound-modal-direct-addr" className="form-label">{L('目标覆盖地址', 'Override address')}</label>
+                                <input
+                                    id="inbound-modal-direct-addr"
+                                    className="form-input font-mono"
+                                    value={String(settings?.override_address || '')}
+                                    placeholder="127.0.0.1"
+                                    onChange={(e) => updateSettings((draft) => { draft.override_address = e.target.value.trim(); })}
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="inbound-modal-direct-port" className="form-label">{L('目标覆盖端口', 'Override port')}</label>
+                                <NumberInput
+                                    id="inbound-modal-direct-port"
+                                    value={settings?.override_port ?? 0}
+                                    fallback={0}
+                                    min={0}
+                                    max={65535}
+                                    onChange={(next) => updateSettings((draft) => { draft.override_port = next; })}
+                                />
+                            </div>
+                        </>
+                    )}
+                </div>
+            </Section>
+        );
+    }
+
+    if (protocol === 'cloudflared') {
+        return (
+            <Section title={L('Cloudflared 隧道设置', 'Cloudflared tunnel settings')}>
+                <div className="form-group mb-3">
+                    <label htmlFor="inbound-modal-cf-token" className="form-label">{L('Tunnel Token', 'Tunnel Token')}</label>
+                    <SecretInput
+                        id="inbound-modal-cf-token"
+                        value={String(settings?.token || '')}
+                        onChange={(next) => updateSettings((draft) => { draft.token = next.trim(); })}
+                        onGenerate={() => {}}
+                        generateLabel=""
+                        placeholder="eyJhIjoi..."
+                    />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-cf-ha" className="form-label">{L('高可用连接数 (ha_connections)', 'HA connections')}</label>
+                        <NumberInput
+                            id="inbound-modal-cf-ha"
+                            value={settings?.ha_connections ?? 4}
+                            fallback={4}
+                            min={1}
+                            max={16}
+                            onChange={(next) => updateSettings((draft) => { draft.ha_connections = next; })}
+                        />
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-cf-proto" className="form-label">{L('传输协议', 'Protocol')}</label>
+                        <select
+                            id="inbound-modal-cf-proto"
+                            className="form-select"
+                            value={String(settings?.protocol || 'auto')}
+                            onChange={(e) => updateSettings((draft) => { draft.protocol = e.target.value; })}
+                        >
+                            <option value="auto">Auto</option>
+                            <option value="quic">QUIC</option>
+                            <option value="http2">HTTP/2</option>
+                        </select>
+                    </div>
+                </div>
             </Section>
         );
     }

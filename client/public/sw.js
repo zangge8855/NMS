@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'nms-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v5`;
+const CACHE_NAME = `${CACHE_PREFIX}v6`;
 // Hashed build assets accumulate across deployments; keep only the newest ones.
 const MAX_RUNTIME_ENTRIES = 80;
 // The app can be served below a custom access path, so every cached URL is
@@ -124,7 +124,7 @@ self.addEventListener('fetch', (event) => {
     // cached app shell whenever a fresh HTML response succeeds.
     if (request.mode === 'navigate') {
         event.respondWith(
-            fetch(request)
+            fetch(request, { cache: 'no-cache' })
                 .then((response) => {
                     if (response && response.status === 200 && response.type === 'basic' && isHtmlResponse(response)) {
                         const clone = response.clone();
