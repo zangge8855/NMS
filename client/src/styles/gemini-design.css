@@ -21,6 +21,19 @@
   --gd-normal: 200ms;
 }
 
+/* Remove legacy tiled grid-line backgrounds from body & root surfaces */
+html,
+body,
+:root[data-theme] body {
+  background-image: none !important;
+  background-size: auto !important;
+}
+
+:root[data-theme] body::before,
+:root[data-theme] body::after {
+  background-image: none !important;
+}
+
 /* --------------------------------------------------------------------------
    1. Architectural Navigation Rail (Harmonized across Dark & Light Modes)
    -------------------------------------------------------------------------- */
@@ -326,7 +339,7 @@
 }
 
 /* Quiet header page actions on Dashboard */
-:root[data-theme] .header-actions .btn.btn-secondary:not(.dashboard-refresh-btn):not(.notification-trigger) {
+:root[data-theme] .header-actions .btn.btn-secondary:not(.dashboard-refresh-btn):not(.dashboard-manual-refresh-btn):not(.notification-trigger) {
   background: transparent !important;
   border-color: transparent !important;
   color: var(--text-secondary);
@@ -337,30 +350,86 @@
   transition: background-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
 }
 
-:root[data-theme] .header-actions .btn.btn-secondary:not(.dashboard-refresh-btn):not(.notification-trigger):hover {
+:root[data-theme] .header-actions .btn.btn-secondary:not(.dashboard-refresh-btn):not(.dashboard-manual-refresh-btn):not(.notification-trigger):hover {
   background: var(--surface-hover) !important;
   border-color: transparent !important;
   color: var(--text-primary);
 }
 
+:root[data-theme] .dashboard-freshness-note {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding-inline: 4px;
+}
+
+:root[data-theme] .dashboard-freshness-note.is-paused {
+  color: var(--accent-warning);
+}
+
+:root[data-theme] .dashboard-refresh-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--surface-panel);
+  overflow: hidden;
+}
+
 :root[data-theme] .header-actions .dashboard-refresh-btn {
   background: transparent !important;
-  border: 1px solid var(--border-color) !important;
+  border: 0 !important;
+  border-radius: 0 !important;
   color: var(--text-secondary) !important;
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 540;
+  min-height: 32px;
+  padding-inline: 10px;
   box-shadow: none !important;
-  transition: background-color var(--gd-fast) var(--gd-ease), border-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
+  transition: background-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
 }
 
 :root[data-theme] .header-actions .dashboard-refresh-btn.is-on {
   background: var(--accent-primary-bg) !important;
-  border-color: var(--accent-primary-border) !important;
   color: var(--text-primary) !important;
 }
 
 :root[data-theme] .header-actions .dashboard-refresh-btn:hover {
-  border-color: var(--border-color-hover) !important;
+  background: var(--surface-hover) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme] .dashboard-refresh-compact-icon {
+  display: none;
+}
+
+@media (max-width: 1100px) {
+  :root[data-theme] .dashboard-refresh-compact-icon {
+    display: inline-block;
+  }
+
+  :root[data-theme] .dashboard-refresh-btn .dashboard-live-dot {
+    display: none;
+  }
+}
+
+:root[data-theme] .header-actions .dashboard-manual-refresh-btn {
+  background: transparent !important;
+  border: 0 !important;
+  border-inline-start: 1px solid var(--border-subtle) !important;
+  border-radius: 0 !important;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  color: var(--text-secondary) !important;
+  box-shadow: none !important;
+  transition: background-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
+}
+
+:root[data-theme] .header-actions .dashboard-manual-refresh-btn:hover:not(:disabled) {
   background: var(--surface-hover) !important;
   color: var(--text-primary) !important;
 }
@@ -421,43 +490,21 @@
 }
 
 /* --------------------------------------------------------------------------
-   4. Architectural Login Gateway (Full-bleed Meridian Topology Stage)
+   4. Architectural Login Gateway (Calm Ink Canvas + Signature Pass Card)
    -------------------------------------------------------------------------- */
 :root[data-theme] .login-page {
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
+  background-color: var(--ink-canvas);
+  background-image: none !important;
+  background-size: auto !important;
 }
 
-:root[data-theme="dark"] .login-page {
-  background-color: #070b11;
-  background-image:
-    linear-gradient(to right, rgba(198, 216, 236, 0.026) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(198, 216, 236, 0.026) 1px, transparent 1px);
-  background-size: 64px 64px;
-  background-position: center center;
-}
-
-:root[data-theme="light"] .login-page {
-  background-color: #edf1f6;
-  background-image:
-    linear-gradient(to right, rgba(13, 23, 36, 0.032) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(13, 23, 36, 0.032) 1px, transparent 1px);
-  background-size: 64px 64px;
-  background-position: center center;
-}
-
-:root[data-theme] .login-meridian-backdrop {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 0;
-  color: var(--text-secondary);
-}
-
-:root[data-theme="light"] .login-meridian-backdrop {
-  color: #1f3347;
+:root[data-theme] .login-page::before,
+:root[data-theme] .login-page::after {
+  display: none !important;
+  content: none !important;
+  background-image: none !important;
 }
 
 :root[data-theme] .login-shell {
@@ -474,18 +521,18 @@
 }
 
 :root[data-theme] .login-top-actions .theme-toggle-btn {
-  background: color-mix(in srgb, var(--surface-panel) 78%, transparent);
+  background: var(--surface-panel);
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   color: var(--text-secondary);
-  box-shadow: none;
+  box-shadow: var(--shadow-xs);
   transition: background-color var(--gd-fast) var(--gd-ease), border-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
 }
 
 :root[data-theme] .login-top-actions .theme-toggle-btn:hover {
-  background: var(--surface-panel);
+  background: var(--surface-panel-hover);
   border-color: var(--border-color-hover);
   color: var(--text-primary);
 }
@@ -495,27 +542,51 @@
   overflow: hidden;
   border-radius: 16px;
   border: 1px solid var(--border-color);
-  background: color-mix(in srgb, var(--surface-panel) 94%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: var(--surface-panel);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--shadow-md) !important;
+}
+
+:root[data-theme="dark"] .login-card.login-pass {
   box-shadow: var(--shadow-lg), inset 0 1px 0 var(--surface-specular) !important;
 }
 
-/* Precision instrument top signal hairline */
-:root[data-theme] .login-card.login-pass::before {
+:root[data-theme] .login-brand-row.login-pass-stub {
+  padding: 26px 32px 22px;
+  gap: 12px;
+  background: var(--pass-stub-bg);
+  color: var(--pass-stub-text);
+}
+
+:root[data-theme] .login-pass-perf {
+  position: relative;
+  height: 1px;
+  border-block-start: 1px dashed var(--border-color-hover);
+  background: transparent;
+  margin: 0;
+}
+
+:root[data-theme] .login-pass-perf::before,
+:root[data-theme] .login-pass-perf::after {
   content: "";
   position: absolute;
-  inset-block-start: 0;
-  inset-inline: 0;
-  height: 2px;
-  background: var(--signal);
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--ink-canvas);
+  border: 1px solid var(--border-color);
+  transform: translateY(-50%);
   pointer-events: none;
 }
 
-:root[data-theme] .login-brand-row.login-pass-stub {
-  padding: 30px 32px 18px;
-  gap: 12px;
-  background: transparent;
+:root[data-theme] .login-pass-perf::before {
+  left: -8px;
+}
+
+:root[data-theme] .login-pass-perf::after {
+  right: -8px;
 }
 
 :root[data-theme] .login-brand-mark {
@@ -530,11 +601,11 @@
   font-size: 1.5rem;
   font-weight: 740;
   letter-spacing: -0.03em;
-  color: var(--text-primary);
+  color: var(--pass-stub-text);
 }
 
 :root[data-theme] .login-pass-body {
-  padding: 6px 32px 32px;
+  padding: 24px 32px 30px;
 }
 
 :root[data-theme] .login-card .auth-tabs {
@@ -600,38 +671,103 @@
    5. Dashboard Telemetry Choreography (Distinct Pacing, Zero Cloned Slabs)
    -------------------------------------------------------------------------- */
 /* Row 1: Primary Live KPI Hero Band */
-:root[data-theme] .dashboard-page .stats-grid:first-of-type {
+:root[data-theme] .dashboard-hero.dashboard-summary-band {
+  border-radius: 14px;
   border: 1px solid var(--border-color);
   background: var(--surface-panel);
-  border-radius: 14px;
   box-shadow: inset 0 1px 0 var(--surface-specular);
+  overflow: hidden;
 }
 
-:root[data-theme="light"] .dashboard-page .stats-grid:first-of-type {
+:root[data-theme="light"] .dashboard-hero.dashboard-summary-band {
   box-shadow: var(--shadow-xs);
 }
 
-:root[data-theme] .dashboard-page .stats-grid:first-of-type .dashboard-stat-card {
-  padding: 24px 26px;
+:root[data-theme] .dashboard-hero-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+:root[data-theme] .dashboard-hero-kpi-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  opacity: 0.35;
+  flex: none;
+  transition: opacity var(--gd-fast) var(--gd-ease), transform var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
+}
+
+:root[data-theme] .dashboard-hero-kpi--interactive:hover .dashboard-hero-kpi-chevron,
+:root[data-theme] .dashboard-hero-kpi--interactive:focus-visible .dashboard-hero-kpi-chevron,
+:root[data-theme] .dashboard-hero-kpi--interactive.is-expanded .dashboard-hero-kpi-chevron {
+  opacity: 0.95;
+  color: var(--signal);
+  transform: translateX(2px);
+}
+
+:root[data-theme] .dashboard-hero-kpi--interactive.is-expanded {
+  background: var(--accent-primary-bg);
+}
+
+:root[data-theme] .dashboard-hero-kpi[data-tone="warning"] .dashboard-hero-kpi-label::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent-warning);
+  margin-inline-end: 7px;
+  vertical-align: 1px;
+}
+
+/* Row 2: Secondary Traffic Windows — Recessed Ledger Strip with Up/Down Ratio Bar */
+:root[data-theme] .dashboard-page .dashboard-traffic-window-grid {
+  background: var(--surface-panel-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+:root[data-theme] .dashboard-page .dashboard-traffic-window-grid .dashboard-stat-card {
+  padding: 18px 24px;
   transition: background-color var(--gd-fast) var(--gd-ease);
 }
 
-:root[data-theme] .dashboard-page .stats-grid:first-of-type .dashboard-stat-card.clickable:hover {
+:root[data-theme] .dashboard-page .dashboard-traffic-window-grid .dashboard-stat-card.clickable:hover {
   background: var(--surface-panel-hover);
 }
 
-:root[data-theme] .dashboard-page .stats-grid:first-of-type .dashboard-stat-card-value-text {
+:root[data-theme] .dashboard-page .dashboard-traffic-window-grid .dashboard-stat-card-value-text {
   font-family: var(--font-display);
-  font-size: 2.125rem;
-  font-weight: 700;
-  letter-spacing: -0.04em;
-  line-height: 1.08;
+  font-size: 1.5625rem;
+  font-weight: 660;
+  letter-spacing: -0.03em;
 }
 
-:root[data-theme] .dashboard-page .stats-grid:first-of-type .dashboard-stat-card-label {
-  font-size: 0.8125rem;
-  font-weight: 560;
-  color: var(--text-muted);
+:root[data-theme] .dashboard-traffic-split-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 3px;
+  width: 100%;
+  max-width: 196px;
+  margin-top: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-soft);
+}
+
+:root[data-theme] .dashboard-traffic-split-up {
+  background: color-mix(in srgb, var(--signal) 72%, transparent);
+  border-radius: 999px;
+}
+
+:root[data-theme] .dashboard-traffic-split-down {
+  background: color-mix(in srgb, var(--meter-fill) 58%, transparent);
+  border-radius: 999px;
 }
 
 :root[data-theme] .dashboard-page .dashboard-stat-card-subtitle {
@@ -639,26 +775,7 @@
   color: var(--text-muted);
 }
 
-/* Row 2: Secondary Traffic Windows — Recessed Ledger Strip (distinct from Row 1) */
-:root[data-theme] .dashboard-page .stats-grid + .stats-grid {
-  background: var(--surface-panel-soft);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  box-shadow: none;
-}
-
-:root[data-theme] .dashboard-page .stats-grid + .stats-grid .dashboard-stat-card {
-  padding: 16px 24px;
-}
-
-:root[data-theme] .dashboard-page .stats-grid + .stats-grid .dashboard-stat-card-value-text {
-  font-family: var(--font-display);
-  font-size: 1.5rem;
-  font-weight: 650;
-  letter-spacing: -0.03em;
-}
-
-/* Row 3: System Trends — Eliminate orphaned top lines; use clean vertical hairlines */
+/* Row 3: System Trends — Clean Vertical Hairlines + Threshold-Aware Meters */
 :root[data-theme] .dashboard-trends-card {
   padding: 20px 24px 22px;
   border-radius: 14px;
@@ -704,12 +821,38 @@ html:root[data-theme] .dashboard-trends-grid > .dashboard-trend-metric + .dashbo
   color: var(--text-primary);
 }
 
+:root[data-theme] .dashboard-trend-meter {
+  height: 4px;
+  width: 100%;
+  max-width: 140px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+:root[data-theme] .dashboard-trend-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--meter-fill);
+  transition: width var(--gd-normal) var(--gd-ease);
+}
+
+:root[data-theme] .dashboard-trend-meter-fill.is-warning {
+  background: var(--accent-warning);
+}
+
+:root[data-theme] .dashboard-trend-meter-fill.is-danger {
+  background: var(--accent-danger);
+}
+
 :root[data-theme] .dashboard-trend-meta {
   font-size: 0.8125rem;
   color: var(--text-muted);
 }
 
-/* Row 4: Node Health Grid — Canvas-Anchored Workbench & Composed Tiles */
+/* Row 4: Node Health Grid — Interactive Filter Strip, Sort & Full-Border Tiles */
 :root[data-theme] .node-health-workbench {
   background: transparent !important;
   border: 0 !important;
@@ -738,6 +881,35 @@ html:root[data-theme] .dashboard-trends-grid > .dashboard-trend-metric + .dashbo
   min-height: 36px;
   gap: 8px;
   font-size: 0.8125rem;
+  font-family: inherit;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
+}
+
+:root[data-theme] .node-health-summary-item:hover:not(:disabled) {
+  background: var(--surface-hover) !important;
+  color: var(--text-primary);
+}
+
+:root[data-theme] .node-health-summary-item.is-active {
+  background: var(--accent-primary-bg) !important;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+:root[data-theme] .node-health-summary-item.is-active strong {
+  color: var(--signal);
+}
+
+:root[data-theme] .node-health-summary-item:focus-visible {
+  outline: 2px solid var(--focus-ring-border);
+  outline-offset: -2px;
+}
+
+:root[data-theme] .node-health-summary-item:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 
 :root[data-theme] .node-health-summary-item + .node-health-summary-item {
@@ -752,6 +924,15 @@ html:root[data-theme] .dashboard-trends-grid > .dashboard-trend-metric + .dashbo
 
 :root[data-theme] .node-health-toolbar {
   gap: 8px;
+}
+
+:root[data-theme] .node-health-sort {
+  width: auto !important;
+  min-width: 118px;
+  min-height: 36px;
+  height: 36px;
+  padding-inline: 10px 28px;
+  font-size: 0.8125rem;
 }
 
 :root[data-theme] .node-health-toolbar .btn-secondary {
@@ -784,7 +965,7 @@ html:root[data-theme] .dashboard-trends-grid > .dashboard-trend-metric + .dashbo
   }
 }
 
-/* Composed Node Health Tiles: clean 2px left semantic edge, zero 4x red overload */
+/* Composed Node Health Tiles: full subtle semantic border, zero one-sided bars */
 :root[data-theme] .node-health-tile {
   position: relative;
   border-radius: 12px;
@@ -806,13 +987,21 @@ html:root[data-theme] .dashboard-trends-grid > .dashboard-trend-metric + .dashbo
 }
 
 :root[data-theme] .node-health-tile[data-tone="warning"] {
-  border-color: var(--border-color);
-  border-inline-start: 2.5px solid var(--accent-warning);
+  border-color: var(--accent-warning-border);
+  background: color-mix(in srgb, var(--accent-warning) 3.5%, var(--surface-panel));
 }
 
 :root[data-theme] .node-health-tile[data-tone="danger"] {
-  border-color: var(--border-color);
-  border-inline-start: 2.5px solid var(--accent-danger);
+  border-color: var(--accent-danger-border);
+  background: color-mix(in srgb, var(--accent-danger) 3.5%, var(--surface-panel));
+}
+
+:root[data-theme] .node-health-tile[data-tone="warning"]:hover {
+  border-color: color-mix(in srgb, var(--accent-warning) 48%, var(--border-color));
+}
+
+:root[data-theme] .node-health-tile[data-tone="danger"]:hover {
+  border-color: color-mix(in srgb, var(--accent-danger) 48%, var(--border-color));
 }
 
 :root[data-theme] .node-health-tile .node-health-tone-pill {
@@ -1078,14 +1267,14 @@ html:root[data-theme] .settings-nav-list--workspace > .settings-nav-item.is-acti
   border-radius: 8px;
   padding: 6px 12px;
   border: 1px solid var(--border-color);
-  background: var(--surface-panel);
-  color: var(--text-secondary);
+  background: var(--surface-panel-soft);
+  color: var(--text-muted);
   transition: border-color var(--gd-fast) var(--gd-ease), background-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
 }
 
 :root[data-theme] .logs-server-card .server-chip.active {
-  border-color: var(--accent-primary-border);
-  background: var(--accent-primary-bg);
+  border-color: var(--border-color-hover);
+  background: var(--surface-panel);
   color: var(--text-primary);
 }
 
@@ -1104,6 +1293,19 @@ html:root[data-theme] .settings-nav-list--workspace > .settings-nav-item.is-acti
   border-block-end: 1px solid var(--border-subtle);
 }
 
+:root[data-theme] .card.logs-viewer-card .logs-level-chip {
+  transition: background-color var(--gd-fast) var(--gd-ease), border-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
+}
+
+:root[data-theme] .card.logs-viewer-card .logs-level-chip:hover {
+  border-color: var(--border-color-hover);
+}
+
+:root[data-theme] .card.logs-viewer-card .logs-level-chip.is-active {
+  border-color: var(--accent-primary-border);
+  background: var(--accent-primary-bg);
+}
+
 :root[data-theme] .card.logs-viewer-card .log-container.log-pane {
   border: 0 !important;
   border-radius: 0 !important;
@@ -1111,15 +1313,176 @@ html:root[data-theme] .settings-nav-list--workspace > .settings-nav-item.is-acti
   background: var(--log-bg);
 }
 
-/* Sleek left-accented warning callout banners (Logs summary, Users degraded panel) */
+/* Clean full-border warning callout banners (zero one-sided rounded-box bars) */
 :root[data-theme] .card.logs-summary-card,
 :root[data-theme] .glass-panel.users-degraded-panel,
 :root[data-theme] .users-degraded-panel {
   border-radius: 10px !important;
-  border: 1px solid var(--border-subtle) !important;
-  border-inline-start: 3px solid var(--accent-warning) !important;
+  border: 1px solid var(--accent-warning-border) !important;
   background: var(--accent-warning-bg) !important;
   box-shadow: none !important;
+}
+
+/* Inbounds single-row search & segmented status filters */
+:root[data-theme] .page-content .inbounds-toolbar.list-toolbar {
+  flex-wrap: wrap !important;
+  justify-content: space-between;
+}
+
+:root[data-theme] .page-content .inbounds-toolbar.list-toolbar .page-toolbar-main {
+  flex: 1 1 auto !important;
+  min-width: 0;
+}
+
+:root[data-theme] .page-content .inbounds-toolbar.list-toolbar .list-toolbar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto !important;
+  width: auto !important;
+  max-width: none !important;
+}
+
+:root[data-theme] .inbounds-toolbar .inbounds-filter-select {
+  width: auto !important;
+  min-width: 152px !important;
+  max-width: 210px !important;
+  flex: 0 1 auto !important;
+  min-height: 36px;
+  height: 36px;
+}
+
+:root[data-theme] .inbounds-filter-search {
+  width: 224px !important;
+  min-width: 180px;
+  max-width: 260px;
+  flex: 0 1 224px !important;
+  min-height: 36px;
+  height: 36px;
+  font-size: 0.875rem;
+}
+
+:root[data-theme] .inbounds-status-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-color);
+  flex: none;
+}
+
+:root[data-theme] .inbounds-status-segment-btn {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  min-height: 30px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 520;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease), border-color var(--gd-fast) var(--gd-ease);
+}
+
+:root[data-theme] .inbounds-status-segment-btn:hover:not(.is-active) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+:root[data-theme] .inbounds-status-segment-btn.is-active {
+  background: var(--accent-primary-bg);
+  border-color: var(--accent-primary-border);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Unified right-edge optical alignment for table action columns */
+:root[data-theme] .table th.table-cell-actions,
+:root[data-theme] .table td.table-cell-actions {
+  text-align: right;
+  padding-inline-end: 18px;
+}
+
+:root[data-theme] .table td.table-cell-actions > .table-row-actions,
+:root[data-theme] .table td.table-cell-actions > .inbounds-row-actions,
+:root[data-theme] .table td.table-cell-actions > .users-row-actions {
+  justify-content: flex-end;
+}
+
+/* Node picker quick-select directory for Tools & Xray Settings */
+:root[data-theme] .page-server-picker-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  max-width: 560px;
+}
+
+:root[data-theme] .page-server-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  padding-top: 14px;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+:root[data-theme] .page-server-quick-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background: var(--surface-panel-soft);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 540;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--gd-fast) var(--gd-ease), background-color var(--gd-fast) var(--gd-ease);
+}
+
+:root[data-theme] .page-server-quick-card:hover {
+  border-color: var(--border-color-hover);
+  background: var(--surface-hover);
+}
+
+:root[data-theme] .page-server-quick-card.is-selected {
+  border-color: var(--accent-primary-border);
+  background: var(--accent-primary-bg);
+}
+
+:root[data-theme] .page-server-quick-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+:root[data-theme] .page-server-quick-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-theme] .page-server-quick-meta {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  flex: none;
+}
+
+:root[data-theme] .page-server-quick-meta.is-sui {
+  color: var(--signal);
 }
 
 /* --------------------------------------------------------------------------
@@ -1463,7 +1826,6 @@ html:root[data-theme] .table .order-btn:disabled {
 :root[data-theme] .security-bootstrap-callout {
   border-radius: 10px;
   border: 1px solid var(--accent-danger-border);
-  border-inline-start: 3px solid var(--accent-danger);
   background: var(--accent-danger-bg);
 }
 
@@ -1517,22 +1879,11 @@ html:root[data-theme] .table .order-btn:disabled {
   border: 1px solid var(--border-color);
   background: var(--surface-panel);
   box-shadow: inset 0 1px 0 var(--surface-specular);
+  overflow: hidden;
 }
 
 :root[data-theme="light"] .subscription-user-workbench .subscription-user-pass-sheet {
   box-shadow: var(--shadow-sm);
-}
-
-/* Signature top 2px signal accent along the Pass edge */
-:root[data-theme] .subscription-user-workbench .subscription-user-pass-sheet::before {
-  content: "";
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline: 0;
-  height: 2px;
-  background: var(--signal);
-  pointer-events: none;
-  z-index: 2;
 }
 
 :root[data-theme] .subscription-user-workbench .subscription-user-pass-body {
@@ -1679,18 +2030,18 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill
 }
 
 :root[data-theme] .subscription-user-workbench .subscription-user-step-index {
-  width: 26px;
-  height: 26px;
-  border-radius: 999px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-display);
   font-size: 0.8125rem;
-  font-weight: 700;
-  color: var(--signal);
-  background: var(--accent-primary-bg);
-  border: 1px solid var(--accent-primary-border);
+  font-weight: 660;
+  color: var(--text-secondary);
+  background: var(--surface-panel-soft);
+  border: 1px solid var(--border-color);
   margin-top: 1px;
 }
 
@@ -1811,17 +2162,40 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill
   color: var(--text-muted);
 }
 
-/* Right QR Stub: balanced proportion, crisp perforated divider, balanced caption */
+/* Right QR Stub: signature pass stub tone with die-cut notch perforation */
 :root[data-theme] .subscription-user-workbench .subscription-user-pass-stub {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 14px;
   padding: 28px 24px;
-  background: var(--surface-panel-soft);
+  background: var(--pass-stub-bg);
+  color: var(--pass-stub-text);
   border-inline-start: 1px dashed var(--border-color-hover);
   text-align: center;
+}
+
+:root[data-theme] .subscription-user-workbench .subscription-user-pass-stub::before,
+:root[data-theme] .subscription-user-workbench .subscription-user-pass-stub::after {
+  content: "";
+  position: absolute;
+  left: -8px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--ink-canvas);
+  border: 1px solid var(--border-color);
+  pointer-events: none;
+}
+
+:root[data-theme] .subscription-user-workbench .subscription-user-pass-stub::before {
+  top: -8px;
+}
+
+:root[data-theme] .subscription-user-workbench .subscription-user-pass-stub::after {
+  bottom: -8px;
 }
 
 :root[data-theme] .subscription-user-workbench .subscription-inline-qr-title {
@@ -1829,7 +2203,7 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill
   font-size: 0.875rem;
   font-weight: 660;
   letter-spacing: -0.01em;
-  color: var(--text-primary);
+  color: var(--pass-stub-text);
 }
 
 :root[data-theme] .subscription-user-workbench .subscription-inline-qr-surface {
@@ -1844,7 +2218,7 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill
   max-width: 220px;
   font-size: 0.8125rem;
   line-height: 1.5;
-  color: var(--text-muted);
+  color: var(--pass-stub-muted);
   text-wrap-style: balance;
 }
 
@@ -1953,7 +2327,7 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill
 }
 
 :root[data-theme] .modal-body .client-ip-error-card {
-  border-inline-start: 3px solid var(--accent-danger) !important;
+  border: 1px solid var(--accent-danger-border) !important;
   background: var(--accent-danger-bg) !important;
 }
 
@@ -2155,9 +2529,58 @@ html:root[data-theme] .detail-hero-panel .user-profile-badges .badge + .badge::b
   color: var(--text-primary);
 }
 
+/* ServerDetail hero telemetry facts: clean inline dot-separated readings */
+:root[data-theme] .detail-hero-panel--server .user-profile-meta {
+  gap: 6px 0;
+  margin-top: 8px;
+}
+
+:root[data-theme] .detail-hero-panel--server .user-profile-meta-item {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+:root[data-theme] .detail-hero-panel--server .user-profile-meta-item + .user-profile-meta-item::before {
+  content: "·";
+  margin-inline: 10px;
+  color: var(--text-muted);
+  opacity: 0.55;
+}
+
 /* --------------------------------------------------------------------------
    10e. Account Center, Downloads Center & Staff Subscriptions
    -------------------------------------------------------------------------- */
+:root[data-theme] .account-shell {
+  max-width: 840px;
+}
+
+:root[data-theme] .account-profile-verify-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+:root[data-theme] .account-profile-verify-row .form-input {
+  max-width: 220px;
+  flex: 1 1 180px;
+}
+
+:root[data-theme] .account-profile-card .account-actions,
+:root[data-theme] .account-password-card .account-password-submit {
+  padding-top: 14px;
+  margin-top: 6px;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+:root[data-theme] .account-password-grid {
+  align-items: start;
+}
+
 html:root[data-theme] .account-identity-card .account-role-row .badge {
   background: transparent !important;
   border: 0 !important;
@@ -2184,12 +2607,86 @@ html:root[data-theme] .account-identity-card .account-role-row .badge + .badge::
   border-radius: 10px !important;
 }
 
-/* Downloads Center: open architectural surface & quiet device cards */
+/* Downloads Center: platform tabs, OS highlight, de-nested hairline rows */
 :root[data-theme] .card.subscription-downloads-card {
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
   padding: 0 !important;
+}
+
+:root[data-theme] .downloads-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-block: 16px 20px;
+}
+
+:root[data-theme] .downloads-platform-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-color);
+}
+
+:root[data-theme] .downloads-platform-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 540;
+  cursor: pointer;
+  transition: background-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease), border-color var(--gd-fast) var(--gd-ease);
+}
+
+:root[data-theme] .downloads-platform-tab:hover:not(.is-active) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+:root[data-theme] .downloads-platform-tab.is-active {
+  background: var(--accent-primary-bg);
+  border-color: var(--accent-primary-border);
+  color: var(--text-primary);
+  font-weight: 620;
+}
+
+:root[data-theme] .downloads-platform-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--signal);
+  flex: none;
+}
+
+:root[data-theme] .downloads-controls-bar .downloads-filter-toolbar {
+  margin: 0;
+  flex: 0 1 auto;
+  max-width: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+:root[data-theme] .downloads-controls-bar .downloads-filter-input-wrap {
+  width: 260px;
+  max-width: 100%;
+}
+
+:root[data-theme] .subscription-device-grid.is-single {
+  grid-template-columns: minmax(0, 620px);
 }
 
 :root[data-theme] .subscription-downloads-card .subscription-device-card {
@@ -2200,12 +2697,69 @@ html:root[data-theme] .account-identity-card .account-role-row .badge + .badge::
   transition: border-color var(--gd-fast) var(--gd-ease);
 }
 
+:root[data-theme] .subscription-downloads-card .subscription-device-card.is-current-device {
+  border-color: var(--accent-primary-border);
+}
+
 :root[data-theme="light"] .subscription-downloads-card .subscription-device-card {
   box-shadow: var(--shadow-xs);
 }
 
 :root[data-theme] .subscription-downloads-card .subscription-device-card:hover {
   border-color: var(--border-color-hover);
+}
+
+:root[data-theme] .subscription-device-current-note {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 8px;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 560;
+  color: var(--signal);
+}
+
+/* De-nest inner rule boxes into flush hairline-separated ledger rows */
+:root[data-theme] .subscription-device-card .subscription-device-rules {
+  gap: 0 !important;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+:root[data-theme] .subscription-device-card .subscription-device-rule {
+  background: transparent !important;
+  border: 0 !important;
+  border-block-end: 1px solid var(--border-subtle) !important;
+  border-radius: 0 !important;
+  padding: 9px 2px !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme] .subscription-device-card .subscription-device-rule:last-child {
+  border-block-end: 0 !important;
+  padding-block-end: 2px !important;
+}
+
+:root[data-theme] .subscription-device-card .subscription-device-rule-profile {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--text-secondary) !important;
+}
+
+:root[data-theme] .subscription-device-card .subscription-device-download-btn {
+  background: var(--surface-panel-soft);
+  border-color: var(--border-color);
+  color: var(--text-primary);
+  font-weight: 540;
+  transition: background-color var(--gd-fast) var(--gd-ease), border-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
+}
+
+:root[data-theme] .subscription-device-card .subscription-device-download-btn:hover {
+  background: var(--accent-primary-bg);
+  border-color: var(--accent-primary-border);
+  color: var(--text-primary);
 }
 
 html:root[data-theme] .subscription-device-card .badge.badge-neutral {
@@ -2349,9 +2903,9 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
   cursor: pointer;
 }
 
-/* Logs summary card semantic tones (warning / danger / info) */
+/* Logs summary card semantic tones (warning / danger / info — full border) */
 :root[data-theme] .card.logs-summary-card[data-tone="danger"] {
-  border-inline-start-color: var(--accent-danger) !important;
+  border-color: var(--accent-danger-border) !important;
   background: var(--accent-danger-bg) !important;
 }
 
@@ -2364,7 +2918,7 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
 }
 
 :root[data-theme] .card.logs-summary-card[data-tone="info"] {
-  border-inline-start-color: var(--signal) !important;
+  border-color: var(--accent-primary-border) !important;
   background: var(--accent-primary-bg) !important;
 }
 
@@ -2391,6 +2945,22 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
     box-shadow: none !important;
   }
 
+  :root[data-theme] .dashboard-freshness-note {
+    display: none;
+  }
+
+  :root[data-theme] .dashboard-hero-kpis {
+    grid-template-columns: 1fr;
+  }
+
+  :root[data-theme] .dashboard-hero-kpi {
+    padding: 14px 16px !important;
+  }
+
+  :root[data-theme] .dashboard-page .dashboard-traffic-window-grid .dashboard-stat-card {
+    padding: 14px 16px !important;
+  }
+
   :root[data-theme] .dashboard-page .stats-grid > .dashboard-stat-card {
     background: transparent !important;
     border: 0 !important;
@@ -2399,6 +2969,46 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
 
   :root[data-theme] .dashboard-page .stats-grid > .dashboard-stat-card + .dashboard-stat-card {
     border-block-start: 1px solid var(--border-subtle) !important;
+  }
+
+  :root[data-theme] .page-server-quick-grid {
+    grid-template-columns: 1fr;
+  }
+
+  :root[data-theme] .inbounds-toolbar .inbounds-filter-select,
+  :root[data-theme] .inbounds-filter-search {
+    max-width: none !important;
+    width: 100% !important;
+    flex: 1 1 100% !important;
+  }
+
+  :root[data-theme] .inbounds-status-segment {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  :root[data-theme] .inbounds-status-segment-btn {
+    flex: 1 1 0;
+  }
+
+  :root[data-theme] .downloads-controls-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  :root[data-theme] .downloads-controls-bar .downloads-filter-toolbar {
+    max-width: none;
+  }
+
+  :root[data-theme] .downloads-platform-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  :root[data-theme] .downloads-platform-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
   }
 
   html:root[data-theme] .dashboard-trends-grid > .dashboard-trend-metric + .dashboard-trend-metric {
@@ -2471,6 +3081,29 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
+    mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+  }
+
+  :root[data-theme] .subscription-user-workbench .subscription-user-pass-stub {
+    border-inline-start: 0;
+    border-block-start: 1px dashed var(--border-color-hover);
+  }
+
+  :root[data-theme] .subscription-user-workbench .subscription-user-pass-stub::before,
+  :root[data-theme] .subscription-user-workbench .subscription-user-pass-stub::after {
+    top: -8px;
+    bottom: auto;
+  }
+
+  :root[data-theme] .subscription-user-workbench .subscription-user-pass-stub::before {
+    left: -8px;
+    right: auto;
+  }
+
+  :root[data-theme] .subscription-user-workbench .subscription-user-pass-stub::after {
+    left: auto;
+    right: -8px;
   }
 
   :root[data-theme] .subscription-user-workbench .subscription-profile-switches .btn {
@@ -2503,12 +3136,13 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
     border-block-start: 1px solid var(--border-subtle) !important;
   }
 
-  /* Refined frosted mobile bottom navigation bar */
+  /* Opaque architectural mobile bottom navigation bar (zero underlying text bleed) */
   :root[data-theme] .mobile-bottom-nav {
-    background: color-mix(in srgb, var(--surface-panel) 92%, transparent);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background: var(--surface-panel) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
     border-block-start: 1px solid var(--border-color);
+    box-shadow: 0 -8px 24px -16px rgba(2, 5, 10, 0.45);
   }
 
   :root[data-theme] .mobile-bottom-nav-item.active {
@@ -2516,13 +3150,20 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
   }
 }
 
+/* Purposeful reduced motion: disable decorative movement while preserving state feedback */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  html {
+    scroll-behavior: auto;
+  }
+
+  :root[data-theme] :is(
+    .node-health-tile,
+    .subscription-user-import-btn,
+    .dashboard-hero-kpi-chevron,
+    .page-enter
+  ) {
+    animation: none !important;
+    transform: none !important;
+    transition-property: color, background-color, border-color, opacity !important;
   }
 }

@@ -125,7 +125,7 @@
   --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
   --transition-base: 250ms cubic-bezier(0.4, 0, 0.2, 1);
   --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-spring: 500ms cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  --transition-spring: 260ms cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Typography */
   --font-family: 'Outfit', 'Inter', 'Noto Sans SC Variable', 'Segoe UI', system-ui, sans-serif;
@@ -3521,21 +3521,7 @@ input[type="radio"]:focus-visible {
 }
 
 .dashboard-stat-card::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 18px;
-  bottom: 18px;
-  width: 4px;
-  border-radius: 999px;
-  background: var(--dashboard-tone, var(--accent-primary));
-  opacity: 0.8;
-  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.dashboard-stat-card:hover::before {
-  opacity: 1;
-  box-shadow: 0 0 16px var(--dashboard-tone, var(--accent-primary));
+  content: none;
 }
 
 .dashboard-stat-card .card-header {
@@ -3898,12 +3884,7 @@ input[type="radio"]:focus-visible {
 }
 
 [data-theme="light"] body {
-  background-image:
-    radial-gradient(circle at 10% 0%, color-mix(in srgb, var(--accent-primary) 7%, transparent) 0%, transparent 28%),
-    linear-gradient(rgba(15, 23, 42, 0.018) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(15, 23, 42, 0.018) 1px, transparent 1px),
-    linear-gradient(180deg, #f3f6fb 0%, #eef3f8 100%);
-  background-size: auto, 32px 32px, 32px 32px, auto;
+  background-image: none;
 }
 
 /* Light theme sidebar adjustments */
@@ -4394,10 +4375,7 @@ input[type="radio"]:focus-visible {
 }
 
 [data-theme="light"] .login-logo h1 {
-  background: linear-gradient(to right, #1e293b, #475569);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--text-primary);
 }
 
 [data-theme="light"] .login-logo p {
@@ -6087,18 +6065,7 @@ body::before {
 }
 
 .dashboard-stat-card::before {
-  content: '';
-  position: absolute;
-  top: 20px;
-  bottom: 20px;
-  left: 0;
-  width: 2px;
-  height: auto;
-  border-radius: 999px;
-  background: var(--dashboard-tone);
-  opacity: 0;
-  transform: scaleY(0.7);
-  transform-origin: center;
+  content: none;
 }
 
 .dashboard-stat-card[data-tone="primary"] {
@@ -12065,10 +12032,6 @@ body::before {
 
 .table tbody tr:hover td {
   background: color-mix(in srgb, var(--accent-primary) 3%, transparent);
-}
-
-.table tbody tr:hover td:first-child {
-  box-shadow: inset 2px 0 0 var(--accent-primary);
 }
 
 /* ── Empty state refinement ───────────────────────────────── */

@@ -18,6 +18,8 @@ const MS_TIMESTAMP_THRESHOLD = 100_000_000_000;
 type PanelApiTokensProps = {
     serverId: string;
     isSui: boolean;
+    serverUrl?: string;
+    serverBasePath?: string;
 };
 
 type TokenRow = {
@@ -49,8 +51,11 @@ function scopeKey(scope: string) {
     return scope.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase()).replace(/^./, (ch) => ch.toUpperCase());
 }
 
-export default function PanelApiTokens({ serverId, isSui }: PanelApiTokensProps) {
+export default function PanelApiTokens({ serverId, isSui, serverUrl = '', serverBasePath = '' }: PanelApiTokensProps) {
     const { locale, t } = useI18n();
+    const mcpEndpoint = !isSui && serverUrl
+        ? `${String(serverUrl).replace(/\/+$/, '')}${!serverBasePath || serverBasePath === '/' ? '' : `/${String(serverBasePath).replace(/^\/+|\/+$/g, '')}`}/panel/api/mcp`
+        : '';
     const confirmAction = useConfirm();
     const [rows, setRows] = useState<TokenRow[]>([]);
     const [loading, setLoading] = useState(true);
@@ -192,6 +197,27 @@ export default function PanelApiTokens({ serverId, isSui }: PanelApiTokensProps)
             />
 
             {isSui && <div className="text-xs text-muted mb-4">{t('pages.serverDetail.apiTokensSuiNote')}</div>}
+            {mcpEndpoint && (
+                <div className="card p-3 mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                        <div className="text-xs text-muted">
+                            {locale === 'en-US' ? '3x-ui MCP Endpoint (v3.12+ · requires MCP enabled on panel)' : '3x-ui 内置 MCP 接口（v3.12+ · 需在面板启用 MCP）'}
+                        </div>
+                        <code className="cell-mono text-xs break-all">{mcpEndpoint}</code>
+                    </div>
+                    <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={async () => {
+                            const copied = await copyToClipboard(mcpEndpoint);
+                            if (copied) toast.success(t('pages.serverDetail.apiTokensCopied'));
+                            else toast.error(t('pages.serverDetail.apiTokensCopyFailed'));
+                        }}
+                    >
+                        <HiOutlineClipboardDocument /> {t('pages.serverDetail.apiTokensCopy')}
+                    </button>
+                </div>
+            )}
 
             {unsupported ? (
                 <EmptyState title={t('pages.serverDetail.apiTokensUnsupported')} subtitle={unsupported} />

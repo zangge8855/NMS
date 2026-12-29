@@ -234,3 +234,43 @@ test('normalizeInboundPayloadForXui keeps a salamander password set in finalmask
     assert.equal(out.streamSettings.hysteriaSettings.udpIdleTimeout, 120);
     assert.equal(out.streamSettings.hysteriaSettings.masquerade.url, 'https://www.bing.com');
 });
+
+test('normalizeInboundPayloadForXui handles 3x-ui v3.13 WireGuard/AmneziaWG clientAllowedIPs, h1..h4 ranges, and Hysteria gecko mask', () => {
+    const wg = normalizeInboundPayloadForXui({
+        protocol: 'wireguard',
+        settings: { clientAllowedIPs: '0.0.0.0/0, ::/0', clients: [] },
+    });
+    assert.deepEqual(wg.settings.clientAllowedIPs, ['0.0.0.0/0', '::/0']);
+
+    const awg = normalizeInboundPayloadForXui({
+        protocol: 'amneziawg',
+        settings: {
+            server: {
+                h1: ' 100 - 200 ',
+                h2: '300 - 400',
+                h3: '500',
+                h4: ' 600 - 700 ',
+                clientAllowedIPs: '10.0.0.0/8, fd00::/8',
+            },
+            clients: [],
+        },
+    });
+    assert.equal(awg.settings.server.h1, '100-200');
+    assert.equal(awg.settings.server.h2, '300-400');
+    assert.equal(awg.settings.server.h3, '500');
+    assert.equal(awg.settings.server.h4, '600-700');
+    assert.deepEqual(awg.settings.server.clientAllowedIPs, ['10.0.0.0/8', 'fd00::/8']);
+
+    const hyGecko = normalizeInboundPayloadForXui({
+        protocol: 'hysteria2',
+        settings: { version: 2, clients: [{ auth: 'a', email: 'h' }] },
+        streamSettings: {
+            network: 'hysteria',
+            security: 'tls',
+            finalmask: { udp: [{ type: 'gecko', settings: { packetSize: { from: 40, to: 160 } } }] },
+        },
+    });
+    assert.deepEqual(hyGecko.streamSettings.finalmask.udp, [
+        { type: 'gecko', settings: { packetSize: { from: 40, to: 160 } } },
+    ]);
+});

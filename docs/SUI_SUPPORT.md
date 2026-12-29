@@ -23,7 +23,7 @@ The server wraps each s-ui node in an adapter (`server/lib/suiPanelAdapter.ts`).
 
 s-ui 以客户端为中心：一个客户端有一个名称（即订阅 ID）、一组按协议区分的凭据和所属入站列表，对应 3x-ui v3 的 `/panel/api/clients/*` 接口。
 
-## 支持的协议与上游对齐（s-ui v1.6.7） / Protocols & Upstream Alignment (s-ui v1.6.7)
+## 支持的协议与上游对齐（s-ui v1.7.2 / sing-box v1.14.12） / Protocols & Upstream Alignment (s-ui v1.7.2 / sing-box v1.14.12)
 
 | 类型 | 协议 |
 | --- | --- |
@@ -34,13 +34,15 @@ s-ui 以客户端为中心：一个客户端有一个名称（即订阅 ID）、
 - **客户端分组**：客户端的 `group` 可以在 NMS 客户端表单里填写，会写入 s-ui。IP 数限制和 Telegram 提醒是 3x-ui 独有的，本次保存只涉及 s-ui 节点时表单会隐藏这两项。
 - **单客户端流量重置与软启用**：当将客户端 `up`/`down` 置零或切换 `enable` 状态时，适配器精准更新该客户端记录并同步入站 `users` 挂载列表，不会影响同一客户端下的其他参数。
 - **入站启用/禁用**：入站列表和批量操作里的启用开关会改写 s-ui 入站的 `enable` 字段。不返回该字段的旧版 s-ui 会提示不支持。
-- **传输层与混淆合成**：适配器支持 `naive` TLS ALPN、`anytls`、`hysteria` v1 (`auth_str`, `obfs`)、`hysteria2` (`salamander` 混淆密码, `masquerade`)、`tuic` (`congestion_control`, `zero_rtt_handshake`) 以及 `httpupgrade` / `ws` / `grpc` / `http`（3x-ui 一侧写作 `h2`）/ `quic` 传输配置的双向转换。
+- **传输层与混淆合成**：适配器支持 `naive`（含 `uot` UDP over TCP 与精简 TLS 输出）、`anytls`（支持核心默认/随机/自定义 `padding_scheme`）、`hysteria` v1 (`auth_str`, `obfs`)、`hysteria2`（`salamander` 与 `gecko` 包长混淆、`masquerade`）、`snell`（v5 / v6）、`tuic` (`congestion_control`, `zero_rtt_handshake`)、`tun`（含 `route_address` / `route_exclude_address` / `endpoint_independent_nat`）以及 `httpupgrade` / `ws`（支持 Host 回退至 SNI 与 `max_early_data`）/ `grpc` / `http`（3x-ui 一侧写作 `h2`）/ `quic` 传输配置的双向转换。
+- **核心版本与 v1.7+ 原生对象**：状态快照自动识别 s-ui v1.6.8+ 上报的内置 `sing-box` 版本（`sys.coreVersion`）；原生代理与 RBAC 支持 s-ui v1.7+ 独立路由规则（`/sui/rules`）、DNS 服务器（`/sui/dnsservers`）、DNS 规则（`/sui/dnsrules`）以及 v1.6.12 变更日志清理（`delChanges`）。
+- **订阅格式与客户端兼容**：支持 Clash / sing-box 中保留 VLESS 加密、ECH 配置（自动剥离 PEM 头尾）、Hysteria2 Gecko 混淆与空 `ports` 过滤、Happ 格式（`format=happ`）以及按 User-Agent 自动选型（`format=auto`）。
 - **面板 API Token**：节点详情页的「API Token」标签可以列出、创建和删除 s-ui 的 API Token。s-ui 的 Token 都是完全权限，有效期按天计算，不能暂停。s-ui 只允许已登录的用户管理 Token，所以这台节点要用用户名 + 密码接入 NMS。
-- **节点工具**：支持通过 s-ui `keypairs` 接口生成 `reality`（X25519）、`wireguard`、`ech`、`vless_enc`、`tls` 密钥与证书材料。
+- **节点工具**：支持通过 s-ui `keypairs` 接口生成 `reality`（X25519）、`wireguard`、`ech`（支持传入公共域名 `o` 参数）、`vless_enc`、`tls`、`openvpn` 密钥与证书材料。
 
 用户策略里的「允许协议」、批量添加客户端和订阅生成都已包含上述 s-ui 协议。
 
-The user policy protocol list, batch client creation and subscription output all include the s-ui protocols above. The adapter also handles per-client traffic reset, client `enable` toggling via inbound user attachment, client `group`, inbound enable/disable, `h2`/`http` and `quic` transports, panel API tokens (list, create and delete; always full access, and NMS must log in with a username and password) and `keypairs` generation (`reality`, `wireguard`, `ech`, `vless_enc`, `tls`).
+The user policy protocol list, batch client creation and subscription output all include the s-ui protocols above. The adapter also handles per-client traffic reset, client `enable` toggling via inbound user attachment, client `group`, inbound enable/disable, `h2`/`http` and `quic` transports, Hysteria2 `gecko` packet-size obfuscation, AnyTLS core-default/custom padding, Snell v5/v6, linked `sing-box` version reporting (`sys.coreVersion`), s-ui v1.7+ split `rules`/`dnsservers`/`dnsrules` & `delChanges` proxy routes, `format=happ` / `format=auto` subscriptions, panel API tokens (list, create and delete; always full access, and NMS must log in with a username and password) and `keypairs` generation (`reality`, `wireguard`, `ech` with public name, `vless_enc`, `tls`, `openvpn`).
 
 s-ui clients have no per-client speed limit, so the client form's speed-limit fields do nothing on s-ui nodes. Hysteria inbound bandwidth (`up_mbps`/`down_mbps`) is still read and written. IP limits and Telegram alerts are 3x-ui only and are hidden when a save touches only s-ui nodes.
 

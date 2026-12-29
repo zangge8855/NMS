@@ -47,6 +47,10 @@ type HostGroup = {
     path?: string;
     alpn?: string[];
     fingerprint?: string;
+    pinnedPeerCertSha256?: string[];
+    verifyPeerCertByName?: string;
+    echConfigList?: string;
+    keepSniBlank?: boolean;
     allowInsecure?: boolean;
     [key: string]: unknown;
 };
@@ -65,6 +69,10 @@ type HostDraft = {
     path: string;
     alpn: string;
     fingerprint: string;
+    pinnedPeerCertSha256?: string;
+    verifyPeerCertByName?: string;
+    echConfigList?: string;
+    keepSniBlank?: boolean;
     allowInsecure: boolean;
     tags: string;
 };
@@ -89,6 +97,10 @@ function toDraft(row?: HostGroup): HostDraft {
         path: String(row?.path || ''),
         alpn: Array.isArray(row?.alpn) ? row!.alpn.join(', ') : '',
         fingerprint: String(row?.fingerprint || ''),
+        pinnedPeerCertSha256: Array.isArray(row?.pinnedPeerCertSha256) ? row!.pinnedPeerCertSha256.join('\n') : '',
+        verifyPeerCertByName: String(row?.verifyPeerCertByName || ''),
+        echConfigList: String(row?.echConfigList || ''),
+        keepSniBlank: row?.keepSniBlank === true,
         allowInsecure: row?.allowInsecure === true,
         tags: Array.isArray(row?.tags) ? row!.tags.join(', ') : '',
     };
@@ -101,7 +113,7 @@ function splitComma(text: string) {
 /** Merge the edited fields into the stored host so fields this form does not show survive. */
 export function buildHostPayload(draft: HostDraft, original?: HostGroup): HostGroup {
     const port = Number.parseInt(draft.port, 10);
-    return {
+    const next: HostGroup = {
         ...(original || {}),
         groupId: original?.groupId || '',
         remark: draft.remark.trim(),
@@ -120,6 +132,19 @@ export function buildHostPayload(draft: HostDraft, original?: HostGroup): HostGr
         allowInsecure: draft.allowInsecure,
         tags: splitComma(draft.tags),
     };
+    if (draft.pinnedPeerCertSha256 !== undefined) {
+        next.pinnedPeerCertSha256 = splitList(draft.pinnedPeerCertSha256);
+    }
+    if (draft.verifyPeerCertByName !== undefined) {
+        next.verifyPeerCertByName = draft.verifyPeerCertByName.trim();
+    }
+    if (draft.echConfigList !== undefined) {
+        next.echConfigList = draft.echConfigList.trim();
+    }
+    if (draft.keepSniBlank !== undefined) {
+        next.keepSniBlank = draft.keepSniBlank;
+    }
+    return next;
 }
 
 type SubscriptionHostsPanelProps = {
@@ -146,6 +171,34 @@ export default function SubscriptionHostsPanel({ serverId, canManage, inbounds }
 
     const update = <K extends keyof HostDraft>(key: K, value: HostDraft[K]) => setDraft((current) => ({ ...current, [key]: value }));
 
+    const fetchRemoteCertPin = async () => {
+        const firstAddr = splitList(draft.hosts)[0] || draft.sni.trim();
+        if (!firstAddr) return;
+        const portNum = Number.parseInt(draft.port, 10);
+        const serverTarget = firstAddr.includes(':') && !firstAddr.startsWith('[')
+            ? `[${firstAddr}]:${portNum > 0 ? portNum : 443}`
+            : (portNum > 0 && !/:\d+$/.test(firstAddr) ? `${firstAddr}:${portNum}` : firstAddr);
+        const form = new URLSearchParams();
+        form.set('server', serverTarget);
+        if (draft.sni.trim()) form.set('sni', draft.sni.trim());
+        const payload = await run(
+            'certPin',
+            () => api.post(panelApiPath(serverId, '/server/getRemoteCertHash'), form, {
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            }),
+            { failure: tr('hosts.fetchPinFailed') },
+        );
+        if (!payload?.obj) return;
+        const hashes = Array.isArray(payload.obj)
+            ? payload.obj.map(String).filter(Boolean)
+            : (typeof payload.obj === 'string'
+                ? [payload.obj]
+                : Object.values(payload.obj).flat().map(String).filter(Boolean));
+        if (hashes.length > 0) {
+            update('pinnedPeerCertSha256', hashes.join('\n'));
+        }
+    };
+
     const openEditor = (original?: HostGroup) => {
         const nextDraft = toDraft(original);
         setDraft(nextDraft);
@@ -157,6 +210,10 @@ export default function SubscriptionHostsPanel({ serverId, canManage, inbounds }
                 || nextDraft.path
                 || nextDraft.alpn
                 || nextDraft.fingerprint
+                || nextDraft.pinnedPeerCertSha256
+                || nextDraft.verifyPeerCertByName
+                || nextDraft.echConfigList
+                || nextDraft.keepSniBlank
                 || nextDraft.allowInsecure
                 || nextDraft.tags
             )
@@ -387,8 +444,37 @@ export default function SubscriptionHostsPanel({ serverId, canManage, inbounds }
                         <PanelField id="pf-host-tags" label={tr('hosts.tags')} hint={tr('hosts.tagsHint')}>
                             <input id="pf-host-tags" className="form-input pf-machine" value={draft.tags} onChange={(e) => update('tags', e.target.value)} autoComplete="off" spellCheck={false} />
                         </PanelField>
+                        <PanelField id="pf-host-verify-name" label={tr('hosts.verifyPeerCertByName')}>
+                            <input id="pf-host-verify-name" className="form-input pf-machine" value={draft.verifyPeerCertByName || ''} onChange={(e) => update('verifyPeerCertByName', e.target.value)} autoComplete="off" spellCheck={false} />
+                        </PanelField>
+                        <PanelField id="pf-host-ech" label={tr('hosts.echConfigList')}>
+                            <input id="pf-host-ech" className="form-input pf-machine" value={draft.echConfigList || ''} onChange={(e) => update('echConfigList', e.target.value)} autoComplete="off" spellCheck={false} />
+                        </PanelField>
                     </div>
-                    <PanelToggle id="pf-host-insecure" label={tr('hosts.allowInsecure')} hint={tr('hosts.allowInsecureHint')} checked={draft.allowInsecure} onChange={(value) => update('allowInsecure', value)} />
+                    <PanelField id="pf-host-pin" label={tr('hosts.pinnedCert')} hint={tr('hosts.pinnedCertHint')}>
+                        <div className="pf-inline-field">
+                            <textarea
+                                id="pf-host-pin"
+                                className="form-input pf-textarea pf-machine"
+                                rows={2}
+                                value={draft.pinnedPeerCertSha256 || ''}
+                                onChange={(e) => update('pinnedPeerCertSha256', e.target.value)}
+                                spellCheck={false}
+                            />
+                            <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={fetchRemoteCertPin}
+                                disabled={busyKey === 'certPin' || (!draft.hosts.trim() && !draft.sni.trim())}
+                            >
+                                {busyKey === 'certPin' ? <span className="spinner" /> : tr('hosts.fetchPin')}
+                            </button>
+                        </div>
+                    </PanelField>
+                    <div className="pf-toggle-row">
+                        <PanelToggle id="pf-host-keep-sni-blank" label={tr('hosts.keepSniBlank')} hint={tr('hosts.keepSniBlankHint')} checked={Boolean(draft.keepSniBlank)} onChange={(value) => update('keepSniBlank', value)} />
+                        <PanelToggle id="pf-host-insecure" label={tr('hosts.allowInsecure')} hint={tr('hosts.allowInsecureHint')} checked={draft.allowInsecure} onChange={(value) => update('allowInsecure', value)} />
+                    </div>
                 </details>
             </PanelFormModal>
         </PanelFeatureFrame>

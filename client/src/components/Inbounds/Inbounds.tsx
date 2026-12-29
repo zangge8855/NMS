@@ -212,6 +212,8 @@ export default function Inbounds() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingInbound, setEditingInbound] = useState(null);
     const [filterServerId, setFilterServerId] = useState(resolvedActiveFilterServerId);
+    const [searchKeyword, setSearchKeyword] = useState('');
+    const [filterStatus, setFilterStatus] = useState<'all' | 'enabled' | 'disabled' | 'online'>('all');
     const [inboundOrder, setInboundOrder] = useState(() => bootstrapRef.current?.inboundOrder || {});
     const [serverOrder, setServerOrder] = useState(() => bootstrapRef.current?.serverOrder || []);
     const [savingOrderServerId, setSavingOrderServerId] = useState('');
@@ -1571,9 +1573,32 @@ export default function Inbounds() {
         </div>
     );
 
-    const filteredInbounds = filterServerId === 'all'
+    const serverScopedInbounds = filterServerId === 'all'
         ? inbounds
         : inbounds.filter(i => i.serverId === filterServerId);
+    const normalizedInboundQuery = searchKeyword.trim().toLowerCase();
+    const hasInboundFacetFilter = Boolean(normalizedInboundQuery) || filterStatus !== 'all';
+    const filteredInbounds = serverScopedInbounds.filter((item) => {
+        if (filterStatus === 'enabled' && item?.enable === false) return false;
+        if (filterStatus === 'disabled' && item?.enable !== false) return false;
+        if (filterStatus === 'online' && !item?.hasOnlineUsers) return false;
+        if (normalizedInboundQuery) {
+            const haystack = [
+                item?.remark,
+                item?.panelRemark,
+                item?.protocol,
+                item?.port,
+                item?.listen,
+                item?.serverName,
+            ].filter(Boolean).join(' ').toLowerCase();
+            if (!haystack.includes(normalizedInboundQuery)) return false;
+        }
+        return true;
+    });
+    const clearInboundFilters = () => {
+        setSearchKeyword('');
+        setFilterStatus('all');
+    };
     const selectedVisibleInbounds = filteredInbounds.filter(i => selectedKeys.has(i.uiKey));
     const selectedVisibleCount = selectedVisibleInbounds.length;
     const bulkToggleEnable = selectedVisibleCount > 0
@@ -1631,6 +1656,52 @@ export default function Inbounds() {
                                 <option key={s.id} value={s.id}>{formatOptionWithFlag(s.name, s)}</option>
                             ))}
                         </select>
+                        <input
+                            name="inboundsSearchKeyword"
+                            type="search"
+                            className="form-input inbounds-filter-search"
+                            aria-label={locale === 'en-US' ? 'Search remark, port, protocol, or node' : '搜索备注、端口、协议或节点'}
+                            placeholder={locale === 'en-US' ? 'Search remark, port, protocol...' : '搜索备注、端口、协议...'}
+                            value={searchKeyword}
+                            onChange={(e) => setSearchKeyword(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Escape' && hasInboundFacetFilter) {
+                                    e.preventDefault();
+                                    clearInboundFilters();
+                                }
+                            }}
+                        />
+                        <div
+                            className="inbounds-status-segment"
+                            role="group"
+                            aria-label={locale === 'en-US' ? 'Filter by status' : '按状态筛选'}
+                        >
+                            {([
+                                { key: 'all' as const, label: locale === 'en-US' ? 'All' : '全部' },
+                                { key: 'enabled' as const, label: t('comp.common.enabled') },
+                                { key: 'disabled' as const, label: t('comp.common.disabled') },
+                                { key: 'online' as const, label: t('comp.users.online') },
+                            ]).map((item) => (
+                                <button
+                                    key={item.key}
+                                    type="button"
+                                    className={`inbounds-status-segment-btn${filterStatus === item.key ? ' is-active' : ''}`}
+                                    aria-pressed={filterStatus === item.key}
+                                    onClick={() => setFilterStatus(item.key)}
+                                >
+                                    {item.label}
+                                </button>
+                            ))}
+                        </div>
+                        {hasInboundFacetFilter && (
+                            <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={clearInboundFilters}
+                            >
+                                {locale === 'en-US' ? 'Clear filters' : '清空筛选'}
+                            </button>
+                        )}
                         </>
                     )}
                     summary={<span className="text-sm text-muted inbounds-toolbar-summary">{t('pages.inbounds.toolbar.summary', { count: filteredInbounds.length })}</span>}
@@ -1699,9 +1770,17 @@ export default function Inbounds() {
                     <div className="table-container p-6">
                         <EmptyState
                             icon={<HiOutlineInbox />}
-                            title={t('pages.inbounds.emptyTitle')}
-                            subtitle={t('pages.inbounds.emptySubtitle')}
-                            action={canMutate ? (
+                            title={hasInboundFacetFilter
+                                ? (locale === 'en-US' ? 'No matching inbounds' : '没有匹配的入站规则')
+                                : t('pages.inbounds.emptyTitle')}
+                            subtitle={hasInboundFacetFilter
+                                ? (locale === 'en-US' ? 'Try adjusting or clearing the current search and filter criteria.' : '调整或清空当前搜索与筛选条件后查看全部规则。')
+                                : t('pages.inbounds.emptySubtitle')}
+                            action={hasInboundFacetFilter ? (
+                                <button type="button" className="btn btn-secondary" onClick={clearInboundFilters}>
+                                    {locale === 'en-US' ? 'Clear filters' : '清空筛选'}
+                                </button>
+                            ) : canMutate ? (
                                 <button type="button" className="btn btn-primary" onClick={handleAdd}>
                                     <HiOutlinePlusCircle /> {t('pages.inbounds.addAction')}
                                 </button>

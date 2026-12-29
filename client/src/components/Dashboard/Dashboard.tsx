@@ -20,6 +20,8 @@ import {
     HiOutlineArrowRight,
     HiOutlineAdjustmentsHorizontal,
     HiOutlineArrowDownTray,
+    HiOutlinePauseCircle,
+    HiOutlinePlayCircle,
 } from 'react-icons/hi2';
 import NodeHealthGrid from './NodeHealthGrid';
 import useAnimatedCounter from '../../hooks/useAnimatedCounter';
@@ -443,6 +445,9 @@ function StatCard({ card, loading }) {
         }
     };
 
+    const hasUpDown = Number.isFinite(card.upBytes) && Number.isFinite(card.downBytes) && (card.upBytes + card.downBytes) > 0;
+    const upShare = hasUpDown ? Math.max(4, Math.min(96, Math.round((card.upBytes / (card.upBytes + card.downBytes)) * 100))) : 0;
+
     return (
         <div
             className={`card dashboard-stat-card${clickable ? ' clickable' : ''}`}
@@ -476,6 +481,12 @@ function StatCard({ card, loading }) {
                         <StatSparkline points={card.sparkline} domain={card.sparklineDomain} />
                     )}
                 </div>
+                {hasUpDown && (
+                    <div className="dashboard-traffic-split-bar" aria-hidden="true">
+                        <span className="dashboard-traffic-split-up" style={{ width: `${upShare}%` }} />
+                        <span className="dashboard-traffic-split-down" style={{ width: `${100 - upShare}%` }} />
+                    </div>
+                )}
                 {card.sub && (
                     <div className="dashboard-stat-card-subtitle">
                         {card.sub}
@@ -667,7 +678,8 @@ function DashboardHero({ title, kpis = [] }) {
                     const KpiElement = kpi.onClick ? 'button' : 'div';
                     return (
                     <KpiElement
-                        className={`dashboard-hero-kpi${kpi.onClick ? ' dashboard-hero-kpi--interactive' : ''}`}
+                        className={`dashboard-hero-kpi${kpi.onClick ? ' dashboard-hero-kpi--interactive' : ''}${kpi.expanded ? ' is-expanded' : ''}`}
+                        data-tone={kpi.tone || undefined}
                         key={kpi.label}
                         {...(kpi.onClick ? {
                             type: 'button',
@@ -675,7 +687,10 @@ function DashboardHero({ title, kpis = [] }) {
                             'aria-expanded': kpi.expanded,
                         } : {})}
                     >
-                        <span className="dashboard-hero-kpi-label">{kpi.label}</span>
+                        <span className="dashboard-hero-kpi-head">
+                            <span className="dashboard-hero-kpi-label">{kpi.label}</span>
+                            {kpi.onClick ? <HiOutlineArrowRight className="dashboard-hero-kpi-chevron" aria-hidden="true" /> : null}
+                        </span>
                         <span className="dashboard-hero-kpi-value">{renderFigure(kpi.value)}</span>
                         {kpi.meta ? <span className="dashboard-hero-kpi-meta">{kpi.meta}</span> : null}
                     </KpiElement>
@@ -774,9 +789,13 @@ function ClusterSystemTrendsCard({
     throughputPendingLabel: string;
     clusterPendingLabel: string;
 }) {
-    const availabilityPercent = clusterSummaryReady && clusterServerCount > 0
-        ? `${Math.round((onlineServers / clusterServerCount) * 100)}%`
-        : '—';
+    const availabilityRatio = clusterSummaryReady && clusterServerCount > 0
+        ? Math.round((onlineServers / clusterServerCount) * 100)
+        : null;
+    const availabilityPercent = availabilityRatio !== null ? `${availabilityRatio}%` : '—';
+    const cpuTone = trends.avgCpu !== null ? (trends.avgCpu > 85 ? 'danger' : trends.avgCpu > 70 ? 'warning' : 'neutral') : 'neutral';
+    const memTone = trends.avgMem !== null ? (trends.avgMem > 85 ? 'danger' : trends.avgMem > 75 ? 'warning' : 'neutral') : 'neutral';
+    const availTone = availabilityRatio !== null ? (availabilityRatio < 60 ? 'danger' : availabilityRatio < 100 ? 'warning' : 'neutral') : 'neutral';
 
     return (
         <section className="card dashboard-trends-card mb-6" aria-label={opsCopy.dashboard.trendsTitle}>
@@ -795,12 +814,28 @@ function ClusterSystemTrendsCard({
                             <StatSparkline points={trends.cpuSparkline} domain={[0, 100]} />
                         )}
                     </div>
+                    {trends.avgCpu !== null && (
+                        <div className="dashboard-trend-meter" aria-hidden="true">
+                            <span
+                                className={`dashboard-trend-meter-fill is-${cpuTone}`}
+                                style={{ width: `${Math.max(3, Math.min(100, trends.avgCpu))}%` }}
+                            />
+                        </div>
+                    )}
                 </div>
                 <div className="dashboard-trend-metric">
                     <span className="dashboard-trend-label">{opsCopy.dashboard.avgMemoryLabel}</span>
                     <span className="dashboard-trend-value">
                         {trends.avgMem !== null ? `${trends.avgMem.toFixed(1)}%` : '—'}
                     </span>
+                    {trends.avgMem !== null && (
+                        <div className="dashboard-trend-meter" aria-hidden="true">
+                            <span
+                                className={`dashboard-trend-meter-fill is-${memTone}`}
+                                style={{ width: `${Math.max(3, Math.min(100, trends.avgMem))}%` }}
+                            />
+                        </div>
+                    )}
                 </div>
                 <div className="dashboard-trend-metric">
                     <span className="dashboard-trend-label">{opsCopy.dashboard.liveThroughputLabel}</span>
@@ -816,6 +851,14 @@ function ClusterSystemTrendsCard({
                 <div className="dashboard-trend-metric">
                     <span className="dashboard-trend-label">{opsCopy.dashboard.availabilityLabel}</span>
                     <span className="dashboard-trend-value">{availabilityPercent}</span>
+                    {availabilityRatio !== null && (
+                        <div className="dashboard-trend-meter" aria-hidden="true">
+                            <span
+                                className={`dashboard-trend-meter-fill is-${availTone}`}
+                                style={{ width: `${Math.max(3, Math.min(100, availabilityRatio))}%` }}
+                            />
+                        </div>
+                    )}
                     <span className="dashboard-trend-meta">
                         {clusterSummaryReady
                             ? opsCopy.dashboard.onlineNodesSummary
@@ -915,6 +958,11 @@ export default function Dashboard({
 
     // Shared State
     const [loading, setLoading] = useState(() => dashboardBootstrapRef.current?.hasRenderableData !== true);
+    const [manualRefreshing, setManualRefreshing] = useState(false);
+    const [lastUpdatedAt, setLastUpdatedAt] = useState<number>(() => {
+        const ts = toSnapshotIssuedAtMs(dashboardBootstrapRef.current?.issuedAt);
+        return ts > 0 ? ts : (dashboardBootstrapRef.current?.hasRenderableData ? Date.now() : 0);
+    });
     const [autoRefresh, setAutoRefresh] = useState(() => {
         try {
             const stored = localStorage.getItem('nms_dashboard_autorefresh');
@@ -991,7 +1039,9 @@ export default function Dashboard({
         }));
     }, []);
     const markGlobalDataLive = useCallback((updatedAt = Date.now()) => {
-        liveGlobalDataAtRef.current = Math.max(liveGlobalDataAtRef.current, Number(updatedAt) || 0);
+        const nextTs = Number(updatedAt) || Date.now();
+        liveGlobalDataAtRef.current = Math.max(liveGlobalDataAtRef.current, nextTs);
+        setLastUpdatedAt(nextTs);
     }, []);
     const applyGlobalDashboardSnapshot = useCallback((payload: any = {}) => {
         const nextServerStatuses = buildDashboardSnapshotServerStatuses(payload?.serverStatuses || {});
@@ -1231,6 +1281,7 @@ export default function Dashboard({
                 totalUp: Number(payload?.singleServerTrafficTotals?.totalUp || 0),
                 totalDown: Number(payload?.singleServerTrafficTotals?.totalDown || 0),
             });
+            setLastUpdatedAt(Date.now());
         } catch (err) {
             if (!isMountedRef.current || requestId !== singleRequestIdRef.current) return;
             console.error('Dashboard fetch error:', err);
@@ -1407,13 +1458,17 @@ export default function Dashboard({
     }, [activeServerId, autoRefresh, fetchGlobalData, fetchSingleData, hydrateGlobalPresence, wsStatus]);
 
     const refresh = useCallback(() => {
-        if (activeServerId !== 'global') {
-            return fetchSingleData({ force: true });
-        }
-        if (wsStatus === 'connected') {
-            return hydrateGlobalPresence({ force: true });
-        }
-        return fetchGlobalData({ force: true });
+        setManualRefreshing(true);
+        const task = activeServerId !== 'global'
+            ? fetchSingleData({ force: true })
+            : wsStatus === 'connected'
+                ? hydrateGlobalPresence({ force: true })
+                : fetchGlobalData({ force: true });
+        return Promise.resolve(task).finally(() => {
+            if (isMountedRef.current) {
+                setManualRefreshing(false);
+            }
+        });
     }, [activeServerId, fetchGlobalData, fetchSingleData, hydrateGlobalPresence, wsStatus]);
 
     useEffect(() => {
@@ -1614,8 +1669,34 @@ export default function Dashboard({
         }
     };
 
+    const formattedLastUpdated = useMemo(() => {
+        if (!lastUpdatedAt) return '';
+        try {
+            return new Intl.DateTimeFormat(locale === 'en-US' ? 'en-US' : 'zh-CN', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false,
+            }).format(new Date(lastUpdatedAt));
+        } catch {
+            return '';
+        }
+    }, [lastUpdatedAt, locale]);
+
     const renderDashboardHeaderActions = () => (
         <>
+            {formattedLastUpdated ? (
+                <span
+                    className={`dashboard-freshness-note${autoRefresh ? '' : ' is-paused'}`}
+                    title={locale === 'en-US'
+                        ? (autoRefresh ? `Last updated at ${formattedLastUpdated}` : `Paused · last updated at ${formattedLastUpdated}`)
+                        : (autoRefresh ? `最近更新于 ${formattedLastUpdated}` : `已暂停 · 更新于 ${formattedLastUpdated}`)}
+                >
+                    {locale === 'en-US'
+                        ? (autoRefresh ? `Updated ${formattedLastUpdated}` : `Paused · ${formattedLastUpdated}`)
+                        : (autoRefresh ? `更新于 ${formattedLastUpdated}` : `已暂停 · ${formattedLastUpdated}`)}
+                </span>
+            ) : null}
             <button
                 ref={customizeBtnRef}
                 type="button"
@@ -1639,19 +1720,38 @@ export default function Dashboard({
                 <HiOutlineArrowDownTray aria-hidden="true" style={{ fontSize: '14px' }} />
                 <span className="hidden sm:inline-block ml-1">{opsCopy.dashboard.exportButton}</span>
             </button>
-            <button
-                type="button"
-                className={`btn btn-sm btn-secondary dashboard-refresh-btn${autoRefresh ? ' is-on' : ''}`}
-                onClick={toggleAutoRefresh}
-                aria-label={autoRefresh ? t('pages.dashboardCommon.autoRefreshOn') : t('pages.dashboardCommon.autoRefreshOff')}
-                title={autoRefresh ? t('pages.dashboardCommon.autoRefreshOffTitle') : t('pages.dashboardCommon.autoRefreshOnTitle')}
-            >
-                <HiOutlineArrowPath className={loading ? 'spinning' : ''} style={{ fontSize: '13px' }} />
-                {autoRefresh && <span className="dashboard-live-dot" aria-hidden="true" />}
-                <span className="hidden sm:inline-block ml-1">
-                    {autoRefresh ? t('pages.dashboardCommon.autoRefreshOn') : t('pages.dashboardCommon.autoRefreshOff')}
-                </span>
-            </button>
+            <div className="dashboard-refresh-group" role="group" aria-label={t('pages.dashboardCommon.refresh')}>
+                <button
+                    type="button"
+                    className={`btn btn-sm btn-secondary dashboard-refresh-btn${autoRefresh ? ' is-on' : ''}`}
+                    onClick={toggleAutoRefresh}
+                    aria-pressed={autoRefresh}
+                    aria-label={autoRefresh ? t('pages.dashboardCommon.autoRefreshOn') : t('pages.dashboardCommon.autoRefreshOff')}
+                    title={autoRefresh ? t('pages.dashboardCommon.autoRefreshOffTitle') : t('pages.dashboardCommon.autoRefreshOnTitle')}
+                >
+                    {autoRefresh ? (
+                        <>
+                            <HiOutlinePauseCircle className="dashboard-refresh-compact-icon" aria-hidden="true" style={{ fontSize: '14px' }} />
+                            <span className="dashboard-live-dot" aria-hidden="true" />
+                        </>
+                    ) : (
+                        <HiOutlinePlayCircle aria-hidden="true" style={{ fontSize: '14px' }} />
+                    )}
+                    <span>
+                        {autoRefresh ? t('pages.dashboardCommon.autoRefreshOn') : t('pages.dashboardCommon.autoRefreshOff')}
+                    </span>
+                </button>
+                <button
+                    type="button"
+                    className="btn btn-sm btn-secondary btn-icon dashboard-manual-refresh-btn"
+                    onClick={() => { void refresh(); }}
+                    disabled={loading || manualRefreshing}
+                    aria-label={t('pages.dashboardCommon.refresh')}
+                    title={t('pages.dashboardCommon.refresh')}
+                >
+                    <HiOutlineArrowPath className={(loading || manualRefreshing) ? 'spinning' : ''} style={{ fontSize: '14px' }} />
+                </button>
+            </div>
         </>
     );
 
@@ -1708,6 +1808,8 @@ export default function Dashboard({
                     animateValue: trafficWindowTotals.day.totalUp + trafficWindowTotals.day.totalDown,
                     renderAnimatedValue: (value) => formatBytes(value),
                     sub: buildTrafficWindowSubtitle(trafficWindowTotals.day, t),
+                    upBytes: trafficWindowTotals.day.totalUp,
+                    downBytes: trafficWindowTotals.day.totalDown,
                 } : {
                     value: '—',
                     sub: t('pages.dashboardCommon.trafficPending'),
@@ -1723,6 +1825,8 @@ export default function Dashboard({
                     animateValue: trafficWindowTotals.week.totalUp + trafficWindowTotals.week.totalDown,
                     renderAnimatedValue: (value) => formatBytes(value),
                     sub: buildTrafficWindowSubtitle(trafficWindowTotals.week, t),
+                    upBytes: trafficWindowTotals.week.totalUp,
+                    downBytes: trafficWindowTotals.week.totalDown,
                 } : {
                     value: '—',
                     sub: t('pages.dashboardCommon.trafficPending'),
@@ -1738,6 +1842,8 @@ export default function Dashboard({
                     animateValue: trafficWindowTotals.month.totalUp + trafficWindowTotals.month.totalDown,
                     renderAnimatedValue: (value) => formatBytes(value),
                     sub: buildTrafficWindowSubtitle(trafficWindowTotals.month, t),
+                    upBytes: trafficWindowTotals.month.totalUp,
+                    downBytes: trafficWindowTotals.month.totalDown,
                 } : {
                     value: '—',
                     sub: t('pages.dashboardCommon.trafficPending'),
@@ -1747,6 +1853,7 @@ export default function Dashboard({
                 skeletonWidth: '8.5rem',
             },
         ];
+        const hasOfflineNodes = clusterSummaryReady && clusterServerCount > 0 && globalStats.onlineServers < clusterServerCount;
         const globalHeroKpis = [
             {
                 label: t('pages.dashboardHero.kpiOnlineUsers'),
@@ -1768,6 +1875,7 @@ export default function Dashboard({
                         total: globalStats.totalInbounds,
                     })
                     : t('pages.dashboardCommon.clusterPending'),
+                tone: hasOfflineNodes ? 'warning' : undefined,
                 onClick: () => navigate('/servers'),
             },
             {

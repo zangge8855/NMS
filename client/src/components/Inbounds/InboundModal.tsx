@@ -24,9 +24,9 @@ import {
 
 const PROTOCOL_SCHEMA_FALLBACK = [
     { key: 'vless', label: 'VLESS', legacyKeys: [], supports: { transports: ['tcp', 'ws', 'grpc', 'kcp', 'httpupgrade', 'xhttp'], securities: ['none', 'tls', 'reality'], tlsTransports: ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'], realityTransports: ['tcp', 'http', 'grpc', 'xhttp'] } },
-    { key: 'vmess', label: 'VMess', legacyKeys: [], supports: { transports: ['tcp', 'ws', 'grpc', 'kcp', 'httpupgrade', 'xhttp'], securities: ['none', 'tls'], tlsTransports: ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'] } },
+    { key: 'vmess', label: 'VMess', legacyKeys: [], supports: { transports: ['tcp', 'ws', 'grpc', 'kcp', 'httpupgrade', 'xhttp'], securities: ['none', 'tls', 'reality'], tlsTransports: ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'], realityTransports: ['tcp', 'http', 'grpc', 'xhttp'] } },
     { key: 'trojan', label: 'Trojan', legacyKeys: [], supports: { transports: ['tcp', 'ws', 'grpc', 'kcp', 'httpupgrade', 'xhttp'], securities: ['none', 'tls', 'reality'], tlsTransports: ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'], realityTransports: ['tcp', 'http', 'grpc', 'xhttp'] } },
-    { key: 'shadowsocks', label: 'Shadowsocks', legacyKeys: [], supports: { transports: ['tcp', 'ws', 'grpc', 'kcp', 'httpupgrade', 'xhttp'], securities: ['none', 'tls'], tlsTransports: ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'] } },
+    { key: 'shadowsocks', label: 'Shadowsocks', legacyKeys: [], supports: { transports: ['tcp', 'ws', 'grpc', 'kcp', 'httpupgrade', 'xhttp'], securities: ['none', 'tls', 'reality'], tlsTransports: ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'], realityTransports: ['tcp'] } },
     { key: 'hysteria2', label: 'Hysteria2', legacyKeys: ['hy2'], supports: { transports: ['hysteria'], securities: ['tls'] } },
     { key: 'hysteria', label: 'Hysteria', legacyKeys: [], supports: { transports: ['hysteria'], securities: ['tls'] } },
     { key: 'tuic', label: 'TUIC', legacyKeys: [], supports: { transports: ['udp'], securities: ['tls'] } },
@@ -105,6 +105,7 @@ const TLS_CIPHER_OPTIONS = [
     'TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256',
 ];
 const _SS_METHOD_OPTIONS = [
+    'aes-128-gcm',
     'aes-256-gcm',
     'chacha20-poly1305',
     'chacha20-ietf-poly1305',
@@ -3086,7 +3087,16 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                         <div className="grid grid-cols-3 gap-4">
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-ws-path" className="form-label">WS Path</label>
-                                                <input id="inbound-modal-ws-path" name="inboundModalWsPath" className="form-input" value={simpleStream.wsPath} onChange={e => setSimpleStream({ ...simpleStream, wsPath: e.target.value })} />
+                                                <div className="flex gap-2">
+                                                    <input id="inbound-modal-ws-path" name="inboundModalWsPath" className="form-input" value={simpleStream.wsPath} onChange={e => setSimpleStream({ ...simpleStream, wsPath: e.target.value })} />
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-secondary btn-sm shrink-0"
+                                                        onClick={() => setSimpleStream({ ...simpleStream, wsPath: `/${randomString(10, LOWER_NUM_CHARS)}` })}
+                                                    >
+                                                        {deepCopy.generate}
+                                                    </button>
+                                                </div>
                                             </div>
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-optional" className="form-label">WS Host</label>
@@ -3187,7 +3197,16 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                         <div className="grid grid-cols-3 gap-4">
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-httpupgrade-path" className="form-label">HTTPUpgrade Path</label>
-                                                <input id="inbound-modal-httpupgrade-path" name="inboundModalHttpupgradePath" className="form-input" value={simpleStream.httpupgradePath} onChange={e => setSimpleStream({ ...simpleStream, httpupgradePath: e.target.value })} />
+                                                <div className="flex gap-2">
+                                                    <input id="inbound-modal-httpupgrade-path" name="inboundModalHttpupgradePath" className="form-input" value={simpleStream.httpupgradePath} onChange={e => setSimpleStream({ ...simpleStream, httpupgradePath: e.target.value })} />
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-secondary btn-sm shrink-0"
+                                                        onClick={() => setSimpleStream({ ...simpleStream, httpupgradePath: `/${randomString(10, LOWER_NUM_CHARS)}` })}
+                                                    >
+                                                        {deepCopy.generate}
+                                                    </button>
+                                                </div>
                                             </div>
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-optional-3" className="form-label">HTTPUpgrade Host</label>
@@ -3227,7 +3246,16 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                         <div className="grid grid-cols-3 gap-4">
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-xhttp-path" className="form-label">XHTTP Path</label>
-                                                <input id="inbound-modal-xhttp-path" name="inboundModalXhttpPath" className="form-input" value={simpleStream.xhttpPath} onChange={e => setSimpleStream({ ...simpleStream, xhttpPath: e.target.value })} />
+                                                <div className="flex gap-2">
+                                                    <input id="inbound-modal-xhttp-path" name="inboundModalXhttpPath" className="form-input" value={simpleStream.xhttpPath} onChange={e => setSimpleStream({ ...simpleStream, xhttpPath: e.target.value })} />
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-secondary btn-sm shrink-0"
+                                                        onClick={() => setSimpleStream({ ...simpleStream, xhttpPath: `/${randomString(10, LOWER_NUM_CHARS)}` })}
+                                                    >
+                                                        {deepCopy.generate}
+                                                    </button>
+                                                </div>
                                             </div>
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-optional-4" className="form-label">XHTTP Host</label>
@@ -3507,19 +3535,53 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                 />
                                             </div>
                                         </div>
-                                        <div className="form-group mt-2">
-                                            <label htmlFor="inbound-modal-xhttp-headers-json" className="form-label">XHTTP Headers (JSON)</label>
-                                            <input id="inbound-modal-xhttp-headers-json" name="inboundModalXhttpHeadersJson"
-                                                className="form-input font-mono text-xs"
-                                                value={JSON.stringify(streamObj?.xhttpSettings?.headers || {})}
-                                                onChange={(e) => {
-                                                    const parsed = parseJsonObject(e.target.value, {});
-                                                    updateStreamJson((draft) => {
+                                        <div className="grid grid-cols-2 gap-4 mt-2">
+                                            <div className="form-group">
+                                                <label htmlFor="inbound-modal-xhttp-headers-json" className="form-label">XHTTP Headers (JSON)</label>
+                                                <input id="inbound-modal-xhttp-headers-json" name="inboundModalXhttpHeadersJson"
+                                                    className="form-input font-mono text-xs"
+                                                    value={JSON.stringify(streamObj?.xhttpSettings?.headers || {})}
+                                                    onChange={(e) => {
+                                                        const parsed = parseJsonObject(e.target.value, {});
+                                                        updateStreamJson((draft) => {
+                                                            draft.xhttpSettings = draft.xhttpSettings || {};
+                                                            draft.xhttpSettings.headers = parsed;
+                                                        });
+                                                    }}
+                                                />
+                                            </div>
+                                            <div className="form-group">
+                                                <label htmlFor="inbound-modal-xhttp-h2-frame" className="form-label">
+                                                    {locale === 'en-US' ? 'HTTP/2 Max Frame Size (iOS tuning)' : 'HTTP/2 最大帧大小（iOS 低内存优化）'}
+                                                </label>
+                                                <input
+                                                    id="inbound-modal-xhttp-h2-frame"
+                                                    name="inboundModalXhttpH2Frame"
+                                                    className="form-input"
+                                                    type="number"
+                                                    min={16384}
+                                                    max={16777215}
+                                                    placeholder="16384"
+                                                    value={streamObj?.xhttpSettings?.h2Params?.maxFrameSize ?? ''}
+                                                    onChange={(e) => updateStreamJson((draft) => {
                                                         draft.xhttpSettings = draft.xhttpSettings || {};
-                                                        draft.xhttpSettings.headers = parsed;
-                                                    });
-                                                }}
-                                            />
+                                                        const val = parseOptionalNumberInput(e.target.value);
+                                                        if (val === '' || Number(val) <= 0) {
+                                                            if (draft.xhttpSettings.h2Params) {
+                                                                delete draft.xhttpSettings.h2Params.maxFrameSize;
+                                                                if (Object.keys(draft.xhttpSettings.h2Params).length === 0) {
+                                                                    delete draft.xhttpSettings.h2Params;
+                                                                }
+                                                            }
+                                                        } else {
+                                                            draft.xhttpSettings.h2Params = {
+                                                                ...(isObject(draft.xhttpSettings.h2Params) ? draft.xhttpSettings.h2Params : {}),
+                                                                maxFrameSize: Number(val),
+                                                            };
+                                                        }
+                                                    })}
+                                                />
+                                            </div>
                                         </div>
                                     </div>
                                 )}

@@ -109,6 +109,7 @@ type PanelFormModalProps = {
     description?: string;
     submitLabel: string;
     saving: boolean;
+    submitDisabled?: boolean;
     wide?: boolean;
     onClose: () => void;
     onSubmit: () => void;
@@ -121,6 +122,7 @@ export function PanelFormModal({
     description,
     submitLabel,
     saving,
+    submitDisabled = false,
     wide = false,
     onClose,
     onSubmit,
@@ -134,7 +136,7 @@ export function PanelFormModal({
                 <form
                     onSubmit={(event) => {
                         event.preventDefault();
-                        if (!saving) onSubmit();
+                        if (!saving && !submitDisabled) onSubmit();
                     }}
                     noValidate
                 >
@@ -159,7 +161,7 @@ export function PanelFormModal({
                         <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
                             {t('pages.panelFeatures.common.cancel')}
                         </button>
-                        <button type="submit" className="btn btn-primary" disabled={saving}>
+                        <button type="submit" className="btn btn-primary" disabled={saving || submitDisabled}>
                             {saving ? <span className="spinner" /> : submitLabel}
                         </button>
                     </div>

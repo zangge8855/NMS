@@ -953,7 +953,12 @@ export default function ServerDetail() {
 
                         {/* Panel API Tokens Tab */}
                         {activeTab === 'apiTokens' && isAdmin && serverId && (
-                            <PanelApiTokens serverId={serverId} isSui={isSui} />
+                            <PanelApiTokens
+                                serverId={serverId}
+                                isSui={isSui}
+                                serverUrl={server?.url || ''}
+                                serverBasePath={server?.basePath || ''}
+                            />
                         )}
 
                         {/* Audit Tab */}

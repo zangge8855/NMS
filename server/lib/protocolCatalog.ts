@@ -51,8 +51,9 @@ const PROTOCOL_SCHEMAS: ProtocolSchema[] = [
         },
         supports: {
             transports: ['tcp', 'ws', 'grpc', 'kcp', 'httpupgrade', 'xhttp'],
-            securities: ['none', 'tls'],
+            securities: ['none', 'tls', 'reality'],
             tlsTransports: ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'],
+            realityTransports: ['tcp', 'http', 'grpc', 'xhttp'],
         },
     },
     {
@@ -137,8 +138,9 @@ const PROTOCOL_SCHEMAS: ProtocolSchema[] = [
         },
         supports: {
             transports: ['tcp', 'ws', 'grpc', 'kcp', 'httpupgrade', 'xhttp'],
-            securities: ['none', 'tls'],
+            securities: ['none', 'tls', 'reality'],
             tlsTransports: ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'],
+            realityTransports: ['tcp'],
         },
     },
     {
@@ -483,7 +485,8 @@ const SUI_PROTOCOL_SCHEMAS: ProtocolSchema[] = [
         label: 'Snell',
         legacyKeys: [],
         defaultSettings: {
-            version: 4,
+            version: 6,
+            psk: '',
             clients: [{ password: '', ...BASE_CLIENT }],
         },
         supports: {

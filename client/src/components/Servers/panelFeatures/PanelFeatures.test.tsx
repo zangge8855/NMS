@@ -4,11 +4,13 @@ import userEvent from '@testing-library/user-event';
 import api from '../../../api/client';
 import { renderWithRouter } from '../../../test/render';
 import ClientDirectoryPanel from './ClientDirectoryPanel';
+import ClientGroupsPanel from './ClientGroupsPanel';
 import ClientHwidSection from './ClientHwidSection';
 import OutboundSubsPanel from './OutboundSubsPanel';
 import PanelFeatures from './PanelFeatures';
 import PanelNodesPanel from './PanelNodesPanel';
 import SubBalancersPanel from './SubBalancersPanel';
+import SubscriptionHostsPanel from './SubscriptionHostsPanel';
 
 const auth = vi.hoisted(() => ({ role: 'admin' }));
 
@@ -158,6 +160,40 @@ describe('SubBalancersPanel', () => {
         expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: '添加均衡器' })).not.toBeInTheDocument();
     });
+
+    it('surfaces balancer problems and saves observatory overrides', async () => {
+        const user = userEvent.setup();
+        mockedApi.get.mockResolvedValue(ok([
+            {
+                id: 11,
+                remark: 'obs-lb',
+                strategy: 'leastPing',
+                inboundIds: [1, 2],
+                enabled: true,
+                observatory: { interval: '2m' },
+                problems: ['missing outbound tag'],
+            },
+        ]));
+        mockedApi.post.mockResolvedValue(ok(null));
+        renderWithRouter(<SubBalancersPanel serverId="s1" canManage inbounds={INBOUNDS} />);
+        expect(await screen.findByText('missing outbound tag')).toBeInTheDocument();
+        expect(screen.getByText('2m')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: '编辑' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.type(within(dialog).getByLabelText('探测地址（URL）'), 'https://www.gstatic.com/generate_204');
+        await user.type(within(dialog).getByLabelText('采样次数'), '4');
+        await user.click(within(dialog).getByRole('button', { name: '保存' }));
+
+        await waitFor(() => expect(mockedApi.post).toHaveBeenCalled());
+        const [url, body] = mockedApi.post.mock.calls[0];
+        expect(url).toBe('/panel/s1/panel/api/sub-balancers/11');
+        expect(JSON.parse(body.get('observatory'))).toEqual({
+            destination: 'https://www.gstatic.com/generate_204',
+            interval: '2m',
+            sampling: 4,
+        });
+    });
 });
 
 describe('OutboundSubsPanel', () => {
@@ -208,6 +244,48 @@ describe('PanelNodesPanel', () => {
         expect(within(rows[1]).getByText('心跳')).toBeInTheDocument();
         expect(within(rows[2]).getByText('已停用')).toBeInTheDocument();
         expect(within(rows[2]).queryByText('stale error')).not.toBeInTheDocument();
+    });
+
+    it('renders live throughput, Xray state errors, and manages shared routing', async () => {
+        const user = userEvent.setup();
+        mockedApi.get.mockImplementation((url: string) => {
+            if (url.endsWith('/nodes/routing')) {
+                return Promise.resolve(ok({
+                    rules: [{ type: 'field', outboundTag: 'blocked' }],
+                    nodeIds: [1],
+                }));
+            }
+            return Promise.resolve(ok([
+                {
+                    id: 1,
+                    name: 'fra-1',
+                    address: 'fra.example.com',
+                    port: 2053,
+                    enable: true,
+                    status: 'online',
+                    latencyMs: 38,
+                    netUp: 2048,
+                    netDown: 4096,
+                    xrayState: 'error',
+                    xrayError: 'config parse failed',
+                },
+            ]));
+        });
+        mockedApi.post.mockResolvedValue(ok(null));
+        renderWithRouter(<PanelNodesPanel serverId="s1" />);
+        expect(await screen.findByText('Xray 异常/停止')).toBeInTheDocument();
+        expect(screen.getByText('config parse failed')).toBeInTheDocument();
+        expect(screen.getByText(/2 KB\/s/)).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: '共享路由' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(await within(dialog).findByDisplayValue(/blocked/)).toBeInTheDocument();
+        await user.click(within(dialog).getByRole('button', { name: '保存并同步' }));
+
+        await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith(
+            '/panel/s1/panel/api/nodes/routing',
+            { rules: [{ type: 'field', outboundTag: 'blocked' }], nodeIds: [1] },
+        ));
     });
 });
 
@@ -260,6 +338,77 @@ describe('ClientHwidSection', () => {
         expect(await screen.findByText('Pixel 9')).toBeInTheDocument();
         expect(screen.queryByLabelText('设备上限')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: '移除 Pixel 9' })).not.toBeInTheDocument();
+    });
+
+    it('bans and unbans an HWID device via block endpoint', async () => {
+        const user = userEvent.setup();
+        renderWithRouter(<ClientHwidSection serverId="s1" email="a@b.com" />);
+        expect(await screen.findByText('Pixel 9')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: '封禁 Pixel 9' }));
+        await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith(
+            '/panel/s1/panel/api/clients/hwids/a%40b.com/5/block',
+            { blocked: true },
+        ));
+        expect(await screen.findByText('已封禁')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: '解封 Pixel 9' }));
+        await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith(
+            '/panel/s1/panel/api/clients/hwids/a%40b.com/5/block',
+            { blocked: false },
+        ));
+    });
+});
+
+describe('SubscriptionHostsPanel and ClientGroupsPanel v3.12–v3.13 features', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        auth.role = 'admin';
+    });
+
+    it('fetches remote cert pin in SubscriptionHostsPanel', async () => {
+        const user = userEvent.setup();
+        mockedApi.get.mockResolvedValue(ok([]));
+        mockedApi.post.mockResolvedValue(ok('AA:BB:CC:DD'));
+        renderWithRouter(<SubscriptionHostsPanel serverId="s1" canManage inbounds={INBOUNDS} />);
+        await screen.findByText('还没有订阅主机');
+
+        await user.click(screen.getAllByRole('button', { name: '添加主机' })[0]);
+        const dialog = await screen.findByRole('dialog');
+        await user.type(within(dialog).getByLabelText('地址'), 'cdn.example.com');
+        await user.click(within(dialog).getByText('传输与 TLS'));
+        await user.click(within(dialog).getByRole('button', { name: '读取证书指纹' }));
+
+        await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith(
+            '/panel/s1/panel/api/server/getRemoteCertHash',
+            expect.any(URLSearchParams),
+            expect.anything(),
+        ));
+        expect(await within(dialog).findByDisplayValue('AA:BB:CC:DD')).toBeInTheDocument();
+    });
+
+    it('saves per-group host rules in ClientGroupsPanel', async () => {
+        const user = userEvent.setup();
+        mockedApi.get.mockImplementation((url: string) => {
+            if (url.endsWith('/hosts/list')) {
+                return Promise.resolve(ok([{ groupId: 'hg-1', remark: 'CDN Edge', hosts: ['cdn.example.com'] }]));
+            }
+            return Promise.resolve(ok([{ name: 'vip', clientCount: 2, trafficUsed: 1024, hostGroupIds: [] }]));
+        });
+        mockedApi.post.mockResolvedValue(ok(null));
+        renderWithRouter(<ClientGroupsPanel serverId="s1" canManage />);
+        expect(await screen.findByText('vip')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: '操作菜单' }));
+        await user.click(await screen.findByRole('menuitem', { name: '主机规则' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(await within(dialog).findByLabelText(/CDN Edge/));
+        await user.click(within(dialog).getByRole('button', { name: '保存' }));
+
+        await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith(
+            '/panel/s1/panel/api/clients/groups/vip/hosts',
+            { hostGroupIds: ['hg-1'] },
+        ));
     });
 });
 

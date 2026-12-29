@@ -61,8 +61,12 @@ const AUDITOR_GET_PATHS = [
     /^\/panel\/api\/clients\/get\/[^/]+$/,
     /^\/panel\/api\/clients\/get\/subId\/[^/]+$/,
     /^\/panel\/api\/clients\/get\/tgId\/[^/]+$/,
+    /^\/panel\/api\/clients\/usageHistory\/[^/]+$/,
+    /^\/panel\/api\/clients\/wireguardDevices$/,
     /^\/panel\/api\/clients\/lastOnline$/,
-    /^\/panel\/api\/server\/(?:status|getXrayVersion|getPanelUpdateInfo|xrayMetricsState|xrayObservatory)$/,
+    /^\/panel\/api\/server\/(?:status|getXrayVersion|getPanelUpdateInfo|xrayMetricsState|xrayObservatory|fail2banStatus|networkInterfaces|history\/[^/]+\/[^/]+|overviewHistory\/[^/]+)$/,
+    /^\/panel\/api\/realityWatch\/(?:list|status\/[^/]+)$/,
+    /^\/panel\/api\/xray\/(?:openvpnStatus|geodata\/(?:files|categories|entries))$/,
     /^\/panel\/api\/custom-geo\/list$/,
     // 3x-ui v3 client groups, subscription hosts and subscription balancers.
     // Outbound subscriptions are left out: their URLs usually embed access tokens.
@@ -72,16 +76,18 @@ const AUDITOR_GET_PATHS = [
     /^\/panel\/api\/sub-balancers$/,
     /^\/server\/api\/server\/log$/,
     ...KEY_GENERATOR_PATHS,
-    // Native s-ui reads. Excluded on purpose: load (bundles users and settings),
-    // users, settings, sessions, tokens, getdb, and checkOutbound (makes the node
-    // dial out).
-    /^\/sui\/(?:inbounds|outbounds|endpoints|services|tls|clients|config|stats|status|onlines|logs|changes|keypairs|singbox-config|checkUpdate)$/,
+    // Native s-ui reads (including v1.7+ split rules / dnsservers / dnsrules).
+    // Excluded on purpose: load (bundles users and settings), users, settings,
+    // sessions, tokens, getdb, and checkOutbound (makes the node dial out).
+    /^\/sui\/(?:inbounds|outbounds|endpoints|services|tls|clients|config|rules|dnsservers|dnsrules|stats|status|onlines|logs|changes|keypairs|singbox-config|checkUpdate)$/,
 ];
 
 /** Panel administration endpoints reserved for NMS admins. */
 const ADMIN_ONLY_PATHS = [
     // 3x-ui panel settings, panel login credentials and API tokens.
     /^\/panel\/api\/setting(?:\/|$)/,
+    // 3x-ui v3.12+ built-in MCP server runs arbitrary panel tool calls.
+    /^\/panel\/api\/mcp(?:\/|$)/,
     // Raw panel database: contains the panel admin credentials and tokens, and an
     // import replaces them.
     /^\/panel\/api\/server\/(?:database\/(?:export|import)|getDb|importDB)$/,
@@ -119,6 +125,9 @@ const SUI_OPERATOR_ALLOWED_SAVE_OBJECTS = new Set([
     'tls',
     'clients',
     'config',
+    'rules',
+    'dnsservers',
+    'dnsrules',
 ]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

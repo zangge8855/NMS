@@ -4,6 +4,9 @@ import { HiOutlineArrowPath, HiOutlineCheck, HiOutlineCommandLine, HiOutlineExcl
 import Header from '../Layout/Header';
 import PageToolbar from '../UI/PageToolbar';
 import PageServerSelector from '../UI/PageServerSelector';
+import CountryFlag from '../UI/CountryFlag';
+import { resolveServerFlag } from '../../utils/accessGeo';
+import { isSuiServer, normalizePanelType } from '../../utils/panelType';
 import EmptyState from '../UI/EmptyState';
 import { useServer } from '../../contexts/ServerContext';
 import { useI18n } from '../../contexts/LanguageContext';
@@ -11,7 +14,6 @@ import usePageServerTarget from '../../hooks/usePageServerTarget';
 import api from '../../api/client';
 import toast from 'react-hot-toast';
 import { getErrorMessage } from '../../utils/format';
-import { isSuiServer } from '../../utils/panelType';
 import { handleRovingTabKeyDown } from '../../utils/rovingTabs';
 import RoutingRulesEditor from './tabs/RoutingRulesEditor';
 import OutboundsEditor from './tabs/OutboundsEditor';
@@ -244,22 +246,45 @@ export default function XrayConsole() {
     }, [applyConfigPayload, hasTargetServer, loadConfig, locale, saving, source, targetServerId, template]);
 
     const serverSelectionAction = hasServers ? (
-        <div className="page-server-selection-action">
-            <PageServerSelector
-                servers={serverList}
-                value={draftServerId}
-                onChange={setDraftServerId}
-                label={copy.serverSelectorLabel}
-                placeholder={copy.serverPlaceholder}
-            />
-            <button
-                type="button"
-                className="btn btn-primary"
-                onClick={commitDraftServer}
-                disabled={!draftServerId}
-            >
-                {copy.openSelectedServer}
-            </button>
+        <div className="page-server-picker-stack">
+            <div className="page-server-selection-action">
+                <PageServerSelector
+                    servers={serverList}
+                    value={draftServerId}
+                    onChange={setDraftServerId}
+                    label={copy.serverSelectorLabel}
+                    placeholder={copy.serverPlaceholder}
+                />
+                <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={commitDraftServer}
+                    disabled={!draftServerId}
+                >
+                    {copy.openSelectedServer}
+                </button>
+            </div>
+            {serverList.length > 1 && (
+                <div className="page-server-quick-grid" role="list" aria-label={copy.serverSelectorLabel}>
+                    {serverList.slice(0, 6).map((srv) => (
+                        <button
+                            key={srv.id}
+                            type="button"
+                            role="listitem"
+                            className={`page-server-quick-card${draftServerId === srv.id ? ' is-selected' : ''}`}
+                            onClick={() => setPageTargetServerId(srv.id)}
+                        >
+                            <span className="page-server-quick-name">
+                                <CountryFlag flag={resolveServerFlag(srv)} label={srv.name || srv.id} />
+                                <span>{srv.name || srv.url || srv.id}</span>
+                            </span>
+                            <span className="page-server-quick-meta">
+                                {normalizePanelType(srv.panelType)}
+                            </span>
+                        </button>
+                    ))}
+                </div>
+            )}
         </div>
     ) : (
         <button type="button" className="btn btn-primary" onClick={() => navigate('/servers')}>

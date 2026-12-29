@@ -19,7 +19,9 @@ after(() => {
 
 const {
     buildClientLink,
+    buildHappLinks,
     buildHysteria2Link,
+    buildMasqueLink,
     buildTuicLink,
     buildSubscriptionUserInfoHeader,
     buildMihomoConfigFromLinks,
@@ -31,7 +33,9 @@ const {
     getPublicSubCacheSize,
     invalidatePublicSubCache,
     mergeInboundClientEntries,
+    normalizeEchConfigBase64,
     normalizeSubscriptionFormat,
+    resolveFormatForUserAgent,
     resolvePublicBase,
     resolveSingboxConfigVersion,
     selectNativeSubIds,
@@ -1111,5 +1115,150 @@ describe('ipv6 subscription link conversion and forwarded public base resolution
         assert.equal(getPublicSubCacheEntry('alice@example.com:k1')?.body, '1');
         invalidatePublicSubCache();
         assert.equal(getPublicSubCacheSize(), 0);
+    });
+
+    it('builds 3x-ui v3.13 MASQUE links with Basic auth header, alpn, and %20 spaces', () => {
+        const server = { id: 'srv-masque', name: 'US', url: 'https://edge.example.com:2053' };
+        const inbound = { id: 21, protocol: 'masque', remark: 'US MASQUE', port: 443 };
+        const client = { email: 'alice', password: 'secret-pw' };
+        const stream = {
+            network: 'masque',
+            security: 'tls',
+            tlsSettings: { serverName: 'masque.example.com', alpn: ['h3'], settings: { fingerprint: 'chrome' } },
+            masqueSettings: { path: '/masque' },
+        };
+        const link = buildMasqueLink({ server, inbound, client, stream, diagnostics: [] });
+        assert.ok(link.startsWith('masque://edge.example.com:443?'));
+        assert.match(link, /type=masque/);
+        assert.match(link, /alpn=h3/);
+        assert.match(link, /headers=/);
+        assert.equal(link.includes('+'), false, 'spaces use %20 for v2rayNG compatibility');
+        assert.equal(buildClientLink({ server, inbound, client, settings: {}, stream, diagnostics: [] }), link);
+    });
+
+    it('supports Hysteria2 gecko obfs, ECH PEM stripping, WS Host fallback & max_early_data, and NaiveProxy uot across converters', () => {
+        const pemEch = '-----BEGIN ECH CONFIGS-----\nQUFBQUFB\n-----END ECH CONFIGS-----';
+        assert.equal(normalizeEchConfigBase64(pemEch), 'QUFBQUFB');
+
+        const server = { id: 'srv-hy', name: 'HY', url: 'https://hy.example.com:2053' };
+        const hyGeckoInbound = { id: 22, protocol: 'hysteria2', remark: 'HY-GECKO', port: 8443 };
+        const hyGeckoStream = {
+            network: 'hysteria',
+            security: 'tls',
+            tlsSettings: { serverName: 'hy.example.com', settings: { echConfigList: pemEch } },
+            finalmask: { udp: [{ type: 'packetSize', settings: { minSize: 40, maxSize: 160 } }] },
+        };
+        const hyGeckoLink = buildHysteria2Link({
+            server,
+            inbound: hyGeckoInbound,
+            client: { email: 'alice', auth: 'hy-pass' },
+            settings: {},
+            stream: hyGeckoStream,
+            diagnostics: [],
+        });
+        assert.match(hyGeckoLink, /obfs=gecko/);
+        assert.match(hyGeckoLink, /obfs-min-packet-size=40/);
+        assert.match(hyGeckoLink, /obfs-max-packet-size=160/);
+        assert.match(hyGeckoLink, /ech=QUFBQUFB/);
+
+        const wsEarlyLink = 'vless://22222222-2222-2222-2222-222222222222@ws.example.com:443?type=ws&security=tls&encryption=none&sni=sni.example.com&path=%2Fws%3Fed%3D2048&eh=Sec-WebSocket-Protocol#WS-ED';
+        const pqVlessLink = 'vless://22222222-2222-2222-2222-222222222222@pq.example.com:443?type=tcp&security=tls&encryption=mlkem768x25519plus.native.0rtt.pub#VLESS-PQ';
+        const naiveLink = 'naive+https://alice:secret@naive.example.com:443?sni=naive.example.com&uot=1#NAIVE-1';
+        const anytlsEchLink = 'anytls://any-secret@any.example.com:443?sni=any.example.com&ech=QUFBQUFB#ANY-ECH';
+
+        const hyTag = decodeURIComponent(hyGeckoLink.split('#')[1]);
+        const mihomoParsed = parseGeneratedYaml(buildMihomoConfigFromLinks([hyGeckoLink, wsEarlyLink, pqVlessLink, anytlsEchLink]));
+        const mihomoHy = mihomoParsed.proxies.find((item) => item.name === hyTag);
+        assert.equal(mihomoHy.obfs, 'gecko');
+        assert.equal(mihomoHy['obfs-min-packet-size'], 40);
+        assert.equal(mihomoHy['obfs-max-packet-size'], 160);
+        assert.equal(mihomoHy.ports, undefined);
+        assert.equal(mihomoHy['ech-opts']?.config, 'QUFBQUFB');
+
+        const mihomoWs = mihomoParsed.proxies.find((item) => item.name === 'WS-ED');
+        assert.equal(mihomoWs['ws-opts']?.headers?.Host, 'sni.example.com');
+        assert.equal(mihomoWs['ws-opts']?.['max-early-data'], 2048);
+        assert.equal(mihomoWs['ws-opts']?.['early-data-header-name'], 'Sec-WebSocket-Protocol');
+        assert.equal(mihomoWs.encryption, undefined, 'none encryption omitted in Clash');
+
+        const mihomoPq = mihomoParsed.proxies.find((item) => item.name === 'VLESS-PQ');
+        assert.equal(mihomoPq.encryption, 'mlkem768x25519plus.native.0rtt.pub');
+
+        const mihomoAny = mihomoParsed.proxies.find((item) => item.name === 'ANY-ECH');
+        assert.equal(mihomoAny['ech-opts']?.config, 'QUFBQUFB');
+
+        const singboxParsed = JSON.parse(buildSingboxConfigFromLinks([hyGeckoLink, wsEarlyLink, naiveLink, anytlsEchLink], {
+            singboxVersion: '1.12',
+        }));
+        const sbHy = singboxParsed.outbounds.find((item) => item.tag === hyTag);
+        assert.deepEqual(sbHy.obfs, { type: 'gecko', min_packet_size: 40, max_packet_size: 160 });
+        assert.deepEqual(sbHy.tls?.ech, { enabled: true, config: ['QUFBQUFB'] });
+
+        const sbWs = singboxParsed.outbounds.find((item) => item.tag === 'WS-ED');
+        assert.equal(sbWs.transport?.headers?.Host, 'sni.example.com');
+        assert.equal(sbWs.transport?.max_early_data, 2048);
+        assert.equal(sbWs.transport?.early_data_header_name, 'Sec-WebSocket-Protocol');
+
+        const sbNaive = singboxParsed.outbounds.find((item) => item.tag === 'NAIVE-1');
+        assert.equal(sbNaive.type, 'naive');
+        assert.equal(sbNaive.username, 'alice');
+        assert.equal(sbNaive.password, 'secret');
+        assert.equal(sbNaive.udp_over_tcp, true);
+        assert.equal(sbNaive.tls?.server_name, 'naive.example.com');
+
+        const sbAny = singboxParsed.outbounds.find((item) => item.tag === 'ANY-ECH');
+        assert.deepEqual(sbAny.tls?.ech, { enabled: true, config: ['QUFBQUFB'] });
+    });
+
+    it('preserves XHTTP downloadSettings and h2Params and emits VMess XHTTP mode', () => {
+        const extra = buildXhttpExtra({
+            downloadSettings: { address: 'dl.example.com', port: 443 },
+            h2Params: { maxFrameSize: 32768 },
+        });
+        assert.deepEqual(extra.downloadSettings, { address: 'dl.example.com', port: 443 });
+        assert.deepEqual(extra.h2Params, { maxFrameSize: 32768 });
+
+        const vmessXhttp = buildClientLink({
+            server: { id: 'srv-vm', name: 'VM', url: 'https://xhttp.example.com:2053' },
+            inbound: { id: 23, protocol: 'vmess', remark: 'VM-XHTTP', port: 443 },
+            client: { id: '11111111-1111-4111-8111-111111111111', email: 'alice' },
+            settings: {},
+            stream: {
+                network: 'xhttp',
+                security: 'tls',
+                tlsSettings: { serverName: 'xhttp.example.com' },
+                xhttpSettings: { path: '/x', host: 'xhttp.example.com', mode: 'stream-up' },
+            },
+            diagnostics: [],
+        });
+        const decoded = JSON.parse(Buffer.from(vmessXhttp.replace(/^vmess:\/\//, ''), 'base64').toString('utf8'));
+        assert.equal(decoded.net, 'xhttp');
+        assert.equal(decoded.mode, 'stream-up');
+        assert.equal(decoded.type, 'stream-up');
+    });
+
+    it('supports Happ link normalization and s-ui v1.7+ User-Agent auto format detection', () => {
+        const happ = buildHappLinks([
+            'vless://u@a.example:443#v',
+            'socks5://u:p@b.example:1080#s',
+            'http://u:p@c.example:8080#h',
+            'https://u:p@d.example:8443#hs',
+        ]);
+        assert.deepEqual(happ, [
+            'vless://u@a.example:443#v',
+            'socks://u:p@b.example:1080#s',
+        ]);
+
+        assert.equal(normalizeSubscriptionFormat('happ'), 'happ');
+        assert.equal(normalizeSubscriptionFormat('auto'), 'auto');
+        assert.equal(normalizeSubscriptionFormat(''), 'encoded');
+
+        assert.equal(resolveFormatForUserAgent('Happ/2.4.0 (iOS)'), 'happ');
+        assert.equal(resolveFormatForUserAgent('clash-verge/v2.0.1'), 'clash');
+        assert.equal(resolveFormatForUserAgent('FlClash/0.8.8'), 'clash');
+        assert.equal(resolveFormatForUserAgent('sing-box 1.12.0'), 'singbox');
+        assert.equal(resolveFormatForUserAgent('SFI/1.12.0'), 'singbox');
+        assert.equal(resolveFormatForUserAgent('Surge iOS/3000'), 'surge');
+        assert.equal(resolveFormatForUserAgent('Mozilla/5.0'), 'encoded');
     });
 });

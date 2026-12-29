@@ -66,7 +66,7 @@ const SUI_SETTINGS_FIELDS: Record<string, string[]> = {
     shadowtls: ['version', 'password', 'handshake', 'strict_mode'],
     snell: ['version', 'psk', 'obfs_mode', 'mode'],
     anytls: ['padding_scheme'],
-    tun: ['interface_name', 'address', 'mtu', 'stack', 'auto_route', 'strict_route', 'udp_timeout'],
+    tun: ['interface_name', 'address', 'mtu', 'stack', 'auto_route', 'strict_route', 'udp_timeout', 'route_address', 'route_exclude_address', 'endpoint_independent_nat'],
     tproxy: ['network'],
     cloudflared: ['token', 'protocol', 'ha_connections'],
 };
@@ -1196,12 +1196,30 @@ function normalizeSuiNetwork(target: any): void {
     else delete target.network;
 }
 
-/** Salamander password from 3x-ui's `finalmask`; null when the stream says nothing about it. */
-function salamanderFromFinalmask(stream: any): string | null {
+/** Salamander / gecko packetSize mask from 3x-ui's `finalmask`; null when stream has no UDP mask. */
+function obfsFromFinalmask(stream: any): any | null {
     const udp = stream?.finalmask?.udp;
     if (!Array.isArray(udp)) return null;
-    const mask = udp.find((item: any) => normalizeText(item?.type).toLowerCase() === 'salamander');
-    return mask ? normalizeText(mask?.settings?.password) : '';
+    const salamander = udp.find((item: any) => normalizeText(item?.type).toLowerCase() === 'salamander');
+    if (salamander) {
+        const password = normalizeText(salamander?.settings?.password);
+        return password ? { type: 'salamander', password } : '';
+    }
+    const packetSize = udp.find((item: any) => {
+        const t = normalizeText(item?.type).toLowerCase();
+        return t === 'packetsize' || t === 'gecko';
+    });
+    if (packetSize) {
+        const s = packetSize?.settings || {};
+        const out: Record<string, any> = { type: 'gecko' };
+        const minSize = toNonNegativeInt(s.min_packet_size ?? s.minSize);
+        const maxSize = toNonNegativeInt(s.max_packet_size ?? s.maxSize);
+        if (minSize > 0) out.min_packet_size = minSize;
+        if (maxSize > 0) out.max_packet_size = maxSize;
+        if (normalizeText(s.password)) out.password = normalizeText(s.password);
+        return out;
+    }
+    return '';
 }
 
 /** 3x-ui's Hysteria masquerade in sing-box form, or null for none. */
@@ -1285,15 +1303,28 @@ function applySuiInboundSettings(next: any, settings: any, stream: any): void {
                 else delete next[key];
             }
             if (!hasOwn(settings, 'obfs')) {
-                const mask = salamanderFromFinalmask(stream);
-                if (mask) next.obfs = { type: 'salamander', password: mask };
+                const mask = obfsFromFinalmask(stream);
+                if (mask && typeof mask === 'object') next.obfs = mask;
                 else if (mask === '') delete next.obfs;
             }
             if (typeof next.obfs === 'string') {
                 next.obfs = next.obfs ? { type: 'salamander', password: next.obfs } : null;
             }
-            if (next.obfs && typeof next.obfs === 'object' && normalizeText(next.obfs.password)) {
-                next.obfs = { ...next.obfs, type: normalizeText(next.obfs.type) || 'salamander' };
+            if (next.obfs && typeof next.obfs === 'object') {
+                const obfsType = normalizeText(next.obfs.type).toLowerCase();
+                if (obfsType === 'gecko') {
+                    const gecko: Record<string, any> = { type: 'gecko' };
+                    const minSize = toNonNegativeInt(next.obfs.min_packet_size ?? next.obfs.minSize);
+                    const maxSize = toNonNegativeInt(next.obfs.max_packet_size ?? next.obfs.maxSize);
+                    if (minSize > 0) gecko.min_packet_size = minSize;
+                    if (maxSize > 0) gecko.max_packet_size = maxSize;
+                    if (normalizeText(next.obfs.password)) gecko.password = normalizeText(next.obfs.password);
+                    next.obfs = gecko;
+                } else if (normalizeText(next.obfs.password)) {
+                    next.obfs = { ...next.obfs, type: obfsType || 'salamander' };
+                } else {
+                    delete next.obfs;
+                }
             } else {
                 delete next.obfs;
             }
@@ -1342,7 +1373,12 @@ function applySuiInboundSettings(next: any, settings: any, stream: any): void {
             break;
         }
         case 'anytls':
-            if (!Array.isArray(next.padding_scheme) || next.padding_scheme.length === 0) next.padding_scheme = [...SUI_ANYTLS_PADDING];
+            if (hasOwn(settings, 'padding_scheme') && Array.isArray(settings.padding_scheme) && settings.padding_scheme.length === 0) {
+                // s-ui v1.6.9+: explicit empty padding_scheme tells sing-box to use its core default padding.
+                delete next.padding_scheme;
+            } else if (!Array.isArray(next.padding_scheme) || next.padding_scheme.length === 0) {
+                next.padding_scheme = [...SUI_ANYTLS_PADDING];
+            }
             break;
         case 'direct': {
             // 3x-ui Tunnel fields, when the editor sent those.
@@ -1629,6 +1665,8 @@ export function suiStatusToXuiStatus(status: any = {}, sampleKey = '', now = Dat
     const ipv4 = Array.isArray(sys.ipv4) ? sys.ipv4.map(stripCidr).filter(Boolean) : [];
     const ipv6 = Array.isArray(sys.ipv6) ? sys.ipv6.map(stripCidr).filter(Boolean) : [];
     const cpuCount = toNonNegativeInt(sys.cpuCount);
+    const appVersion = normalizeText(sys.appVersion);
+    const coreVersion = normalizeText(sys.coreVersion);
     return {
         cpu: toNumber(status?.cpu),
         cpuCores: cpuCount,
@@ -1651,14 +1689,18 @@ export function suiStatusToXuiStatus(status: any = {}, sampleKey = '', now = Dat
             uptime: toNonNegativeInt(sbd?.stats?.Uptime),
         },
         hostName: normalizeText(sys.hostName),
-        appVersion: normalizeText(sys.appVersion),
+        appVersion,
+        coreVersion,
         xray: {
             state: running ? 'running' : 'stop',
             errorMsg: running ? '' : (maintenance ? 'sing-box core is stopped for maintenance' : 'sing-box core is not running'),
-            version: normalizeText(sys.appVersion) ? `s-ui ${normalizeText(sys.appVersion)}` : 'sing-box',
+            version: coreVersion
+                ? `sing-box ${coreVersion}`
+                : (appVersion ? `s-ui ${appVersion}` : 'sing-box'),
         },
         core: {
             name: 'sing-box',
+            version: coreVersion,
             running,
             maintenance,
             uptime: toNonNegativeInt(sbd?.stats?.Uptime),
@@ -2325,7 +2367,7 @@ async function handleWireguardKeypair(ctx: FacadeContext): Promise<FacadeResult>
 }
 
 async function handleEchCert(ctx: FacadeContext, req: FacadeRequest): Promise<FacadeResult> {
-    const sni = normalizeText(req.body?.sni || req.params?.sni);
+    const sni = normalizeText(req.body?.sni || req.body?.publicName || req.params?.sni || req.params?.publicName || req.params?.o);
     const lines = await ctx.transport.request('GET', 'keypairs', {
         params: sni ? { k: 'ech', o: sni } : { k: 'ech' },
     });
@@ -2450,13 +2492,13 @@ async function handleDeleteApiToken(ctx: FacadeContext, _req: FacadeRequest, mat
 }
 
 const NATIVE_GET_ACTIONS = new Set([
-    'load', 'inbounds', 'outbounds', 'endpoints', 'services', 'tls', 'clients', 'config', 'users',
-    'settings', 'stats', 'status', 'onlines', 'sessions', 'logs', 'changes', 'keypairs', 'checkOutbound',
-    'singbox-config', 'checkUpdate', 'tokens',
+    'load', 'inbounds', 'outbounds', 'endpoints', 'services', 'tls', 'clients', 'config', 'rules',
+    'dnsservers', 'dnsrules', 'users', 'settings', 'stats', 'status', 'onlines', 'sessions', 'logs',
+    'changes', 'keypairs', 'checkOutbound', 'singbox-config', 'checkUpdate', 'tokens',
 ]);
 const NATIVE_POST_ACTIONS = new Set([
     'save', 'restartApp', 'restartSb', 'maintenance', 'resetTraffic', 'linkConvert', 'subConvert',
-    'closeSessions', 'getCertPing', 'update', 'addToken', 'deleteToken',
+    'closeSessions', 'delChanges', 'getCertPing', 'update', 'addToken', 'deleteToken',
 ]);
 
 /** `/sui/<action>`: direct access to the s-ui API for the NMS s-ui editors. */

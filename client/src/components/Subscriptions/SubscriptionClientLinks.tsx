@@ -71,6 +71,17 @@ export default function SubscriptionClientLinks({
     showHeading = true,
     showImportMethods = true,
     profileLabelOverrides = {},
+    platformFilter = 'all',
+    detectedPlatform = null,
+}: {
+    bundle: any;
+    sections?: string[];
+    compact?: boolean;
+    showHeading?: boolean;
+    showImportMethods?: boolean;
+    profileLabelOverrides?: Record<string, string>;
+    platformFilter?: string;
+    detectedPlatform?: string | null;
 }) {
     const { locale } = useI18n();
     const copy = useMemo(() => (
@@ -194,6 +205,19 @@ export default function SubscriptionClientLinks({
         },
     ]), [isEn, profileLookup, toolLookup]);
 
+    const visibleDeviceGuides = useMemo(() => {
+        const filtered = deviceGuides.filter((guide) => {
+            if (platformFilter && platformFilter !== 'all' && guide.key !== platformFilter) return false;
+            return guide.appLinks.length > 0 || guide.profileRules.length > 0;
+        });
+        if (!detectedPlatform || (platformFilter && platformFilter !== 'all')) return filtered;
+        return [...filtered].sort((a, b) => {
+            if (a.key === detectedPlatform && b.key !== detectedPlatform) return -1;
+            if (b.key === detectedPlatform && a.key !== detectedPlatform) return 1;
+            return 0;
+        });
+    }, [detectedPlatform, deviceGuides, platformFilter]);
+
     if (quickActions.length === 0 && toolSites.length === 0) return null;
 
     return (
@@ -206,8 +230,9 @@ export default function SubscriptionClientLinks({
                             <div className="subscription-client-links-caption">{copy.sectionCaption}</div>
                         </div>
                     )}
-                    <div className="subscription-device-grid">
-                        {deviceGuides.map((item) => {
+                    <div className={`subscription-device-grid${visibleDeviceGuides.length === 1 ? ' is-single' : ''}`}>
+                        {visibleDeviceGuides.map((item) => {
+                            const isDetectedDevice = Boolean(detectedPlatform && item.key === detectedPlatform);
                             const quickItems = item.quickKeys
                                 .map((key) => quickActionLookup.get(key))
                                 .filter(Boolean)
@@ -220,10 +245,17 @@ export default function SubscriptionClientLinks({
                                 .filter((action) => String(action?.href || '').trim());
 
                             return (
-                                <div key={item.key} className={`subscription-device-card${compact ? ' subscription-device-card--compact' : ''}`}>
+                                <div key={item.key} className={`subscription-device-card${compact ? ' subscription-device-card--compact' : ''}${isDetectedDevice ? ' is-current-device' : ''}`}>
                                     <div className="subscription-device-card-head">
                                         <div className="subscription-device-title-row">
-                                            <div className="subscription-device-title">{item.title}</div>
+                                            <div className="subscription-device-title">
+                                                {item.title}
+                                                {isDetectedDevice ? (
+                                                    <span className="subscription-device-current-note">
+                                                        {isEn ? 'Current device' : '当前设备'}
+                                                    </span>
+                                                ) : null}
+                                            </div>
                                             {item.badge && <span className="badge badge-neutral">{item.badge}</span>}
                                         </div>
                                         {!compact && item.summary ? <div className="subscription-device-text">{item.summary}</div> : null}

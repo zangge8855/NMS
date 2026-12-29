@@ -26,6 +26,9 @@ import ModalShell from '../UI/ModalShell';
 import PageToolbar from '../UI/PageToolbar';
 import PageServerSelector from '../UI/PageServerSelector';
 import SectionHeader from '../UI/SectionHeader';
+import CountryFlag from '../UI/CountryFlag';
+import { resolveServerFlag } from '../../utils/accessGeo';
+import { isSuiServer, normalizePanelType } from '../../utils/panelType';
 import usePageServerTarget from '../../hooks/usePageServerTarget';
 import { readSessionSnapshot, writeSessionSnapshot } from '../../utils/sessionSnapshot';
 
@@ -76,10 +79,16 @@ const TOOL_DESCRIPTIONS_ZH: Record<string, string> = {
     mldsa65: '生成 3x-ui 新版节点加密流程使用的 ML-DSA-65 材料。',
     mlkem768: '通过节点面板生成 ML-KEM-768 密钥材料。',
     vlessEnc: '生成节点面板支持的 VLESS 加密参数。',
-    echCert: '节点提供辅助接口时生成 ECH 证书。',
+    echCert: '节点提供辅助接口时生成 ECH 证书，支持自定义 ECH 公共域名。',
+    wireguardKeypair: '通过节点面板生成 Curve25519 WireGuard 密钥对。',
     panelUpdateInfo: '维护前查看面板当前版本与最新版本。',
     xrayMetricsState: '查看新版 3x-ui 暴露的运行时指标采集状态。',
     xrayObservatory: '查看新版 3x-ui 暴露的 Observatory 探测结果。',
+    realityWatch: '查看 3x-ui v3.12+ REALITY 备用目标自动切换状态。',
+    openvpnStatus: '查看 3x-ui v3.13+ OpenVPN 出站运行状态。',
+    remoteCertHash: '探测目标服务器并提取 TLS 证书 SHA-256 指纹（3x-ui v3.13+）。',
+    scanRealityTarget: '探测候选 REALITY 伪装目标可行性与延迟（3x-ui v3.12+）。',
+    sharedNodeRouting: '同步主控共享路由规则至下级面板节点（3x-ui v3.13+）。',
     serverStatus: '获取节点实时系统指标（CPU、内存、流量与核心状态）。',
     xrayVersionGet: '查看当前 Xray 核心版本及可用版本列表。',
     inboundList: '列出节点的 sing-box 入站及其 TLS 配置与客户端。',
@@ -87,6 +96,9 @@ const TOOL_DESCRIPTIONS_ZH: Record<string, string> = {
     inboundOnlines: '当前正在产生流量的客户端与入站。',
     tlsProfiles: 's-ui 中保存的可复用 TLS、ACME 与 REALITY 配置。',
     realityKeypair: '在节点上通过 sing-box 生成 REALITY 密钥对。',
+    routeRules: 's-ui v1.7+ 独立管理的 sing-box 路由规则对象。',
+    dnsServers: 's-ui v1.7+ 独立管理的 sing-box DNS 服务器对象。',
+    dnsRules: 's-ui v1.7+ 独立管理的 sing-box DNS 规则对象。',
 };
 
 function normalizeLookupInput(rawInput: string): string {
@@ -154,6 +166,7 @@ export default function Tools() {
     const [loading, setLoading] = useState<Record<string, boolean>>({});
     const [catalogLoading, setCatalogLoading] = useState(() => hasTargetServer && cachedState == null);
     const [tools, setTools] = useState<ToolItem[]>(() => cachedState?.tools || []);
+    const [echPublicName, setEchPublicName] = useState('');
 
     // SSL Assistant States
     const [sslDomain, setSslDomain] = useState('');
@@ -490,9 +503,12 @@ export default function Tools() {
         setLoading((prev) => ({ ...prev, [tool.key]: true }));
         try {
             const method = tool.method || 'get';
+            const body = tool.key === 'echCert' && echPublicName.trim()
+                ? { sni: echPublicName.trim() }
+                : undefined;
             const res = targetServerId === activeServerId && typeof panelApi === 'function'
-                ? await panelApi(method, tool.path)
-                : await api({ method, url: `/panel/${encodeURIComponent(targetServerId)}${tool.path}` });
+                ? (body !== undefined ? await panelApi(method, tool.path, body) : await panelApi(method, tool.path))
+                : await api({ method, url: `/panel/${encodeURIComponent(targetServerId)}${tool.path}`, ...(body !== undefined ? { data: body } : {}) });
             if (!isMountedRef.current || requestId !== toolExecutionRequestIdRef.current[tool.key]) return;
             setResults((prev) => ({
                 ...prev,
@@ -886,22 +902,45 @@ export default function Tools() {
                                 icon={<HiOutlineWrench className="empty-state-svg" />}
                                 surface
                                 action={hasServers ? (
-                                    <div className="page-server-selection-action">
-                                        <PageServerSelector
-                                            servers={serverList}
-                                            value={draftServerId}
-                                            onChange={setDraftServerId}
-                                            label={copy.serverSelectorLabel}
-                                            placeholder={copy.serverPlaceholder}
-                                        />
-                                        <button
-                                            type="button"
-                                            className="btn btn-primary"
-                                            onClick={commitDraftServer}
-                                            disabled={!draftServerId}
-                                        >
-                                            {copy.openSelectedServer}
-                                        </button>
+                                    <div className="page-server-picker-stack">
+                                        <div className="page-server-selection-action">
+                                            <PageServerSelector
+                                                servers={serverList}
+                                                value={draftServerId}
+                                                onChange={setDraftServerId}
+                                                label={copy.serverSelectorLabel}
+                                                placeholder={copy.serverPlaceholder}
+                                            />
+                                            <button
+                                                type="button"
+                                                className="btn btn-primary"
+                                                onClick={commitDraftServer}
+                                                disabled={!draftServerId}
+                                            >
+                                                {copy.openSelectedServer}
+                                            </button>
+                                        </div>
+                                        {serverList.length > 1 && (
+                                            <div className="page-server-quick-grid" role="list" aria-label={copy.serverSelectorLabel}>
+                                                {serverList.slice(0, 6).map((srv) => (
+                                                    <button
+                                                        key={srv.id}
+                                                        type="button"
+                                                        role="listitem"
+                                                        className={`page-server-quick-card${draftServerId === srv.id ? ' is-selected' : ''}`}
+                                                        onClick={() => setPageTargetServerId(srv.id)}
+                                                    >
+                                                        <span className="page-server-quick-name">
+                                                            <CountryFlag flag={resolveServerFlag(srv)} label={srv.name || srv.id} />
+                                                            <span>{srv.name || srv.url || srv.id}</span>
+                                                        </span>
+                                                        <span className={`page-server-quick-meta${isSuiServer(srv) ? ' is-sui' : ''}`}>
+                                                            {normalizePanelType(srv.panelType)}
+                                                        </span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
                                 ) : (
                                     <button type="button" className="btn btn-primary" onClick={() => navigate('/servers')}>
@@ -963,6 +1002,22 @@ export default function Tools() {
                                                     )}
                                                 />
 
+                                                {tool.key === 'echCert' && (
+                                                    <div className="form-group mb-3">
+                                                        <label htmlFor="tools-ech-public-name" className="form-label text-xs">
+                                                            {locale === 'en-US' ? 'ECH Public Name / SNI (Optional)' : 'ECH 公共域名 / SNI（可选）'}
+                                                        </label>
+                                                        <input
+                                                            id="tools-ech-public-name"
+                                                            name="toolsEchPublicName"
+                                                            className="form-input form-input-sm font-mono"
+                                                            value={echPublicName}
+                                                            placeholder="cloudflare-ech.com"
+                                                            onChange={(e) => setEchPublicName(e.target.value)}
+                                                        />
+                                                    </div>
+                                                )}
+
                                                 {results[tool.key] && (
                                                     <div className="tool-card-result">
                                                         {results[tool.key]}
@@ -979,7 +1034,23 @@ export default function Tools() {
                                                         {loading[tool.key] ? <span className="spinner" /> : <HiOutlineArrowPath />}
                                                         {copy.generate}
                                                     </button>
-                                                    {results[tool.key] && (
+                                                    {tool.key === 'echCert' && (
+                                                    <div className="form-group mb-3">
+                                                        <label htmlFor="tools-ech-public-name" className="form-label text-xs">
+                                                            {locale === 'en-US' ? 'ECH Public Name / SNI (Optional)' : 'ECH 公共域名 / SNI（可选）'}
+                                                        </label>
+                                                        <input
+                                                            id="tools-ech-public-name"
+                                                            name="toolsEchPublicName"
+                                                            className="form-input form-input-sm font-mono"
+                                                            value={echPublicName}
+                                                            placeholder="cloudflare-ech.com"
+                                                            onChange={(e) => setEchPublicName(e.target.value)}
+                                                        />
+                                                    </div>
+                                                )}
+
+                                                {results[tool.key] && (
                                                         <button
                                                             type="button"
                                                             className="btn btn-primary btn-sm"

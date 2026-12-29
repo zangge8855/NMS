@@ -674,3 +674,35 @@ test('h2 and quic transports convert both ways, and omitted enable flags are pre
     const legacy = xuiInboundPayloadToSui({ enable: true }, { id: 4, type: 'trojan', tag: 'x' });
     assert.equal(Object.prototype.hasOwnProperty.call(legacy, 'enable'), false, 'older s-ui without the column gets no enable key');
 });
+
+test('s-ui v1.6.8+ linked sing-box coreVersion and v1.7.0 split objects work end-to-end', async () => {
+    await resetPanel();
+    const server = addServer();
+    const client = await ensureAuthenticated(server.id);
+
+    const statusRes = await fetchPanelServerStatus(client);
+    assert.equal(statusRes.data.obj.coreVersion, '1.14.12');
+    assert.equal(statusRes.data.obj.xray.version, 'sing-box 1.14.12');
+
+    const fallbackStatus = suiStatusToXuiStatus({ sys: { appVersion: '1.6.7' } }, 'no-core', 1000);
+    assert.equal(fallbackStatus.xray.version, 's-ui 1.6.7');
+
+    const rulesRes = await client.get('/sui/rules');
+    assert.equal(rulesRes.data.success, true);
+    assert.ok(Array.isArray(rulesRes.data.obj.rules));
+
+    const dnsServersRes = await client.get('/sui/dnsservers');
+    assert.equal(dnsServersRes.data.success, true);
+    assert.ok(Array.isArray(dnsServersRes.data.obj.dnsservers));
+
+    const dnsRulesRes = await client.get('/sui/dnsrules');
+    assert.equal(dnsRulesRes.data.success, true);
+    assert.ok(Array.isArray(dnsRulesRes.data.obj.dnsrules));
+
+    const delChangesRes = await client.post('/sui/delChanges', { ids: [1] });
+    assert.equal(delChangesRes.data.success, true);
+
+    const echRes = await client.post('/panel/api/server/getNewEchCert', { publicName: 'ech.example.com' });
+    assert.equal(echRes.data.success, true);
+    assert.match(String(echRes.data.obj.echServerKeys || ''), /ECH KEYS/);
+});

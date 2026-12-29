@@ -160,7 +160,8 @@ describe('Servers RBAC enforcement', () => {
             expect(screen.getByRole('button', { name: '批量添加' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: '添加服务器' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: '测试连接' })).toBeInTheDocument();
-            expect(screen.getByRole('checkbox')).toBeInTheDocument();
+            expect(screen.getByRole('checkbox', { name: '全选' })).toBeInTheDocument();
+            expect(screen.getAllByRole('checkbox')).toHaveLength(2);
             expect(screen.getByRole('button', { name: '详情' })).toBeInTheDocument();
 
             unmount();

@@ -27,6 +27,22 @@ import {
 const NODE_HEALTH_INITIAL_LIMIT = 6;
 const NODE_HEALTH_DENSE_LIMIT = 6;
 const NODE_HEALTH_DENSE_THRESHOLD = 8;
+const NODE_HEALTH_SORT_STORAGE_KEY = 'nms_node_health_sort_v1';
+
+type NodeHealthStatusBucket = 'healthy' | 'warning' | 'critical' | 'offline';
+type NodeHealthSortKey = 'priority' | 'cpu' | 'memory' | 'online' | 'name';
+
+function readStoredNodeSort(): NodeHealthSortKey {
+    try {
+        const stored = sessionStorage.getItem(NODE_HEALTH_SORT_STORAGE_KEY);
+        if (stored === 'priority' || stored === 'cpu' || stored === 'memory' || stored === 'online' || stored === 'name') {
+            return stored;
+        }
+    } catch {
+        // Ignore restricted storage
+    }
+    return 'priority';
+}
 
 interface NodeHealthCopy {
     searchPlaceholder: string;
@@ -47,6 +63,13 @@ interface NodeHealthCopy {
     networkError: string;
     panelRequestFailed: string;
     inspectHint: string;
+    filterByStatus: string;
+    sortLabel: string;
+    sortPriority: string;
+    sortCpu: string;
+    sortMemory: string;
+    sortOnline: string;
+    sortName: string;
 }
 
 function getNodeHealthCopy(locale: string): NodeHealthCopy {
@@ -70,6 +93,13 @@ function getNodeHealthCopy(locale: string): NodeHealthCopy {
             networkError: 'Network error',
             panelRequestFailed: 'Panel request failed',
             inspectHint: 'Open node details to inspect and retry.',
+            filterByStatus: 'Filter nodes by status',
+            sortLabel: 'Sort nodes',
+            sortPriority: 'Priority',
+            sortCpu: 'CPU: High to Low',
+            sortMemory: 'Memory: High to Low',
+            sortOnline: 'Online users',
+            sortName: 'Name: A–Z',
         }
         : {
             searchPlaceholder: '搜索节点',
@@ -90,6 +120,13 @@ function getNodeHealthCopy(locale: string): NodeHealthCopy {
             networkError: '网络异常',
             panelRequestFailed: '面板请求失败',
             inspectHint: '打开节点详情检查配置并重试。',
+            filterByStatus: '按节点状态筛选',
+            sortLabel: '节点排序',
+            sortPriority: '优先异常',
+            sortCpu: 'CPU 降序',
+            sortMemory: '内存降序',
+            sortOnline: '在线用户',
+            sortName: '名称排序',
         };
 }
 
@@ -380,8 +417,23 @@ export default function NodeHealthGrid({ servers, serverStatuses, trendHistory =
     const copy = getNodeHealthCopy(locale);
     const [expanded, setExpanded] = useState(false);
     const [query, setQuery] = useState('');
+    const [statusFilter, setStatusFilter] = useState<NodeHealthStatusBucket | 'all'>('all');
+    const [sortBy, setSortBy] = useState<NodeHealthSortKey>(() => readStoredNodeSort());
     const [pinging, setPinging] = useState(false);
     const [pingResults, setPingResults] = useState<Record<string, { latencyMs: number; online: boolean }>>({});
+
+    const handleSortChange = (next: NodeHealthSortKey) => {
+        setSortBy(next);
+        try {
+            sessionStorage.setItem(NODE_HEALTH_SORT_STORAGE_KEY, next);
+        } catch {
+            // Ignore storage errors
+        }
+    };
+
+    const toggleStatusFilter = (bucket: NodeHealthStatusBucket) => {
+        setStatusFilter((current) => (current === bucket ? 'all' : bucket));
+    };
 
     const handlePingAll = async () => {
         setPinging(true);
@@ -405,10 +457,32 @@ export default function NodeHealthGrid({ servers, serverStatuses, trendHistory =
             const remarks = Array.isArray(serverData?.nodeRemarks)
                 ? serverData.nodeRemarks
                 : [];
+            let bucket: NodeHealthStatusBucket = 'healthy';
+            if (!serverData?.online && color.tone === 'warning') {
+                bucket = 'warning';
+            } else if (!serverData?.online) {
+                bucket = 'offline';
+            } else if (color.tone === 'danger') {
+                bucket = 'critical';
+            } else if (color.tone === 'warning') {
+                bucket = 'warning';
+            }
+            const cpuValue = serverData?.online ? Number(serverData?.status?.cpu ?? 0) : -1;
+            const mem = serverData?.status?.mem;
+            const memValue = serverData?.online && mem && Number(mem.total) > 0
+                ? (Number(mem.current || 0) / Number(mem.total)) * 100
+                : -1;
+            const onlineValue = serverData?.online
+                ? Number(serverData?.managedOnlineCount ?? serverData?.onlineCount ?? serverData?.onlineSessionCount ?? 0)
+                : -1;
             return {
                 server,
                 serverData,
                 tone: color.tone,
+                bucket,
+                cpuValue,
+                memValue,
+                onlineValue,
                 label: color.label,
                 searchable: [
                     server.name,
@@ -419,35 +493,41 @@ export default function NodeHealthGrid({ servers, serverStatuses, trendHistory =
                 ].filter(Boolean).join(' ').toLowerCase(),
             };
         }).sort((a, b) => {
-            const priorityDelta = getNodePriority(a) - getNodePriority(b);
-            if (priorityDelta !== 0) return priorityDelta;
+            if (sortBy === 'cpu') {
+                const delta = b.cpuValue - a.cpuValue;
+                if (delta !== 0) return delta;
+            } else if (sortBy === 'memory') {
+                const delta = b.memValue - a.memValue;
+                if (delta !== 0) return delta;
+            } else if (sortBy === 'online') {
+                const delta = b.onlineValue - a.onlineValue;
+                if (delta !== 0) return delta;
+            } else if (sortBy === 'name') {
+                return String(a.server?.name || '').localeCompare(String(b.server?.name || ''), locale);
+            } else {
+                const priorityDelta = getNodePriority(a) - getNodePriority(b);
+                if (priorityDelta !== 0) return priorityDelta;
+            }
             return String(a.server?.name || '').localeCompare(String(b.server?.name || ''), locale);
         })
-    ), [locale, serverStatuses, safeServers, t]);
+    ), [locale, serverStatuses, safeServers, sortBy, t]);
     const normalizedQuery = query.trim().toLowerCase();
-    const denseMode = entries.length > NODE_HEALTH_DENSE_THRESHOLD && !normalizedQuery && !expanded;
+    const hasActiveFilter = Boolean(normalizedQuery) || statusFilter !== 'all';
+    const denseMode = entries.length > NODE_HEALTH_DENSE_THRESHOLD && !hasActiveFilter && !expanded;
     const initialLimit = denseMode ? NODE_HEALTH_DENSE_LIMIT : NODE_HEALTH_INITIAL_LIMIT;
-    const filteredEntries = normalizedQuery
-        ? entries.filter((entry) => entry.searchable.includes(normalizedQuery))
-        : entries;
-    const visibleEntries = expanded || normalizedQuery
+    const filteredEntries = entries.filter((entry) => {
+        if (statusFilter !== 'all' && entry.bucket !== statusFilter) return false;
+        if (normalizedQuery && !entry.searchable.includes(normalizedQuery)) return false;
+        return true;
+    });
+    const visibleEntries = expanded || hasActiveFilter
         ? filteredEntries
         : filteredEntries.slice(0, initialLimit);
     const summary = entries.reduce((acc, entry) => {
-        if (!entry.serverData?.online && entry.tone === 'warning') {
-            acc.warning += 1;
-        } else if (!entry.serverData?.online) {
-            acc.offline += 1;
-        } else if (entry.tone === 'danger') {
-            acc.critical += 1;
-        } else if (entry.tone === 'warning') {
-            acc.warning += 1;
-        } else {
-            acc.healthy += 1;
-        }
+        acc[entry.bucket] += 1;
         return acc;
     }, { healthy: 0, warning: 0, critical: 0, offline: 0 });
-    const canToggle = !normalizedQuery && filteredEntries.length > initialLimit;
+    const canToggle = !hasActiveFilter && filteredEntries.length > initialLimit;
     const shownLabel = copy.shown
         .replace('{shown}', String(visibleEntries.length))
         .replace('{total}', String(filteredEntries.length));
@@ -472,23 +552,29 @@ export default function NodeHealthGrid({ servers, serverStatuses, trendHistory =
     return (
         <div className="node-health-panel">
             <div className="node-health-workbench">
-                <div className="node-health-summary-strip" aria-label={t('pages.dashboardGlobal.nodeHealthTitle')}>
-                    <div className="node-health-summary-item" data-tone="success">
-                        <span>{copy.healthy}</span>
-                        <strong>{hasStatuses ? summary.healthy : '—'}</strong>
-                    </div>
-                    <div className="node-health-summary-item" data-tone="warning">
-                        <span>{copy.warning}</span>
-                        <strong>{hasStatuses ? summary.warning : '—'}</strong>
-                    </div>
-                    <div className="node-health-summary-item" data-tone="danger">
-                        <span>{copy.critical}</span>
-                        <strong>{hasStatuses ? summary.critical : '—'}</strong>
-                    </div>
-                    <div className="node-health-summary-item" data-tone="neutral">
-                        <span>{copy.offline}</span>
-                        <strong>{hasStatuses ? summary.offline : '—'}</strong>
-                    </div>
+                <div className="node-health-summary-strip" role="group" aria-label={copy.filterByStatus}>
+                    {([
+                        { bucket: 'healthy' as const, tone: 'success', label: copy.healthy, count: summary.healthy },
+                        { bucket: 'warning' as const, tone: 'warning', label: copy.warning, count: summary.warning },
+                        { bucket: 'critical' as const, tone: 'danger', label: copy.critical, count: summary.critical },
+                        { bucket: 'offline' as const, tone: 'neutral', label: copy.offline, count: summary.offline },
+                    ]).map((item) => {
+                        const isActive = statusFilter === item.bucket;
+                        return (
+                            <button
+                                key={item.bucket}
+                                type="button"
+                                className={`node-health-summary-item${isActive ? ' is-active' : ''}`}
+                                data-tone={item.tone}
+                                aria-pressed={isActive}
+                                disabled={!hasStatuses}
+                                onClick={() => toggleStatusFilter(item.bucket)}
+                            >
+                                <span>{item.label}</span>
+                                <strong>{hasStatuses ? item.count : '—'}</strong>
+                            </button>
+                        );
+                    })}
                 </div>
 
                 <div className="node-health-toolbar">
@@ -496,9 +582,29 @@ export default function NodeHealthGrid({ servers, serverStatuses, trendHistory =
                         className="form-input node-health-search"
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === 'Escape' && (query || statusFilter !== 'all')) {
+                                event.preventDefault();
+                                setQuery('');
+                                setStatusFilter('all');
+                            }
+                        }}
                         placeholder={copy.searchPlaceholder}
                         aria-label={copy.searchPlaceholder}
                     />
+                    <select
+                        name="nodeHealthSortBy"
+                        className="form-select node-health-sort"
+                        aria-label={copy.sortLabel}
+                        value={sortBy}
+                        onChange={(event) => handleSortChange(event.target.value as NodeHealthSortKey)}
+                    >
+                        <option value="priority">{copy.sortPriority}</option>
+                        <option value="cpu">{copy.sortCpu}</option>
+                        <option value="memory">{copy.sortMemory}</option>
+                        <option value="online">{copy.sortOnline}</option>
+                        <option value="name">{copy.sortName}</option>
+                    </select>
                     {denseMode && <span className="node-health-density-pill">{copy.denseMode}</span>}
                     <button
                         type="button"
@@ -511,6 +617,18 @@ export default function NodeHealthGrid({ servers, serverStatuses, trendHistory =
                         <span>{locale === 'en-US' ? 'Ping All' : '全部测速'}</span>
                     </button>
                     <span className="node-health-visible-count">{shownLabel}</span>
+                    {hasActiveFilter && (
+                        <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                                setQuery('');
+                                setStatusFilter('all');
+                            }}
+                        >
+                            {copy.clearFilter}
+                        </button>
+                    )}
                     {canToggle && (
                         <button
                             type="button"
@@ -523,7 +641,7 @@ export default function NodeHealthGrid({ servers, serverStatuses, trendHistory =
                 </div>
             </div>
 
-            <div className={`node-health-grid ${expanded || normalizedQuery ? 'is-expanded' : 'is-compact'} ${denseMode ? 'is-dense' : ''} ${(hasStatuses ? visibleEntries.length : Math.min(safeServers.length, initialLimit)) === 2 || (hasStatuses ? visibleEntries.length : Math.min(safeServers.length, initialLimit)) === 4 ? 'node-health-grid--balanced-2' : ''}`}>
+            <div className={`node-health-grid ${expanded || hasActiveFilter ? 'is-expanded' : 'is-compact'} ${denseMode ? 'is-dense' : ''} ${(hasStatuses ? visibleEntries.length : Math.min(safeServers.length, initialLimit)) === 2 || (hasStatuses ? visibleEntries.length : Math.min(safeServers.length, initialLimit)) === 4 ? 'node-health-grid--balanced-2' : ''}`}>
                 {hasStatuses ? (
                     visibleEntries.length > 0 ? (
                         visibleEntries.map(({ server, serverData }) => (
@@ -542,7 +660,18 @@ export default function NodeHealthGrid({ servers, serverStatuses, trendHistory =
                                 title={copy.noMatch}
                                 size="compact"
                                 hideIcon
-                                action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => setQuery('')}>{copy.clearFilter}</button>}
+                                action={(
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => {
+                                            setQuery('');
+                                            setStatusFilter('all');
+                                        }}
+                                    >
+                                        {copy.clearFilter}
+                                    </button>
+                                )}
                             />
                         </div>
                     )

@@ -1,17 +1,20 @@
 import React, { useCallback, useState } from 'react';
 import toast from 'react-hot-toast';
 import {
+    HiOutlineArrowPath,
     HiOutlineArrowUpCircle,
     HiOutlineCheck,
+    HiOutlineMap,
     HiOutlineNoSymbol,
     HiOutlinePencilSquare,
     HiOutlinePlus,
+    HiOutlineServerStack,
     HiOutlineTrash,
 } from 'react-icons/hi2';
 import api from '../../../api/client';
 import { useConfirm } from '../../../contexts/ConfirmContext';
 import { useI18n } from '../../../contexts/LanguageContext';
-import { formatDateTime, formatRelativeTime, formatUptime, getErrorMessage } from '../../../utils/format';
+import { formatBytes, formatDateTime, formatRelativeTime, formatUptime, getErrorMessage } from '../../../utils/format';
 import ActionsDropdown from '../../UI/ActionsDropdown';
 import {
     PanelEmpty,
@@ -22,7 +25,15 @@ import {
     PanelToggle,
 } from './PanelFeatureFrame';
 import InboundPicker from './InboundPicker';
-import { panelApiPath, toMillis, usePanelAction, usePanelList, type PanelInboundOption } from './panelRequest';
+import {
+    assertPanelOk,
+    isUnsupportedPanelEndpoint,
+    panelApiPath,
+    toMillis,
+    usePanelAction,
+    usePanelList,
+    type PanelInboundOption,
+} from './panelRequest';
 
 type PanelNode = {
     id: number;
@@ -51,6 +62,7 @@ type PanelNode = {
     netDown?: number;
     lastError?: string;
     xrayState?: string;
+    xrayError?: string;
     inboundCount?: number;
     clientCount?: number;
     onlineCount?: number;
@@ -165,6 +177,13 @@ export default function PanelNodesPanel({ serverId }: PanelNodesPanelProps) {
     const [formError, setFormError] = useState('');
     const [testResult, setTestResult] = useState<ProbeResult | null>(null);
     const [remoteInbounds, setRemoteInbounds] = useState<PanelInboundOption[] | null>(null);
+    const [sharedRouting, setSharedRouting] = useState<{
+        rulesText: string;
+        nodeIds: number[];
+        loading: boolean;
+        error: string;
+        unsupported: boolean;
+    } | null>(null);
 
     const update = <K extends keyof NodeDraft>(key: K, value: NodeDraft[K]) => setDraft((current) => ({ ...current, [key]: value }));
 
@@ -256,6 +275,90 @@ export default function PanelNodesPanel({ serverId }: PanelNodesPanelProps) {
         });
     };
 
+    const restartNodeXray = async (row: PanelNode) => {
+        const name = row.name || `#${row.id}`;
+        const ok = await confirmAction({
+            title: tr('nodes.restartXrayTitle'),
+            message: tr('nodes.restartXrayMessage', { name }),
+            confirmText: tr('nodes.restartXray'),
+            tone: 'warning',
+        });
+        if (!ok) return;
+        await run(`row:${row.id}`, () => api.post(`${base}/restartXray/${row.id}`), {
+            success: tr('nodes.restartXrayDone', { name }),
+            failure: tr('nodes.restartXrayFailed'),
+        });
+    };
+
+    const restartNodePanel = async (row: PanelNode) => {
+        const name = row.name || `#${row.id}`;
+        const ok = await confirmAction({
+            title: tr('nodes.restartPanelTitle'),
+            message: tr('nodes.restartPanelMessage', { name }),
+            confirmText: tr('nodes.restartPanel'),
+            tone: 'danger',
+        });
+        if (!ok) return;
+        await run(`row:${row.id}`, () => api.post(`${base}/restartPanel/${row.id}`), {
+            success: tr('nodes.restartPanelDone', { name }),
+            failure: tr('nodes.restartPanelFailed'),
+        });
+    };
+
+    const openSharedRouting = async () => {
+        setSharedRouting({ rulesText: '[]', nodeIds: [], loading: true, error: '', unsupported: false });
+        try {
+            const payload = assertPanelOk(await api.get(`${base}/routing`));
+            const obj = payload?.obj || {};
+            const rules = Array.isArray(obj.rules) ? obj.rules : [];
+            const nodeIds = Array.isArray(obj.nodeIds) ? obj.nodeIds.map(Number).filter(Number.isFinite) : [];
+            setSharedRouting({
+                rulesText: JSON.stringify(rules, null, 2),
+                nodeIds,
+                loading: false,
+                error: '',
+                unsupported: false,
+            });
+        } catch (err) {
+            if (isUnsupportedPanelEndpoint(err)) {
+                setSharedRouting({ rulesText: '[]', nodeIds: [], loading: false, error: '', unsupported: true });
+            } else {
+                setSharedRouting({
+                    rulesText: '[]',
+                    nodeIds: [],
+                    loading: false,
+                    error: getErrorMessage(err, tr('nodes.sharedRoutingLoadFailed'), locale),
+                    unsupported: false,
+                });
+            }
+        }
+    };
+
+    const saveSharedRouting = async () => {
+        if (!sharedRouting || sharedRouting.unsupported) return;
+        let parsedRules: unknown;
+        try {
+            parsedRules = JSON.parse(sharedRouting.rulesText || '[]');
+        } catch {
+            setSharedRouting((current) => (current ? { ...current, error: tr('nodes.sharedRoutingInvalidJson') } : current));
+            return;
+        }
+        if (!Array.isArray(parsedRules)) {
+            setSharedRouting((current) => (current ? { ...current, error: tr('nodes.sharedRoutingInvalidJson') } : current));
+            return;
+        }
+        setSharedRouting((current) => (current ? { ...current, error: '' } : current));
+        const payload = await run(
+            'sharedRouting',
+            () => api.post(`${base}/routing`, { rules: parsedRules, nodeIds: sharedRouting.nodeIds }),
+            {
+                success: tr('nodes.sharedRoutingSaved'),
+                failure: tr('nodes.sharedRoutingFailed'),
+            },
+        );
+        if (payload) setSharedRouting(null);
+    };
+
     const remove = async (row: PanelNode) => {
         const name = row.name || `#${row.id}`;
         const ok = await confirmAction({
@@ -271,6 +374,17 @@ export default function PanelNodesPanel({ serverId }: PanelNodesPanelProps) {
         });
         if (payload) reload();
     };
+
+    const headerActions = (
+        <>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={openSharedRouting}>
+                <HiOutlineMap /> {tr('nodes.sharedRouting')}
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => openEditor()}>
+                <HiOutlinePlus /> {tr('nodes.create')}
+            </button>
+        </>
+    );
 
     const createButton = (
         <button type="button" className="btn btn-primary btn-sm" onClick={() => openEditor()}>
@@ -290,7 +404,7 @@ export default function PanelNodesPanel({ serverId }: PanelNodesPanelProps) {
             error={error}
             unsupported={unsupported}
             onRefresh={reload}
-            actions={createButton}
+            actions={headerActions}
         >
             {loading && rows.length === 0 ? (
                 <PanelListSkeleton />
@@ -313,6 +427,9 @@ export default function PanelNodesPanel({ serverId }: PanelNodesPanelProps) {
                                     <div className="pf-row-title">
                                         {row.name || `#${row.id}`}
                                         <span className={`badge ${disabled ? 'badge-neutral' : statusBadge(row.status)}`}>{tr(`nodes.status.${status}`)}</span>
+                                        {live && row.xrayState && row.xrayState !== 'running' ? (
+                                            <span className="badge badge-danger">{tr('nodes.xrayStopped')}</span>
+                                        ) : null}
                                         {row.transitive && <span className="badge badge-neutral">{tr('nodes.transitive')}</span>}
                                     </div>
                                     <div className="pf-row-sub pf-row-sub--split">
@@ -335,6 +452,12 @@ export default function PanelNodesPanel({ serverId }: PanelNodesPanelProps) {
                                         {live && row.uptimeSecs ? (
                                             <span className="pf-meta-item"><span className="pf-meta-key">{tr('nodes.uptime')}</span><span>{formatUptime(Number(row.uptimeSecs), locale)}</span></span>
                                         ) : null}
+                                        {live && (Number(row.netUp || 0) > 0 || Number(row.netDown || 0) > 0) ? (
+                                            <span className="pf-meta-item">
+                                                <span className="pf-meta-key">{tr('nodes.throughput')}</span>
+                                                <span className="pf-machine">{tr('nodes.throughputValue', { up: formatBytes(Number(row.netUp || 0)), down: formatBytes(Number(row.netDown || 0)) })}</span>
+                                            </span>
+                                        ) : null}
                                         {!disabled && !live ? (
                                             <span className="pf-meta-item">
                                                 <span className="pf-meta-key">{tr('nodes.heartbeat')}</span>
@@ -346,6 +469,7 @@ export default function PanelNodesPanel({ serverId }: PanelNodesPanelProps) {
                                             </span>
                                         ) : null}
                                     </div>
+                                    {live && row.xrayError ? <p className="pf-error-text">{row.xrayError}</p> : null}
                                     {row.lastError && !live && !disabled ? <p className="pf-error-text">{row.lastError}</p> : null}
                                 </div>
                                 <div className="pf-row-figure">
@@ -366,6 +490,8 @@ export default function PanelNodesPanel({ serverId }: PanelNodesPanelProps) {
                                             disabled
                                                 ? { label: tr('common.enable'), icon: HiOutlineCheck, onClick: () => setEnabled(row, true), disabled: rowBusy }
                                                 : { label: tr('common.disable'), icon: HiOutlineNoSymbol, onClick: () => setEnabled(row, false), disabled: rowBusy },
+                                            { label: tr('nodes.restartXray'), icon: HiOutlineArrowPath, onClick: () => restartNodeXray(row), disabled: rowBusy || disabled },
+                                            { label: tr('nodes.restartPanel'), icon: HiOutlineServerStack, onClick: () => restartNodePanel(row), disabled: rowBusy || disabled },
                                             { label: tr('nodes.updatePanel'), icon: HiOutlineArrowUpCircle, onClick: () => updatePanel(row), disabled: rowBusy || disabled },
                                             { label: tr('common.delete'), icon: HiOutlineTrash, onClick: () => remove(row), isDanger: true, disabled: rowBusy },
                                         ]}
@@ -503,6 +629,87 @@ export default function PanelNodesPanel({ serverId }: PanelNodesPanelProps) {
                         </p>
                     )}
                 </div>
+            </PanelFormModal>
+
+            <PanelFormModal
+                isOpen={sharedRouting !== null}
+                wide
+                title={tr('nodes.sharedRoutingTitle')}
+                description={tr('nodes.sharedRoutingHint')}
+                submitLabel={tr('nodes.sharedRoutingSave')}
+                saving={busyKey === 'sharedRouting'}
+                submitDisabled={Boolean(sharedRouting?.loading || sharedRouting?.unsupported)}
+                onClose={() => setSharedRouting(null)}
+                onSubmit={saveSharedRouting}
+            >
+                {sharedRouting?.loading ? (
+                    <p className="pf-muted">{tr('common.loading')}</p>
+                ) : sharedRouting?.unsupported ? (
+                    <div className="pf-note" role="status">
+                        <p className="pf-note-body">{tr('nodes.sharedRoutingUnsupported')}</p>
+                    </div>
+                ) : sharedRouting ? (
+                    <>
+                        {sharedRouting.error && <p className="pf-error-text" role="alert">{sharedRouting.error}</p>}
+                        <PanelField
+                            id="pf-node-shared-routing-rules"
+                            label={tr('nodes.sharedRoutingRules')}
+                            hint={tr('nodes.sharedRoutingRulesHint')}
+                        >
+                            <textarea
+                                id="pf-node-shared-routing-rules"
+                                className="form-input pf-textarea pf-machine"
+                                rows={8}
+                                spellCheck={false}
+                                value={sharedRouting.rulesText}
+                                onChange={(event) => setSharedRouting((current) => (
+                                    current ? { ...current, rulesText: event.target.value, error: '' } : current
+                                ))}
+                            />
+                        </PanelField>
+                        <fieldset className="pf-picker">
+                            <legend className="form-label">
+                                {tr('nodes.sharedRoutingNodes')}
+                                <span className="pf-picker-count">
+                                    {tr('common.selectedCount', { count: sharedRouting.nodeIds.length })}
+                                </span>
+                            </legend>
+                            {rows.length === 0 ? (
+                                <p className="pf-muted">{tr('nodes.sharedRoutingNoNodes')}</p>
+                            ) : (
+                                <ul className="pf-picker-list" aria-label={tr('nodes.sharedRoutingNodes')}>
+                                    {rows.map((node) => {
+                                        const checked = sharedRouting.nodeIds.includes(node.id);
+                                        const inputId = `pf-shared-routing-node-${node.id}`;
+                                        return (
+                                            <li key={node.id} className={`pf-picker-item${checked ? ' is-checked' : ''}`}>
+                                                <input
+                                                    id={inputId}
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={(event) => {
+                                                        const nextChecked = event.target.checked;
+                                                        setSharedRouting((current) => {
+                                                            if (!current) return current;
+                                                            const nextIds = nextChecked
+                                                                ? Array.from(new Set([...current.nodeIds, node.id]))
+                                                                : current.nodeIds.filter((id) => id !== node.id);
+                                                            return { ...current, nodeIds: nextIds };
+                                                        });
+                                                    }}
+                                                />
+                                                <label htmlFor={inputId} className="pf-picker-label">
+                                                    <span className="pf-picker-name">{node.name || `#${node.id}`}</span>
+                                                    <span className="pf-picker-detail pf-machine">{nodeEndpoint(node)}</span>
+                                                </label>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            )}
+                        </fieldset>
+                    </>
+                ) : null}
             </PanelFormModal>
         </PanelFeatureFrame>
     );

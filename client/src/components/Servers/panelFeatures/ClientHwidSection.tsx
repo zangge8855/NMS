@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HiOutlineTrash, HiOutlineXMark } from 'react-icons/hi2';
+import { HiOutlineCheckCircle, HiOutlineNoSymbol, HiOutlineTrash, HiOutlineXMark } from 'react-icons/hi2';
 import api from '../../../api/client';
 import { useConfirm } from '../../../contexts/ConfirmContext';
 import { useI18n } from '../../../contexts/LanguageContext';
@@ -15,6 +15,7 @@ import {
 
 type HwidDevice = {
     id: number;
+    blocked?: boolean;
     firstSeen?: number;
     lastSeen?: number;
     userAgent?: string;
@@ -103,6 +104,23 @@ export default function ClientHwidSection({ serverId, email }: ClientHwidSection
         if (payload) setDevices((current) => current.filter((item) => item.id !== device.id));
     };
 
+    const toggleBlockDevice = async (device: HwidDevice, deviceName: string) => {
+        const nextBlocked = device.blocked !== true;
+        const payload = await run(
+            `block:${device.id}`,
+            () => api.post(panelApiPath(serverId, `/clients/hwids/${encodedEmail}/${device.id}/block`), { blocked: nextBlocked }),
+            {
+                success: nextBlocked ? tr('blockedDone', { name: deviceName }) : tr('unblockedDone', { name: deviceName }),
+                failure: tr('blockFailed'),
+            },
+        );
+        if (payload) {
+            setDevices((current) => current.map((item) => (
+                item.id === device.id ? { ...item, blocked: nextBlocked } : item
+            )));
+        }
+    };
+
     const clearDevices = async () => {
         const ok = await confirmAction({
             title: tr('clearTitle'),
@@ -179,9 +197,12 @@ export default function ClientHwidSection({ serverId, email }: ClientHwidSection
                         const lastSeen = toMillis(device.lastSeen);
                         const firstSeen = toMillis(device.firstSeen);
                         return (
-                            <li key={device.id} className="pf-device">
+                            <li key={device.id} className={`pf-device${device.blocked ? ' is-blocked' : ''}`}>
                                 <div className="pf-device-main">
-                                    <span className="pf-device-name">{name}</span>
+                                    <span className="pf-device-name">
+                                        <span>{name}</span>
+                                        {device.blocked ? <span className="badge badge-danger">{tr('blocked')}</span> : null}
+                                    </span>
                                     {detail ? <span className="pf-device-detail">{detail}</span> : null}
                                     {device.userAgent ? <span className="pf-device-agent pf-machine" title={device.userAgent}>{device.userAgent}</span> : null}
                                 </div>
@@ -190,16 +211,30 @@ export default function ClientHwidSection({ serverId, email }: ClientHwidSection
                                     {firstSeen ? <span className="pf-muted">{tr('firstSeen', { time: formatDateTime(firstSeen, locale) })}</span> : null}
                                 </div>
                                 {canManage && (
-                                    <button
-                                        type="button"
-                                        className="btn btn-ghost btn-sm btn-icon"
-                                        onClick={() => removeDevice(device)}
-                                        disabled={busyKey === `device:${device.id}`}
-                                        aria-label={tr('remove', { name })}
-                                        title={tr('remove', { name })}
-                                    >
-                                        {busyKey === `device:${device.id}` ? <span className="spinner" /> : <HiOutlineXMark />}
-                                    </button>
+                                    <div className="pf-device-actions">
+                                        <button
+                                            type="button"
+                                            className="btn btn-ghost btn-sm btn-icon"
+                                            onClick={() => toggleBlockDevice(device, name)}
+                                            disabled={busyKey === `block:${device.id}` || busyKey === `device:${device.id}`}
+                                            aria-label={device.blocked ? tr('unblock', { name }) : tr('block', { name })}
+                                            title={device.blocked ? tr('unblock', { name }) : tr('block', { name })}
+                                        >
+                                            {busyKey === `block:${device.id}`
+                                                ? <span className="spinner" />
+                                                : (device.blocked ? <HiOutlineCheckCircle /> : <HiOutlineNoSymbol />)}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-ghost btn-sm btn-icon"
+                                            onClick={() => removeDevice(device)}
+                                            disabled={busyKey === `device:${device.id}` || busyKey === `block:${device.id}`}
+                                            aria-label={tr('remove', { name })}
+                                            title={tr('remove', { name })}
+                                        >
+                                            {busyKey === `device:${device.id}` ? <span className="spinner" /> : <HiOutlineXMark />}
+                                        </button>
+                                    </div>
                                 )}
                             </li>
                         );

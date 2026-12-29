@@ -423,7 +423,7 @@
 }
 
 .pf-empty-hint {
-  max-inline-size: 48ch;
+  max-inline-size: 34rem;
   margin: 6px auto 0;
   color: var(--text-muted);
   font-size: 0.875rem;
@@ -574,12 +574,17 @@
 
 .pf-inline-field {
   display: flex;
+  align-items: flex-start;
   gap: 8px;
 }
 
 .pf-inline-field > .form-input {
   flex: 1 1 auto;
   min-inline-size: 0;
+}
+
+.pf-inline-field > .pf-textarea {
+  min-block-size: 3.75rem;
 }
 
 .pf-inline-field > .btn {
@@ -691,7 +696,7 @@
   margin-block-end: 16px;
 }
 
-.pf-disclosure > .pf-form-grid + .pf-toggle {
+.pf-disclosure > :is(.pf-form-grid, .pf-field) + :is(.pf-field, .pf-toggle, .pf-toggle-row) {
   margin-block-start: 16px;
 }
 
@@ -910,9 +915,27 @@
 }
 
 .pf-device-name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   color: var(--text-primary);
   font-size: 0.875rem;
   font-weight: 600;
+}
+
+.pf-device.is-blocked {
+  background: var(--surface-soft);
+}
+
+.pf-device.is-blocked :is(.pf-device-detail, .pf-device-agent, .pf-device-times) {
+  opacity: 0.72;
+}
+
+.pf-device-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .pf-device-detail {

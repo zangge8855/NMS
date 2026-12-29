@@ -177,13 +177,38 @@ function AccountsEditor({ idPrefix, accounts, onChange, labels }: {
     );
 }
 
-function salamanderPassword(stream: Draft, settings: Draft): string {
+function resolveHysteria2Obfs(stream: Draft, settings: Draft): { type: '' | 'salamander' | 'gecko'; password: string; minSize: string; maxSize: string } {
     const masks = Array.isArray(stream?.finalmask?.udp) ? stream.finalmask.udp : [];
-    const mask = masks.find((item: any) => item?.type === 'salamander');
-    if (mask) return String(mask?.settings?.password || '');
+    const salamander = masks.find((item: any) => item?.type === 'salamander');
+    if (salamander) {
+        return { type: 'salamander', password: String(salamander?.settings?.password || ''), minSize: '', maxSize: '' };
+    }
+    const packetSize = masks.find((item: any) => item?.type === 'packetSize' || item?.type === 'gecko');
+    if (packetSize) {
+        const s = packetSize?.settings || {};
+        return {
+            type: 'gecko',
+            password: String(s.password || ''),
+            minSize: s.minSize !== undefined ? String(s.minSize) : (s.min_packet_size !== undefined ? String(s.min_packet_size) : ''),
+            maxSize: s.maxSize !== undefined ? String(s.maxSize) : (s.max_packet_size !== undefined ? String(s.max_packet_size) : ''),
+        };
+    }
     const obfs = settings?.obfs;
-    if (isObject(obfs) && obfs.type === 'salamander') return String(obfs.password || '');
-    return '';
+    if (isObject(obfs)) {
+        const kind = String(obfs.type || '').toLowerCase();
+        if (kind === 'gecko') {
+            return {
+                type: 'gecko',
+                password: String(obfs.password || ''),
+                minSize: obfs.min_packet_size !== undefined ? String(obfs.min_packet_size) : (obfs.minSize !== undefined ? String(obfs.minSize) : ''),
+                maxSize: obfs.max_packet_size !== undefined ? String(obfs.max_packet_size) : (obfs.maxSize !== undefined ? String(obfs.maxSize) : ''),
+            };
+        }
+        if (kind === 'salamander' || obfs.password) {
+            return { type: 'salamander', password: String(obfs.password || ''), minSize: '', maxSize: '' };
+        }
+    }
+    return { type: '', password: '', minSize: '', maxSize: '' };
 }
 
 export default function ProtocolSettingsPanel({
@@ -217,16 +242,41 @@ export default function ProtocolSettingsPanel({
             target.password = next;
             if (Object.prototype.hasOwnProperty.call(target, 'auth_str')) target.auth_str = next;
         });
-        const obfsPassword = salamanderPassword(stream, settings);
-        const setObfsPassword = (next: string) => {
+        const obfs = resolveHysteria2Obfs(stream, settings);
+        const writeHysteria2Obfs = (next: { type: '' | 'salamander' | 'gecko'; password?: string; minSize?: string; maxSize?: string }) => {
             updateStream((draft) => {
                 const finalmask = isObject(draft.finalmask) ? draft.finalmask : {};
-                const udp = (Array.isArray(finalmask.udp) ? finalmask.udp : []).filter((item: any) => item?.type !== 'salamander');
-                if (next) udp.push({ type: 'salamander', settings: { password: next } });
+                const udp = (Array.isArray(finalmask.udp) ? finalmask.udp : []).filter(
+                    (item: any) => item?.type !== 'salamander' && item?.type !== 'packetSize' && item?.type !== 'gecko',
+                );
+                if (next.type === 'salamander' && String(next.password || '').trim()) {
+                    udp.push({ type: 'salamander', settings: { password: String(next.password || '').trim() } });
+                } else if (next.type === 'gecko') {
+                    const maskSettings: Draft = {};
+                    const minVal = Number.parseInt(String(next.minSize || ''), 10);
+                    const maxVal = Number.parseInt(String(next.maxSize || ''), 10);
+                    if (Number.isFinite(minVal) && minVal > 0) maskSettings.minSize = minVal;
+                    if (Number.isFinite(maxVal) && maxVal > 0) maskSettings.maxSize = maxVal;
+                    if (String(next.password || '').trim()) maskSettings.password = String(next.password || '').trim();
+                    udp.push({ type: 'packetSize', settings: maskSettings });
+                }
                 draft.finalmask = { ...finalmask, udp, tcp: Array.isArray(finalmask.tcp) ? finalmask.tcp : [] };
                 if (draft.finalmask.udp.length === 0 && draft.finalmask.tcp.length === 0) delete draft.finalmask;
             });
-            if (settings?.obfs !== undefined) updateSettings((draft) => { delete draft.obfs; });
+            updateSettings((draft) => {
+                if (next.type === 'gecko') {
+                    const minVal = Number.parseInt(String(next.minSize || ''), 10);
+                    const maxVal = Number.parseInt(String(next.maxSize || ''), 10);
+                    draft.obfs = {
+                        type: 'gecko',
+                        ...(String(next.password || '').trim() ? { password: String(next.password || '').trim() } : {}),
+                        ...(Number.isFinite(minVal) && minVal > 0 ? { min_packet_size: minVal } : {}),
+                        ...(Number.isFinite(maxVal) && maxVal > 0 ? { max_packet_size: maxVal } : {}),
+                    };
+                } else if (draft.obfs !== undefined) {
+                    delete draft.obfs;
+                }
+            });
         };
         const hy = isObject(stream?.hysteriaSettings) ? stream.hysteriaSettings : {};
         const masquerade = isObject(hy.masquerade) ? hy.masquerade : {};
@@ -266,16 +316,26 @@ export default function ProtocolSettingsPanel({
                 </div>
                 <div className="grid grid-cols-2 gap-4 mb-3">
                     <div className="form-group">
-                        <label htmlFor="inbound-modal-hy-obfs" className="form-label">{L('Salamander 混淆密码', 'Salamander obfuscation password')}</label>
-                        <SecretInput
-                            id="inbound-modal-hy-obfs"
-                            value={obfsPassword}
-                            onChange={setObfsPassword}
-                            onGenerate={() => setObfsPassword(randomString(16, ALPHA_NUM_CHARS))}
-                            generateLabel={generate}
-                            placeholder={L('留空 = 不混淆', 'Empty = off')}
-                        />
-                        <Hint>{L('客户端需填写相同的混淆密码。', 'Clients must use the same password.')}</Hint>
+                        <label htmlFor="inbound-modal-hy-obfs-type" className="form-label">{L('混淆方式', 'Obfuscation type')}</label>
+                        <select
+                            id="inbound-modal-hy-obfs-type"
+                            name="inbound-modal-hy-obfs-type"
+                            className="form-select"
+                            value={obfs.type}
+                            onChange={(e) => {
+                                const nextType = e.target.value as '' | 'salamander' | 'gecko';
+                                writeHysteria2Obfs({
+                                    type: nextType,
+                                    password: nextType === 'salamander' ? (obfs.password || randomString(16, ALPHA_NUM_CHARS)) : obfs.password,
+                                    minSize: obfs.minSize,
+                                    maxSize: obfs.maxSize,
+                                });
+                            }}
+                        >
+                            <option value="">{L('不混淆', 'None')}</option>
+                            <option value="salamander">Salamander</option>
+                            <option value="gecko">{L('Gecko（包长混淆）', 'Gecko (packet size)')}</option>
+                        </select>
                     </div>
                     <div className="form-group">
                         <label htmlFor="inbound-modal-hy-idle" className="form-label">{L('UDP 空闲超时（秒）', 'UDP idle timeout (seconds)')}</label>
@@ -293,6 +353,48 @@ export default function ProtocolSettingsPanel({
                         <Hint>{L('2–600，默认 60', '2–600, default 60')}</Hint>
                     </div>
                 </div>
+                {obfs.type === 'salamander' && (
+                    <div className="form-group mb-3">
+                        <label htmlFor="inbound-modal-hy-obfs" className="form-label">{L('Salamander 混淆密码', 'Salamander obfuscation password')}</label>
+                        <SecretInput
+                            id="inbound-modal-hy-obfs"
+                            value={obfs.password}
+                            onChange={(next) => writeHysteria2Obfs({ ...obfs, type: 'salamander', password: next })}
+                            onGenerate={() => writeHysteria2Obfs({ ...obfs, type: 'salamander', password: randomString(16, ALPHA_NUM_CHARS) })}
+                            generateLabel={generate}
+                            placeholder={L('留空 = 不混淆', 'Empty = off')}
+                        />
+                        <Hint>{L('客户端需填写相同的混淆密码。', 'Clients must use the same password.')}</Hint>
+                    </div>
+                )}
+                {obfs.type === 'gecko' && (
+                    <div className="grid grid-cols-2 gap-4 mb-3">
+                        <div className="form-group">
+                            <label htmlFor="inbound-modal-hy-gecko-min" className="form-label">{L('Gecko 最小包长（字节）', 'Gecko min packet size (bytes)')}</label>
+                            <input
+                                id="inbound-modal-hy-gecko-min"
+                                name="inbound-modal-hy-gecko-min"
+                                className="form-input"
+                                inputMode="numeric"
+                                placeholder="e.g. 64"
+                                value={obfs.minSize}
+                                onChange={(e) => writeHysteria2Obfs({ ...obfs, type: 'gecko', minSize: e.target.value.replace(/[^\d]/g, '') })}
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label htmlFor="inbound-modal-hy-gecko-max" className="form-label">{L('Gecko 最大包长（字节）', 'Gecko max packet size (bytes)')}</label>
+                            <input
+                                id="inbound-modal-hy-gecko-max"
+                                name="inbound-modal-hy-gecko-max"
+                                className="form-input"
+                                inputMode="numeric"
+                                placeholder="e.g. 1200"
+                                value={obfs.maxSize}
+                                onChange={(e) => writeHysteria2Obfs({ ...obfs, type: 'gecko', maxSize: e.target.value.replace(/[^\d]/g, '') })}
+                            />
+                        </div>
+                    </div>
+                )}
                 <div className="grid grid-cols-2 gap-4 mb-3">
                     <div className="form-group">
                         <label htmlFor="inbound-modal-hy-up-mbps" className="form-label">{L('上行带宽上限 (Mbps)', 'Up bandwidth cap (Mbps)')}</label>
@@ -590,6 +692,22 @@ export default function ProtocolSettingsPanel({
                             })}
                         />
                     </div>
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-wg-allowed-ips" className="form-label">{L('客户端路由网段（Client AllowedIPs）', 'Client AllowedIPs')}</label>
+                        <input
+                            id="inbound-modal-wg-allowed-ips"
+                            name="inbound-modal-wg-allowed-ips"
+                            className="form-input font-mono"
+                            value={Array.isArray(settings?.clientAllowedIPs) ? settings.clientAllowedIPs.join(', ') : String(settings?.clientAllowedIPs || '')}
+                            placeholder="0.0.0.0/0, ::/0"
+                            onChange={(e) => updateSettings((draft) => {
+                                const list = splitList(e.target.value);
+                                if (list.length > 0) draft.clientAllowedIPs = list;
+                                else delete draft.clientAllowedIPs;
+                            })}
+                        />
+                        <Hint>{L('分流路由 CIDR（3x-ui v3.13+），留空默认全局代理。', 'Split-tunnel CIDRs (3x-ui v3.13+). Leave empty for full tunnel.')}</Hint>
+                    </div>
                     <div className="form-group inbound-inline-checkbox-group">
                         <label className="inbound-inline-checkbox-label">
                             <input
@@ -619,11 +737,35 @@ export default function ProtocolSettingsPanel({
         const setServer = (patch: Draft) => updateSettings((draft) => {
             draft.server = { ...(isObject(draft.server) ? draft.server : {}), ...patch };
         });
-        const randomizeObfuscation = () => {
+        const randomizeObfuscation = (profile: '1.0' | '2.0' | '3.1' = '2.0') => {
             const jmin = randomInt(20, 60);
             const s1 = randomInt(15, 150);
             let s2 = randomInt(15, 150);
             if (s1 + 56 === s2) s2 += 1;
+            if (profile === '1.0') {
+                setServer({
+                    jc: randomInt(3, 8),
+                    jmin,
+                    jmax: jmin + randomInt(20, 100),
+                    s1,
+                    s2,
+                    s3: 0,
+                    s4: 0,
+                });
+                return;
+            }
+            if (profile === '3.1') {
+                setServer({
+                    jc: randomInt(4, 12),
+                    jmin,
+                    jmax: jmin + randomInt(40, 180),
+                    s1,
+                    s2,
+                    s3: randomInt(10, 80),
+                    s4: randomInt(4, 32),
+                });
+                return;
+            }
             setServer({
                 jc: randomInt(3, 10),
                 jmin,
@@ -710,11 +852,34 @@ export default function ProtocolSettingsPanel({
                         />
                     </div>
                 </div>
-                <div className="flex items-center justify-between mb-2">
+                <div className="form-group mb-3">
+                    <label htmlFor="inbound-modal-awg-allowed-ips" className="form-label">{L('客户端路由网段（Client AllowedIPs）', 'Client AllowedIPs')}</label>
+                    <input
+                        id="inbound-modal-awg-allowed-ips"
+                        name="inbound-modal-awg-allowed-ips"
+                        className="form-input font-mono"
+                        value={Array.isArray(server.clientAllowedIPs) ? server.clientAllowedIPs.join(', ') : String(server.clientAllowedIPs || '')}
+                        placeholder="0.0.0.0/0, ::/0"
+                        onChange={(e) => {
+                            const list = splitList(e.target.value);
+                            setServer({ clientAllowedIPs: list.length > 0 ? list : undefined });
+                        }}
+                    />
+                    <Hint>{L('分流路由 CIDR（3x-ui v3.13+），留空默认全局代理。', 'Split-tunnel CIDRs (3x-ui v3.13+). Leave empty for full tunnel.')}</Hint>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <span className="form-label mb-0">{L('抗检测混淆参数', 'Anti-detection obfuscation')}</span>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={randomizeObfuscation}>
-                        {L('随机生成', 'Randomize')}
-                    </button>
+                    <div className="flex flex-wrap gap-1.5">
+                        <button type="button" className="btn btn-secondary btn-xs" onClick={() => randomizeObfuscation('1.0')}>
+                            {L('生成 AWG 1.0', 'Gen AWG 1.0')}
+                        </button>
+                        <button type="button" className="btn btn-secondary btn-xs" onClick={() => randomizeObfuscation('2.0')}>
+                            {L('生成 AWG 2.0', 'Gen AWG 2.0')}
+                        </button>
+                        <button type="button" className="btn btn-secondary btn-xs" onClick={() => randomizeObfuscation('3.1')}>
+                            {L('生成 AWG 3.1', 'Gen AWG 3.1')}
+                        </button>
+                    </div>
                 </div>
                 <div className="grid grid-cols-4 gap-2 mb-1">
                     {knobs.map(([key, label, min, max]) => (
@@ -1069,6 +1234,18 @@ export default function ProtocolSettingsPanel({
             const target = firstClient(draft);
             target.password = next;
         });
+        const paddingLines = Array.isArray(settings?.padding_scheme) ? settings.padding_scheme.map(String) : [];
+        const paddingMode = paddingLines.length === 0 ? 'default' : 'custom';
+        const randomizeAnytlsPadding = () => {
+            const stop = randomInt(6, 10);
+            const lines = [`stop=${stop}`];
+            for (let i = 0; i < stop; i += 1) {
+                const lo = randomInt(30, 300);
+                const hi = lo + randomInt(100, 600);
+                lines.push(`${i}=${lo}-${hi}`);
+            }
+            updateSettings((draft) => { draft.padding_scheme = lines; });
+        };
         return (
             <Section title={L('AnyTLS 设置', 'AnyTLS settings')}>
                 <div className="form-group mb-3">
@@ -1081,6 +1258,40 @@ export default function ProtocolSettingsPanel({
                         generateLabel={generate}
                     />
                     <Hint>{clientHint}</Hint>
+                </div>
+                <div className="form-group mb-3">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                        <label htmlFor="inbound-modal-anytls-padding-mode" className="form-label mb-0">{L('填充策略（padding_scheme）', 'Padding scheme')}</label>
+                        <button type="button" className="btn btn-secondary btn-xs" onClick={randomizeAnytlsPadding}>
+                            {L('随机填充规则', 'Randomize padding')}
+                        </button>
+                    </div>
+                    <select
+                        id="inbound-modal-anytls-padding-mode"
+                        className="form-select mb-2"
+                        value={paddingMode}
+                        onChange={(e) => {
+                            if (e.target.value === 'default') {
+                                updateSettings((draft) => { draft.padding_scheme = []; });
+                            } else if (paddingLines.length === 0) {
+                                randomizeAnytlsPadding();
+                            }
+                        }}
+                    >
+                        <option value="default">{L('使用 sing-box 核心默认填充（s-ui v1.6.9+）', 'Use sing-box core default padding (s-ui v1.6.9+)')}</option>
+                        <option value="custom">{L('自定义填充规则', 'Custom padding rules')}</option>
+                    </select>
+                    {paddingMode === 'custom' && (
+                        <textarea
+                            id="inbound-modal-anytls-padding-lines"
+                            className="form-textarea font-mono text-xs"
+                            rows={4}
+                            value={paddingLines.join('\n')}
+                            onChange={(e) => updateSettings((draft) => {
+                                draft.padding_scheme = e.target.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+                            })}
+                        />
+                    )}
                 </div>
                 <Hint>{certHint}</Hint>
             </Section>
@@ -1199,39 +1410,65 @@ export default function ProtocolSettingsPanel({
     }
 
     if (protocol === 'snell') {
+        const version = Number(settings?.version) === 5 ? 5 : (Number(settings?.version) === 4 ? 4 : 6);
         const secret = String(client?.password || '');
+        const psk = String(settings?.psk || '');
         return (
             <Section title={L('Snell 设置', 'Snell settings')}>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-2 gap-4 mb-3">
                     <div className="form-group">
                         <label htmlFor="inbound-modal-snell-ver" className="form-label">{L('协议版本', 'Protocol version')}</label>
                         <select
                             id="inbound-modal-snell-ver"
                             className="form-select"
-                            value={String(settings?.version ?? 4)}
-                            onChange={(e) => updateSettings((draft) => { draft.version = Number(e.target.value) || 4; })}
+                            value={String(version)}
+                            onChange={(e) => updateSettings((draft) => { draft.version = Number(e.target.value) || 6; })}
                         >
-                            <option value="4">v4</option>
-                            <option value="3">v3</option>
+                            <option value="6">v6</option>
+                            <option value="5">v5</option>
+                            {version === 4 && <option value="4">v4</option>}
                         </select>
                     </div>
                     <div className="form-group">
-                        <label htmlFor="inbound-modal-snell-psk" className="form-label">{L('预共享密钥 (PSK)', 'Pre-shared key')}</label>
+                        <label htmlFor="inbound-modal-snell-psk" className="form-label">{L('入站预共享密钥 (PSK)', 'Inbound PSK')}</label>
                         <SecretInput
                             id="inbound-modal-snell-psk"
-                            value={secret}
+                            value={psk || secret}
                             onChange={(next) => updateSettings((draft) => {
+                                draft.psk = next;
                                 const target = firstClient(draft);
                                 target.password = next;
                             })}
-                            onGenerate={() => updateSettings((draft) => {
-                                const target = firstClient(draft);
-                                target.password = randomString(24, ALPHA_NUM_CHARS);
-                            })}
+                            onGenerate={() => {
+                                const generated = randomString(32, ALPHA_NUM_CHARS);
+                                updateSettings((draft) => {
+                                    draft.psk = generated;
+                                    const target = firstClient(draft);
+                                    target.password = generated;
+                                });
+                            }}
                             generateLabel={generate}
                         />
                     </div>
                 </div>
+                {version === 5 && (
+                    <div className="form-group">
+                        <label htmlFor="inbound-modal-snell-obfs" className="form-label">{L('混淆模式（obfs_mode）', 'Obfuscation mode')}</label>
+                        <select
+                            id="inbound-modal-snell-obfs"
+                            className="form-select"
+                            value={String(settings?.obfs_mode || '')}
+                            onChange={(e) => updateSettings((draft) => {
+                                if (e.target.value) draft.obfs_mode = e.target.value;
+                                else delete draft.obfs_mode;
+                            })}
+                        >
+                            <option value="">{L('关闭', 'Off')}</option>
+                            <option value="http">http</option>
+                            <option value="tls">tls</option>
+                        </select>
+                    </div>
+                )}
             </Section>
         );
     }

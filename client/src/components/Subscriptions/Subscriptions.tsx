@@ -593,8 +593,10 @@ export default function Subscriptions() {
     const syncFromQuery = () => {
         const emailFromQuery = String(searchParams.get('email') || '').trim();
         const serverIdFromQuery = String(searchParams.get('serverId') || '').trim();
+        const profileFromQuery = normalizeProfileKey(searchParams.get('profile') || '');
         if (emailFromQuery) setSelectedEmail(emailFromQuery);
         if (isStaff && serverIdFromQuery) setSelectedServerId(serverIdFromQuery);
+        if (profileFromQuery) setProfileKey(profileFromQuery);
     };
 
     const loadUsers = async (options: any = {}) => {

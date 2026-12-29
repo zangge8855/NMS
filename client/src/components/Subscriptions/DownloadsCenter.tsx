@@ -33,12 +33,38 @@ const TOOL_PLATFORM_KEYWORDS: Record<string, string[]> = {
     homeproxy: ['router', 'openwrt', 'gateway', '路由器', '软路由', 'sing-box'],
 };
 
+type PlatformKey = 'all' | 'windows' | 'macos' | 'android' | 'ios' | 'linux' | 'router';
+
+function detectVisitorPlatform(): Exclude<PlatformKey, 'all'> | null {
+    if (typeof navigator === 'undefined') return null;
+    const ua = String(navigator.userAgent || '').toLowerCase();
+    const platform = String((navigator as any).userAgentData?.platform || navigator.platform || '').toLowerCase();
+    const probe = `${platform} ${ua}`;
+    if (/iphone|ipad|ipod/.test(probe)) return 'ios';
+    if (/android/.test(probe)) return 'android';
+    if (/mac/.test(probe)) return 'macos';
+    if (/win/.test(probe)) return 'windows';
+    if (/linux/.test(probe)) return 'linux';
+    return null;
+}
+
 function getDownloadsCopy(locale = 'zh-CN') {
     if (locale === 'en-US') {
         return {
             title: 'Downloads',
             panelTitle: 'Client Downloads',
             panelSubtitle: 'Pick a client for your device. Import the subscription back in Subscriptions.',
+            platformFilterLabel: 'Filter by platform',
+            allPlatforms: 'All Platforms',
+            thisDevice: 'This device',
+            platforms: {
+                windows: 'Windows',
+                macos: 'macOS',
+                android: 'Android',
+                ios: 'iPhone / iPad',
+                linux: 'Linux',
+                router: 'Routers',
+            },
         };
     }
 
@@ -46,6 +72,17 @@ function getDownloadsCopy(locale = 'zh-CN') {
         title: '软件下载',
         panelTitle: '客户端下载',
         panelSubtitle: '先按设备下载客户端，导入订阅请回订阅中心。',
+        platformFilterLabel: '按平台筛选',
+        allPlatforms: '全部平台',
+        thisDevice: '当前设备',
+        platforms: {
+            windows: 'Windows',
+            macos: 'macOS',
+            android: 'Android',
+            ios: 'iPhone / iPad',
+            linux: 'Linux',
+            router: '路由器',
+        },
     };
 }
 
@@ -73,6 +110,8 @@ export default function DownloadsCenter() {
     const copy = useMemo(() => getDownloadsCopy(locale), [locale]);
     const opsCopy = useMemo(() => getOpsUiCopy(locale), [locale]);
     const [filterQuery, setFilterQuery] = useState('');
+    const [selectedPlatform, setSelectedPlatform] = useState<PlatformKey>('all');
+    const detectedPlatform = useMemo(() => detectVisitorPlatform(), []);
     const filterInputRef = useRef<HTMLInputElement | null>(null);
 
     const bundle = useMemo(() => {
@@ -84,7 +123,7 @@ export default function DownloadsCenter() {
     }, [locale]);
 
     const normalizedQuery = filterQuery.trim().toLowerCase();
-    const hasActiveFilter = normalizedQuery.length > 0;
+    const hasActiveFilter = normalizedQuery.length > 0 || selectedPlatform !== 'all';
 
     const filteredBundle = useMemo(() => {
         const baseToolSites = Array.isArray(bundle?.toolSites)
@@ -94,7 +133,7 @@ export default function DownloadsCenter() {
             ))
             : [];
 
-        if (!hasActiveFilter) {
+        if (!normalizedQuery) {
             return {
                 ...bundle,
                 toolSites: baseToolSites,
@@ -107,7 +146,7 @@ export default function DownloadsCenter() {
             toolSites: filteredToolSites,
             importActions: [],
         };
-    }, [bundle, hasActiveFilter, normalizedQuery]);
+    }, [bundle, normalizedQuery]);
 
     const hasAnyToolSites = (Array.isArray(bundle?.toolSites) && bundle.toolSites.some((item) => (
         String(item?.url || '').trim()
@@ -121,8 +160,19 @@ export default function DownloadsCenter() {
 
     const handleClearFilter = () => {
         setFilterQuery('');
+        setSelectedPlatform('all');
         requestAnimationFrame(() => filterInputRef.current?.focus());
     };
+
+    const platformTabs: Array<{ key: PlatformKey; label: string }> = [
+        { key: 'all', label: copy.allPlatforms },
+        { key: 'windows', label: copy.platforms.windows },
+        { key: 'macos', label: copy.platforms.macos },
+        { key: 'android', label: copy.platforms.android },
+        { key: 'ios', label: copy.platforms.ios },
+        { key: 'linux', label: copy.platforms.linux },
+        { key: 'router', label: copy.platforms.router },
+    ];
 
     return (
         <>
@@ -142,42 +192,64 @@ export default function DownloadsCenter() {
                     ) : null}
 
                     {hasAnyToolSites ? (
-                        <div className="downloads-filter-toolbar">
-                            <div className="downloads-filter-input-wrap">
-                                <HiOutlineMagnifyingGlass className="downloads-filter-icon" aria-hidden="true" />
-                                <input
-                                    ref={filterInputRef}
-                                    type="search"
-                                    name="downloadsFilterQuery"
-                                    className="form-input downloads-filter-input"
-                                    value={filterQuery}
-                                    onChange={(event) => setFilterQuery(event.target.value)}
-                                    onKeyDown={(event) => {
-                                        if (event.key === 'Escape' && filterQuery) {
-                                            event.preventDefault();
-                                            handleClearFilter();
-                                        }
-                                    }}
-                                    placeholder={opsCopy.downloads.filterPlaceholder}
-                                    aria-label={opsCopy.downloads.filterAriaLabel}
-                                />
+                        <div className="downloads-controls-bar">
+                            <div className="downloads-platform-tabs" role="group" aria-label={copy.platformFilterLabel}>
+                                {platformTabs.map((tab) => {
+                                    const isActive = selectedPlatform === tab.key;
+                                    const isDetected = tab.key !== 'all' && tab.key === detectedPlatform;
+                                    return (
+                                        <button
+                                            key={tab.key}
+                                            type="button"
+                                            className={`downloads-platform-tab${isActive ? ' is-active' : ''}${isDetected ? ' is-detected' : ''}`}
+                                            aria-pressed={isActive}
+                                            onClick={() => setSelectedPlatform(tab.key)}
+                                        >
+                                            <span>{tab.label}</span>
+                                            {isDetected ? <span className="downloads-platform-dot" aria-hidden="true" /> : null}
+                                        </button>
+                                    );
+                                })}
                             </div>
-                            {hasActiveFilter && (
-                                <div className="downloads-filter-meta">
-                                    <span className="downloads-filter-count" aria-live="polite">
-                                        {opsCopy.downloads.matchedCount.replace('{count}', String(filteredBundle.toolSites.length))}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary btn-sm"
-                                        onClick={handleClearFilter}
-                                        aria-label={opsCopy.downloads.clearFilter}
-                                    >
-                                        <HiOutlineXMark aria-hidden="true" />
-                                        <span>{opsCopy.downloads.clearFilter}</span>
-                                    </button>
+                            <div className="downloads-filter-toolbar">
+                                <div className="downloads-filter-input-wrap">
+                                    <HiOutlineMagnifyingGlass className="downloads-filter-icon" aria-hidden="true" />
+                                    <input
+                                        ref={filterInputRef}
+                                        type="search"
+                                        name="downloadsFilterQuery"
+                                        className="form-input downloads-filter-input"
+                                        value={filterQuery}
+                                        onChange={(event) => setFilterQuery(event.target.value)}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Escape' && hasActiveFilter) {
+                                                event.preventDefault();
+                                                handleClearFilter();
+                                            }
+                                        }}
+                                        placeholder={opsCopy.downloads.filterPlaceholder}
+                                        aria-label={opsCopy.downloads.filterAriaLabel}
+                                    />
                                 </div>
-                            )}
+                                {hasActiveFilter && (
+                                    <div className="downloads-filter-meta">
+                                        {normalizedQuery ? (
+                                            <span className="downloads-filter-count" aria-live="polite">
+                                                {opsCopy.downloads.matchedCount.replace('{count}', String(filteredBundle.toolSites.length))}
+                                            </span>
+                                        ) : null}
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={handleClearFilter}
+                                            aria-label={opsCopy.downloads.clearFilter}
+                                        >
+                                            <HiOutlineXMark aria-hidden="true" />
+                                            <span>{opsCopy.downloads.clearFilter}</span>
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     ) : null}
 
@@ -217,6 +289,8 @@ export default function DownloadsCenter() {
                             bundle={filteredBundle}
                             showHeading={false}
                             showImportMethods={false}
+                            platformFilter={selectedPlatform}
+                            detectedPlatform={detectedPlatform}
                         />
                     )}
                 </section>

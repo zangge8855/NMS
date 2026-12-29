@@ -97,8 +97,16 @@ function buildLinks(client, inbound, tls, hostname) {
             const userInfo = Buffer.from(`${inbound.method}:${passwords.join(':')}`).toString('base64url');
             return [`ss://${userInfo}@${host}:${port}${fragment}`];
         }
-        case 'hysteria2':
-            return [`hysteria2://${encodeURIComponent(config.hysteria2?.password || '')}@${host}:${port}${query([...tlsParams, 'fastopen=0'])}${fragment}`];
+        case 'hysteria2': {
+            const hyParams = [...tlsParams, 'fastopen=0'];
+            if (inbound.obfs?.type) {
+                hyParams.push(`obfs=${encodeURIComponent(inbound.obfs.type)}`);
+                if (inbound.obfs.password) hyParams.push(`obfs-password=${encodeURIComponent(inbound.obfs.password)}`);
+                if (inbound.obfs.min_packet_size) hyParams.push(`obfs-min-packet-size=${inbound.obfs.min_packet_size}`);
+                if (inbound.obfs.max_packet_size) hyParams.push(`obfs-max-packet-size=${inbound.obfs.max_packet_size}`);
+            }
+            return [`hysteria2://${encodeURIComponent(config.hysteria2?.password || '')}@${host}:${port}${query(hyParams)}${fragment}`];
+        }
         case 'hysteria':
             return [`hysteria://${host}:${port}${query([`auth=${encodeURIComponent(config.hysteria?.auth_str || '')}`, ...tlsParams, 'fastopen=0'])}${fragment}`];
         case 'tuic':
@@ -134,7 +142,12 @@ export function createFakeSuiState(seed = {}) {
         logs: clone(seed.logs || ['INFO sing-box started', 'INFO [vless-in] inbound connection']),
         running: seed.running !== false,
         maintenance: false,
-        version: seed.version || '1.6.6',
+        version: seed.version || '1.7.2',
+        coreVersion: seed.coreVersion || '1.14.12',
+        rules: clone(seed.rules || []),
+        dnsservers: clone(seed.dnsservers || []),
+        dnsrules: clone(seed.dnsrules || []),
+        changes: clone(seed.changes || []),
         hostName: seed.hostName || 'sui-node',
         sessionIds: new Set(),
         calls: [],
@@ -359,6 +372,7 @@ export function createFakeSuiPanelApp(state, options = {}) {
                 cpuCount: 2,
                 hostName: state.hostName,
                 appVersion: state.version,
+                coreVersion: state.coreVersion,
                 ipv4: ['203.0.113.10/24'],
                 ipv6: [],
                 bootTime: nowSeconds() - 3600,
@@ -389,6 +403,14 @@ export function createFakeSuiPanelApp(state, options = {}) {
                         return send(res, { outbounds: [{ id: 1, type: 'direct', tag: 'direct' }] });
                     case 'endpoints':
                         return send(res, { endpoints: [] });
+                    case 'rules':
+                        return send(res, { rules: clone(state.rules) });
+                    case 'dnsservers':
+                        return send(res, { dnsservers: clone(state.dnsservers) });
+                    case 'dnsrules':
+                        return send(res, { dnsrules: clone(state.dnsrules) });
+                    case 'changes':
+                        return send(res, clone(state.changes));
                     case 'status':
                         return send(res, statusObject());
                     case 'onlines':
@@ -401,8 +423,27 @@ export function createFakeSuiPanelApp(state, options = {}) {
                     case 'logs':
                         return send(res, state.logs.slice(-Number(req.query.c || 10)));
                     case 'keypairs':
-                        if (req.query.k !== 'reality') return fail(res, '', 'unknown key type');
-                        return send(res, ['PrivateKey: fake-private-key', 'PublicKey: fake-public-key']);
+                        if (req.query.k === 'reality') {
+                            return send(res, ['PrivateKey: fake-private-key', 'PublicKey: fake-public-key']);
+                        }
+                        if (req.query.k === 'wireguard') {
+                            return send(res, ['PrivateKey: fake-wg-private', 'PublicKey: fake-wg-public']);
+                        }
+                        if (req.query.k === 'ech') {
+                            const pubName = String(req.query.o || 'example.com');
+                            return send(res, [
+                                `-----BEGIN ECH CONFIGS-----`,
+                                `ech-config-${pubName}`,
+                                `-----END ECH CONFIGS-----`,
+                                `-----BEGIN ECH KEYS-----`,
+                                `ech-key-${pubName}`,
+                                `-----END ECH KEYS-----`,
+                            ]);
+                        }
+                        if (req.query.k === 'openvpn') {
+                            return send(res, ['-----BEGIN OpenVPN Static key V1-----', 'deadbeef', '-----END OpenVPN Static key V1-----']);
+                        }
+                        return fail(res, '', 'unknown key type');
                     case 'getdb':
                         res.set('Content-Type', 'application/octet-stream');
                         res.set('Content-Disposition', 'attachment; filename=s-ui_2026-10-27.db');
@@ -438,8 +479,23 @@ export function createFakeSuiPanelApp(state, options = {}) {
                         }
                         return send(res, { tls: clone(state.tls) });
                     }
+                    if (object === 'rules' || object === 'dnsservers' || object === 'dnsrules') {
+                        if (act === 'new') {
+                            const nextId = (state[object].reduce((m, item) => Math.max(m, Number(item?.id) || 0), 0)) + 1;
+                            state[object].push({ ...data, id: nextId });
+                        } else if (act === 'edit') {
+                            const idx = state[object].findIndex((item) => Number(item?.id) === Number(data?.id));
+                            if (idx >= 0) state[object][idx] = { ...state[object][idx], ...data };
+                        } else if (act === 'del') {
+                            state[object] = state[object].filter((item) => Number(item?.id) !== Number(data));
+                        }
+                        return send(res, { [object]: clone(state[object]) });
+                    }
                     return fail(res, 'save', `unknown object: ${object}`);
                 }
+                case 'delChanges':
+                    state.changes = [];
+                    return send(res, null);
                 case 'restartSb':
                     state.restarts += 1;
                     state.running = true;

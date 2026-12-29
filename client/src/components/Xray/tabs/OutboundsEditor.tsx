@@ -8,8 +8,8 @@ export default function OutboundsEditor({ locale = 'zh-CN', value, onSave, savin
             label={locale === 'en-US' ? 'Outbounds' : '出站'}
             description={
                 locale === 'en-US'
-                    ? 'Submit the full outbounds array. Common protocols: freedom (with finalRules / ipsBlocked), blackhole, wireguard (WARP), vless, vmess, trojan, hysteria2, dns.'
-                    : '提交完整的 outbounds 数组。常见协议: freedom（含 finalRules / ipsBlocked）、blackhole、wireguard (WARP)、vless、vmess、trojan、hysteria2、dns。'
+                    ? 'Submit the full outbounds array (Xray-core v26.12+). Supports flat trojan/shadowsocks server settings, settings.multiplex, openvpn, freedom (finalRules delay/logLevel, ipsBlocked), blackhole, wireguard (WARP), vless, vmess, hysteria2, masque, dns, and finalmask (turn / proxy-protocol / xmc).'
+                    : '提交完整的 outbounds 数组（适配 Xray-core v26.12+）。支持扁平化 trojan / shadowsocks 出站、settings.multiplex、openvpn、freedom（含 finalRules delay / logLevel、ipsBlocked）、blackhole、wireguard (WARP)、vless、vmess、hysteria2、masque、dns 与 finalmask（turn / proxy-protocol / xmc）。'
             }
             initialValue={value}
             expectArray

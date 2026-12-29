@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildProtocolSummary, canonicalizeProtocolList, getProtocolSchema, normalizeProtocolKey } from '../lib/protocolCatalog.js';
+import { buildProtocolSummary, canonicalizeProtocolList, getProtocolSchema, normalizeProtocolKey, SUI_PROTOCOL_SCHEMAS } from '../lib/protocolCatalog.js';
 
 describe('protocol catalog canonicalization', () => {
     it('maps legacy protocol names to the latest 3x-ui canonical names', () => {
@@ -105,5 +105,22 @@ describe('protocol catalog canonicalization', () => {
         assert.ok(masque);
         assert.deepEqual(masque.supports.transports, ['masque']);
         assert.deepEqual(masque.defaultSettings.address, ['10.14.0.1/24', 'fd14::1/64']);
+    });
+
+    it('enables REALITY security on VMess and Shadowsocks per 3x-ui v3.13', () => {
+        const vmess = getProtocolSchema('vmess');
+        assert.ok(vmess?.supports.securities.includes('reality'));
+        assert.deepEqual(vmess?.supports.realityTransports, ['tcp', 'http', 'grpc', 'xhttp']);
+
+        const ss = getProtocolSchema('shadowsocks');
+        assert.ok(ss?.supports.securities.includes('reality'));
+        assert.deepEqual(ss?.supports.realityTransports, ['tcp']);
+    });
+
+    it('defaults s-ui Snell protocol schema to version 6 with psk', () => {
+        const snell = SUI_PROTOCOL_SCHEMAS.find((item) => item.key === 'snell');
+        assert.ok(snell);
+        assert.equal(snell.defaultSettings.version, 6);
+        assert.equal(snell.defaultSettings.psk, '');
     });
 });

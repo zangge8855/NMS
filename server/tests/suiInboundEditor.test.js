@@ -378,3 +378,49 @@ test('profile matching follows what sing-box needs', () => {
     assert.equal(suiTlsProfileMatches(reality, readWantedSuiTls('vless', 'reality', { realitySettings: { serverNames: ['r.example'], shortIds: ['bb'] } })), false);
     assert.equal(suiTlsProfileMatches(reality, readWantedSuiTls('vless', 'tls', { tlsSettings: { serverName: 'r.example' } })), false);
 });
+
+test('s-ui v1.6.9–v1.7.2 supports Hysteria2 gecko obfs, AnyTLS core default padding, and TUN route fields', () => {
+    const hyGeckoMask = xuiInboundPayloadToSui({
+        protocol: 'hysteria',
+        remark: 'hy-gecko',
+        port: 8443,
+        settings: JSON.stringify({ version: 2, clients: [] }),
+        streamSettings: JSON.stringify({
+            network: 'hysteria',
+            security: 'tls',
+            finalmask: { udp: [{ type: 'gecko', settings: { min_packet_size: 40, max_packet_size: 160 } }] },
+        }),
+    });
+    assert.equal(hyGeckoMask.type, 'hysteria2');
+    assert.deepEqual(hyGeckoMask.obfs, { type: 'gecko', min_packet_size: 40, max_packet_size: 160 });
+
+    const hyGeckoDirect = xuiInboundPayloadToSui({
+        protocol: 'hysteria2',
+        remark: 'hy-gecko-2',
+        port: 8444,
+        settings: { obfs: { type: 'gecko', min_packet_size: 32, max_packet_size: 96 } },
+    });
+    assert.deepEqual(hyGeckoDirect.obfs, { type: 'gecko', min_packet_size: 32, max_packet_size: 96 });
+
+    const anytlsCoreDefault = xuiInboundPayloadToSui(
+        { protocol: 'anytls', remark: 'any-def', port: 443, settings: { padding_scheme: [] } },
+        { id: 12, type: 'anytls', tag: 'any-def', listen_port: 443, padding_scheme: ['stop=8'] }
+    );
+    assert.equal('padding_scheme' in anytlsCoreDefault, false, 'explicit empty padding_scheme clears custom scheme to use core default');
+
+    const tun = xuiInboundPayloadToSui({
+        protocol: 'tun',
+        remark: 'tun0',
+        port: 0,
+        settings: {
+            interface_name: 'tun0',
+            address: ['172.19.0.1/30'],
+            route_address: ['0.0.0.0/0'],
+            route_exclude_address: ['192.168.0.0/16'],
+            endpoint_independent_nat: true,
+        },
+    });
+    assert.deepEqual(tun.route_address, ['0.0.0.0/0']);
+    assert.deepEqual(tun.route_exclude_address, ['192.168.0.0/16']);
+    assert.equal(tun.endpoint_independent_nat, true);
+});

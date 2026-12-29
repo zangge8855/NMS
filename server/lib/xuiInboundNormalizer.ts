@@ -331,6 +331,38 @@ function normalizeWireguardSettings(input: Record<string, any>): Record<string, 
     const cidr = Number(settings.subnetCidr);
     settings.subnetCidr = Number.isInteger(cidr) && cidr > 0 && cidr <= 32 ? cidr : 24;
     if (typeof settings.noKernelTun !== 'boolean') settings.noKernelTun = false;
+    if (Array.isArray(settings.clientAllowedIPs)) {
+        settings.clientAllowedIPs = settings.clientAllowedIPs.map(text).filter(Boolean);
+    } else if (typeof settings.clientAllowedIPs === 'string') {
+        const list = settings.clientAllowedIPs.split(/[\s,]+/).map(text).filter(Boolean);
+        if (list.length > 0) settings.clientAllowedIPs = list;
+        else delete settings.clientAllowedIPs;
+    }
+    return settings;
+}
+
+function normalizeAmneziawgSettings(input: Record<string, any>): Record<string, any> {
+    const settings = { ...input };
+    if (isPlainObject(settings.server)) {
+        const server = { ...settings.server };
+        // 3x-ui v3.13.0 (#7578): header ranges like "100 - 200" with spaces prevent tunnel start.
+        for (const key of ['h1', 'h2', 'h3', 'h4']) {
+            if (typeof server[key] === 'string') {
+                const compact = server[key].replace(/\s*-\s*/g, '-').trim();
+                if (compact) server[key] = compact;
+                else delete server[key];
+            }
+        }
+        if (Array.isArray(server.clientAllowedIPs)) {
+            server.clientAllowedIPs = server.clientAllowedIPs.map(text).filter(Boolean);
+        } else if (typeof server.clientAllowedIPs === 'string') {
+            const list = server.clientAllowedIPs.split(/[\s,]+/).map(text).filter(Boolean);
+            if (list.length > 0) server.clientAllowedIPs = list;
+            else delete server.clientAllowedIPs;
+        }
+        settings.server = server;
+    }
+    if (!Array.isArray(settings.clients)) settings.clients = [];
     return settings;
 }
 
@@ -386,18 +418,33 @@ function normalizeMasqueSettings(input: Record<string, any>): Record<string, any
     return settings;
 }
 
-function normalizeHysteriaSettings(input: Record<string, any>): { settings: Record<string, any>; salamander: string } {
+function normalizeHysteriaSettings(input: Record<string, any>): {
+    settings: Record<string, any>;
+    salamander: string;
+    gecko: { minSize?: number; maxSize?: number } | null;
+} {
     const settings = { ...input };
     let salamander = '';
-    if (isPlainObject(settings.obfs) && text(settings.obfs.type).toLowerCase() === 'salamander') {
-        salamander = text(settings.obfs.password);
+    let gecko: { minSize?: number; maxSize?: number } | null = null;
+    if (isPlainObject(settings.obfs)) {
+        const obfsType = text(settings.obfs.type).toLowerCase();
+        if (obfsType === 'salamander') {
+            salamander = text(settings.obfs.password);
+        } else if (obfsType === 'gecko') {
+            const minSize = Number(settings.obfs.min_packet_size ?? settings.obfs.minSize);
+            const maxSize = Number(settings.obfs.max_packet_size ?? settings.obfs.maxSize);
+            gecko = {
+                ...(Number.isFinite(minSize) && minSize > 0 ? { minSize: Math.floor(minSize) } : {}),
+                ...(Number.isFinite(maxSize) && maxSize > 0 ? { maxSize: Math.floor(maxSize) } : {}),
+            };
+        }
     } else if (typeof settings.obfs === 'string') {
         salamander = text(settings.obfs);
     }
     for (const key of HYSTERIA_V1_KEYS) delete settings[key];
     settings.version = 2;
     if (!Array.isArray(settings.clients)) settings.clients = [];
-    return { settings, salamander };
+    return { settings, salamander, gecko };
 }
 
 function normalizeShadowsocksSettings(input: Record<string, any>, network: string): Record<string, any> {
@@ -483,7 +530,12 @@ function normalizeRealitySettings(input: Record<string, any>): Record<string, an
     return reality;
 }
 
-function normalizeStream(input: Record<string, any>, protocol: string, salamander: string): Record<string, any> {
+function normalizeStream(
+    input: Record<string, any>,
+    protocol: string,
+    salamander: string,
+    gecko: { minSize?: number; maxSize?: number } | null = null,
+): Record<string, any> {
     const stream = { ...input };
     if (protocol === 'hysteria') {
         stream.network = 'hysteria';
@@ -494,6 +546,12 @@ function normalizeStream(input: Record<string, any>, protocol: string, salamande
             const finalmask = isPlainObject(stream.finalmask) ? { ...stream.finalmask } : {};
             const udp = Array.isArray(finalmask.udp) ? finalmask.udp.filter((mask: any) => mask?.type !== 'salamander') : [];
             finalmask.udp = [...udp, { type: 'salamander', settings: { password: salamander } }];
+            if (!Array.isArray(finalmask.tcp)) finalmask.tcp = [];
+            stream.finalmask = finalmask;
+        } else if (gecko) {
+            const finalmask = isPlainObject(stream.finalmask) ? { ...stream.finalmask } : {};
+            const udp = Array.isArray(finalmask.udp) ? finalmask.udp.filter((mask: any) => mask?.type !== 'packetSize') : [];
+            finalmask.udp = [...udp, { type: 'packetSize', settings: gecko }];
             if (!Array.isArray(finalmask.tcp)) finalmask.tcp = [];
             stream.finalmask = finalmask;
         }
@@ -533,6 +591,7 @@ export function normalizeInboundPayloadForXui(inboundData: any = {}): any {
     const stream = streamField.present ? streamField.parsed : null;
     const network = text(stream?.network).toLowerCase();
     let salamander = '';
+    let gecko: { minSize?: number; maxSize?: number } | null = null;
 
     if (settingsField.present) {
         let settings: Record<string, any> = { ...settingsField.parsed };
@@ -550,6 +609,9 @@ export function normalizeInboundPayloadForXui(inboundData: any = {}): any {
             case 'wireguard':
                 settings = normalizeWireguardSettings(settings);
                 break;
+            case 'amneziawg':
+                settings = normalizeAmneziawgSettings(settings);
+                break;
             case 'mtproto':
                 settings = normalizeMtprotoSettings(settings);
                 break;
@@ -563,6 +625,7 @@ export function normalizeInboundPayloadForXui(inboundData: any = {}): any {
                 const result = normalizeHysteriaSettings(settings);
                 settings = result.settings;
                 salamander = result.salamander;
+                gecko = result.gecko;
                 break;
             }
             case 'mixed':
@@ -581,14 +644,14 @@ export function normalizeInboundPayloadForXui(inboundData: any = {}): any {
     }
 
     if (streamField.present) {
-        payload.streamSettings = writeField(streamField, normalizeStream(streamField.parsed, protocol, salamander));
+        payload.streamSettings = writeField(streamField, normalizeStream(streamField.parsed, protocol, salamander, gecko));
     } else if ((protocol === 'hysteria' || protocol === 'masque') && !('streamSettings' in inboundData)) {
         // Hysteria and MASQUE only exist as their own transport; a create without
         // stream settings would otherwise store an inbound Xray cannot build.
         if (settingsField.present) {
             payload.streamSettings = writeField(
                 { parsed: {}, isString: settingsField.isString, present: true },
-                normalizeStream({}, protocol, salamander)
+                normalizeStream({}, protocol, salamander, gecko)
             );
         }
     }

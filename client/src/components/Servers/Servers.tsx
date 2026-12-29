@@ -1208,11 +1208,13 @@ export default function Servers() {
                             >
                                 <HiOutlinePlusCircle /> {t('pages.servers.toolbar.bulkAdd')}
                             </button>
+                            {isCompactLayout && (
+                                <button type="button" className="btn btn-secondary btn-sm servers-select-all-btn" onClick={toggleSelectAll}>
+                                    {allVisibleSelected ? t('comp.common.deselectAll') : t('comp.common.selectAll')}
+                                </button>
+                            )}
                             <button type="button" className="btn btn-primary btn-sm" onClick={openCreateServerModal}>
                                 <HiOutlinePlusCircle /> {t('pages.servers.toolbar.addServer')}
-                            </button>
-                            <button type="button" className="btn btn-secondary btn-sm servers-select-all-btn" onClick={toggleSelectAll}>
-                                {allVisibleSelected ? t('comp.common.deselectAll') : t('comp.common.selectAll')}
                             </button>
                         </>
                     )}
@@ -1259,7 +1261,18 @@ export default function Servers() {
                         <table className="table servers-table">
                             <thead>
                                 <tr>
-                                    {canMutate && <th className="table-cell-center servers-select-column">{t('pages.servers.cols.select')}</th>}
+                                    {canMutate && (
+                                        <th className="table-cell-center servers-select-column">
+                                            <input
+                                                name="serversSelectAllRows"
+                                                type="checkbox"
+                                                className="checkbox"
+                                                aria-label={allVisibleSelected ? t('comp.common.deselectAll') : t('comp.common.selectAll')}
+                                                checked={allVisibleSelected}
+                                                onChange={toggleSelectAll}
+                                            />
+                                        </th>
+                                    )}
                                     {canMutate && <th className="table-cell-center servers-move-column">{t('pages.servers.cols.move')}</th>}
                                     <th className="table-cell-center servers-order-column">{t('pages.servers.cols.sequence')}</th>
                                     <th className="servers-name-column">{t('pages.servers.cols.server')}</th>

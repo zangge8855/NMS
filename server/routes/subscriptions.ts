@@ -108,8 +108,8 @@ function ensureResetLinkAccess(req, res, next) {
     return ensureEmailAccess(req, res, next);
 }
 
-const RECONSTRUCTED_PROTOCOLS = new Set(['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'hy2', 'tuic']);
-const LINK_PATTERN = /^(vmess|vless|trojan|ss|hy2|hysteria2?|tuic|anytls|socks5?|https?|http2|naive\+https|naive\+quic):\/\//i;
+const RECONSTRUCTED_PROTOCOLS = new Set(['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'hy2', 'tuic', 'masque']);
+const LINK_PATTERN = /^(vmess|vless|trojan|ss|hy2|hysteria2?|tuic|anytls|masque|socks5?|https?|http2|naive\+https|naive\+quic):\/\//i;
 const MODE_SET = new Set(['auto', 'native', 'reconstructed']);
 const POLICY_SCOPE_SET = new Set(['all', 'selected', 'none']);
 
@@ -518,6 +518,16 @@ function buildXhttpExtra(xhttpSettings: any = {}) {
         extra.xmux = xmux;
     }
 
+    const downloadSettings = xhttpSettings.downloadSettings || xhttpSettings.extra?.downloadSettings;
+    if (downloadSettings && typeof downloadSettings === 'object' && Object.keys(downloadSettings).length > 0) {
+        extra.downloadSettings = downloadSettings;
+    }
+
+    const h2Params = xhttpSettings.h2Params || xhttpSettings.extra?.h2Params;
+    if (h2Params && typeof h2Params === 'object' && Object.keys(h2Params).length > 0) {
+        extra.h2Params = h2Params;
+    }
+
     return Object.keys(extra).length > 0 ? extra : null;
 }
 
@@ -683,7 +693,11 @@ function buildVmessLink({ server, inbound, client, stream, diagnostics, extraBin
     }
 
     if (net === 'xhttp') {
-        vmessObj.type = stream.xhttpSettings?.mode || vmessObj.type;
+        const xhttpMode = stream.xhttpSettings?.mode || vmessObj.type;
+        vmessObj.type = xhttpMode;
+        if (stream.xhttpSettings?.mode) {
+            vmessObj.mode = stream.xhttpSettings.mode;
+        }
         applyXhttpExtraToVmessObject(stream.xhttpSettings, vmessObj);
     }
 
@@ -873,6 +887,10 @@ function buildHysteria2Link({ server, inbound, client, settings, stream, diagnos
     if (tlsSettings.allowInsecure === true || tlsSettings.settings?.allowInsecure === true) {
         params.set('insecure', '1');
     }
+    const ech = firstNonEmpty(tlsSettings.settings?.echConfigList, tlsSettings.echConfigList);
+    if (ech) {
+        params.set('ech', normalizeEchConfigBase64(ech));
+    }
 
     // Legacy catalog rows keep obfs in settings; 3x-ui v3 moved it to a salamander/packetSize finalmask.
     const salamanderPassword = findUdpMask(stream, 'salamander')?.settings?.password;
@@ -886,13 +904,13 @@ function buildHysteria2Link({ server, inbound, client, settings, stream, diagnos
         if (obfsPassword) {
             params.set('obfs-password', obfsPassword);
         }
-        const minSize = packetSizeSettings?.minSize ?? settings?.obfs?.minSize;
-        const maxSize = packetSizeSettings?.maxSize ?? settings?.obfs?.maxSize;
+        const minSize = packetSizeSettings?.minSize ?? settings?.obfs?.min_packet_size ?? settings?.obfs?.minSize;
+        const maxSize = packetSizeSettings?.maxSize ?? settings?.obfs?.max_packet_size ?? settings?.obfs?.maxSize;
         if (minSize !== undefined && minSize !== null && String(minSize) !== '') {
-            params.set('obfs-min', String(minSize));
+            params.set('obfs-min-packet-size', String(minSize));
         }
         if (maxSize !== undefined && maxSize !== null && String(maxSize) !== '') {
-            params.set('obfs-max', String(maxSize));
+            params.set('obfs-max-packet-size', String(maxSize));
         }
     }
 
@@ -908,6 +926,53 @@ function buildHysteria2Link({ server, inbound, client, settings, stream, diagnos
     const queryStr = params.toString();
     const tag = encodeURIComponent(getTag(server, inbound, client.email || '', extraBinding));
     return `hysteria2://${encodeURIComponent(password)}@${host}:${inbound.port}${queryStr ? `?${queryStr}` : ''}#${tag}`;
+}
+
+function masqueDialAlpn(offered: unknown): string {
+    const list = toTrimmedList(offered).map((item) => item.toLowerCase());
+    if (list.includes('h2') && !list.includes('h3')) return 'h2';
+    return 'h3';
+}
+
+function buildMasqueLink({ server, inbound, client, stream, diagnostics, extraBinding = null }: any) {
+    const email = String(client?.email || '').trim();
+    const password = String(client?.password || '').trim();
+    if (!password) {
+        diagnostics.push('missing masque password');
+        return null;
+    }
+
+    const host = getServerHost(server.url);
+    const params = new URLSearchParams();
+    params.set('type', 'masque');
+    params.set('security', 'tls');
+
+    const tlsSettings = stream?.tlsSettings || {};
+    const sni = firstNonEmpty(tlsSettings.serverName, stream?.externalProxy?.[0]?.dest);
+    if (sni) params.set('sni', sni);
+    params.set('alpn', masqueDialAlpn(tlsSettings.alpn));
+    const fp = firstNonEmpty(tlsSettings.settings?.fingerprint, tlsSettings.fingerprint);
+    if (fp) params.set('fp', fp);
+    const ech = firstNonEmpty(tlsSettings.settings?.echConfigList, tlsSettings.echConfigList);
+    if (ech) params.set('ech', normalizeEchConfigBase64(ech));
+    const pcs = firstNonEmpty(tlsSettings.settings?.pinnedPeerCertSha256);
+    if (pcs) params.set('pcs', pcs);
+    const vcn = firstNonEmpty(tlsSettings.settings?.verifyPeerCertByName);
+    if (vcn) params.set('vcn', vcn);
+    if (tlsSettings.allowInsecure === true || tlsSettings.settings?.allowInsecure === true) {
+        params.set('allowInsecure', '1');
+    }
+
+    const masquePath = firstNonEmpty(stream?.masqueSettings?.path, '/.well-known/masque/ip/*/*/');
+    if (masquePath) params.set('path', masquePath);
+
+    const basicCreds = Buffer.from(`${email}:${password}`, 'utf8').toString('base64');
+    params.set('headers', JSON.stringify({ Authorization: `Basic ${basicCreds}` }));
+
+    // 3x-ui v3.13.0: v2rayNG decodes '+' literally instead of space inside Basic Authorization header.
+    const queryStr = params.toString().replace(/\+/g, '%20');
+    const tag = encodeURIComponent(getTag(server, inbound, email, extraBinding));
+    return `masque://${host}:${inbound.port}?${queryStr}#${tag}`;
 }
 
 function buildTuicLink({ server, inbound, client, settings, stream, diagnostics, extraBinding = null }: any) {
@@ -999,6 +1064,8 @@ function buildClientLink({ server, inbound, client, settings, stream, diagnostic
             return buildHysteria2Link({ server, inbound, client, settings, stream, diagnostics, extraBinding });
         case 'tuic':
             return buildTuicLink({ server, inbound, client, settings, stream, diagnostics, extraBinding });
+        case 'masque':
+            return buildMasqueLink({ server, inbound, client, stream, diagnostics, extraBinding });
         default:
             return null;
     }
@@ -1811,11 +1878,66 @@ const SURGE_REPLICA_CONFIG = {
 
 function normalizeSubscriptionFormat(format) {
     const text = String(format || '').trim().toLowerCase();
+    if (text === 'auto') return 'auto';
     if (text === 'raw') return 'raw';
+    if (text === 'happ') return 'happ';
     if (text === 'clash' || text === 'mihomo') return 'clash';
-    if (text === 'singbox' || text === 'sing-box') return 'singbox';
+    if (text === 'singbox' || text === 'sing-box' || text === 'json') return 'singbox';
     if (text === 'surge') return 'surge';
     return 'encoded';
+}
+
+/**
+ * Resolve automatic subscription format from User-Agent product token (aligned with
+ * s-ui v1.6.8 `sub/userAgent.go` & 3x-ui Mihomo/Clash detection).
+ */
+function resolveFormatForUserAgent(userAgent: string = ''): string {
+    const raw = String(userAgent || '').trim().toLowerCase();
+    if (!raw) return 'encoded';
+    const product = raw.split(/[/\s]/)[0] || '';
+    if (product === 'happ') return 'happ';
+    if (product.includes('clash') || product === 'mihomo' || product === 'stash' || product === 'flclash') {
+        return 'clash';
+    }
+    if (product === 'sing-box' || product === 'sfa' || product === 'sfi' || product === 'sfm' || product === 'sft') {
+        return 'singbox';
+    }
+    if (product.startsWith('surge')) return 'surge';
+    return 'encoded';
+}
+
+/**
+ * Happ accepts `socks://` for SOCKS5 and has no URI format for HTTP proxies (s-ui v1.6.8 `sub/happ.go`).
+ */
+function buildHappLinks(links: string[] = []): string[] {
+    const out: string[] = [];
+    for (const raw of Array.isArray(links) ? links : []) {
+        const link = String(raw || '').trim();
+        if (!link) continue;
+        const idx = link.indexOf('://');
+        if (idx > 0) {
+            const scheme = link.slice(0, idx).toLowerCase();
+            if (scheme === 'http' || scheme === 'https') continue;
+            if (scheme === 'socks5') {
+                out.push(`socks://${link.slice(idx + 3)}`);
+                continue;
+            }
+        }
+        out.push(link);
+    }
+    return out;
+}
+
+/** Strip PEM header/footer lines so Clash/Mihomo `ech-opts.config` receives bare base64. */
+function normalizeEchConfigBase64(raw: unknown): string {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    if (!text.includes('-----BEGIN')) return text;
+    return text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith('-----BEGIN') && !line.startsWith('-----END'))
+        .join('');
 }
 
 function decodeBase64Text(text) {
@@ -1991,10 +2113,13 @@ function applySharedTlsConfig(proxy, options: any = {}) {
         if (clientFingerprint) proxy['client-fingerprint'] = clientFingerprint;
         if (options.skipCertVerify === true) proxy['skip-cert-verify'] = true;
         if (echConfig) {
-            proxy['ech-opts'] = {
-                enable: true,
-                config: echConfig,
-            };
+            const bareEch = normalizeEchConfigBase64(echConfig);
+            if (bareEch) {
+                proxy['ech-opts'] = {
+                    enable: true,
+                    config: bareEch,
+                };
+            }
         }
     }
 
@@ -2069,13 +2194,14 @@ function applyTransportToMihomoProxy(proxy, network, options: any = {}) {
         const cleanPath = edMatch ? (edMatch[1] || '/') : rawPath;
         const maxEarlyData = Number(options.maxEarlyData || (edMatch ? edMatch[2] : 0)) || 0;
         proxy['ws-opts'] = { path: cleanPath };
-        const host = decodeMaybeEncoded(options.host);
+        // s-ui v1.6.8 (#1334): fall back to SNI for ws Host when Host header is omitted.
+        const host = decodeMaybeEncoded(options.host) || decodeMaybeEncoded(options.sni);
         if (host) {
             proxy['ws-opts'].headers = { Host: host };
         }
         if (maxEarlyData > 0) {
             proxy['ws-opts']['max-early-data'] = maxEarlyData;
-            proxy['ws-opts']['early-data-header-name'] = 'Sec-WebSocket-Protocol';
+            proxy['ws-opts']['early-data-header-name'] = decodeMaybeEncoded(options.earlyDataHeaderName) || 'Sec-WebSocket-Protocol';
         }
         return true;
     }
@@ -2135,8 +2261,10 @@ function parseVmessProxy(link, usedNames, index) {
     if (!applyTransportToMihomoProxy(proxy, payload.net || 'tcp', {
         path: payload.path,
         host: firstNonEmpty(payload.host, payload.authority),
+        sni: payload.sni,
         serviceName: payload.path,
         headerType: payload.type,
+        mode: payload.mode || payload.type,
     })) {
         return null;
     }
@@ -2173,6 +2301,7 @@ function parseVlessProxy(link, usedNames, index) {
     const query = parsed.searchParams;
     const network = query.get('type') || 'tcp';
     const name = makeUniqueName(extractLinkLabel(link, `NODE-${index}`), usedNames);
+    const encryption = firstNonEmpty(query.get('encryption'), '');
     const proxy: any = {
         name,
         type: 'vless',
@@ -2180,7 +2309,7 @@ function parseVlessProxy(link, usedNames, index) {
         port,
         udp: true,
         uuid,
-        encryption: firstNonEmpty(query.get('encryption'), ''),
+        ...(encryption && encryption.toLowerCase() !== 'none' ? { encryption } : {}),
     };
 
     const flow = firstNonEmpty(query.get('flow'));
@@ -2189,10 +2318,12 @@ function parseVlessProxy(link, usedNames, index) {
     if (!applyTransportToMihomoProxy(proxy, network, {
         path: query.get('path'),
         host: query.get('host'),
+        sni: query.get('sni'),
         serviceName: query.get('serviceName'),
         headerType: query.get('headerType'),
         mode: query.get('mode'),
-        maxEarlyData: query.get('ed') || query.get('max-early-data'),
+        maxEarlyData: query.get('ed') || query.get('max-early-data') || query.get('max_early_data'),
+        earlyDataHeaderName: query.get('eh') || query.get('early-data-header-name'),
     })) {
         return null;
     }
@@ -2241,10 +2372,12 @@ function parseTrojanProxy(link, usedNames, index) {
     if (!applyTransportToMihomoProxy(proxy, network, {
         path: query.get('path'),
         host: query.get('host'),
+        sni: query.get('sni'),
         serviceName: query.get('serviceName'),
         headerType: query.get('headerType'),
         mode: query.get('mode'),
-        maxEarlyData: query.get('ed') || query.get('max-early-data'),
+        maxEarlyData: query.get('ed') || query.get('max-early-data') || query.get('max_early_data'),
+        earlyDataHeaderName: query.get('eh') || query.get('early-data-header-name'),
     })) {
         return null;
     }
@@ -2485,8 +2618,10 @@ function parseHysteria2Outbound(link, usedNames, index) {
 
     const serverName = pickQueryText(query, 'sni', 'peer');
     const alpn = splitCommaValues(query.get('alpn'));
+    const ech = normalizeEchConfigBase64(pickQueryText(query, 'ech'));
     if (serverName) outbound.tls.server_name = serverName;
     if (alpn.length > 0) outbound.tls.alpn = alpn;
+    if (ech) outbound.tls.ech = { enabled: true, config: [ech] };
 
     const obfsType = pickQueryText(query, 'obfs');
     const obfsPassword = pickQueryText(query, 'obfs-password');
@@ -2553,8 +2688,10 @@ function parseTuicOutbound(link, usedNames, index) {
 
     const serverName = pickQueryText(query, 'sni');
     const alpn = splitCommaValues(query.get('alpn'));
+    const ech = normalizeEchConfigBase64(pickQueryText(query, 'ech'));
     if (serverName) outbound.tls.server_name = serverName;
     if (alpn.length > 0) outbound.tls.alpn = alpn;
+    if (ech) outbound.tls.ech = { enabled: true, config: [ech] };
 
     const congestionControl = pickQueryText(query, 'congestion_control');
     const flow = pickQueryText(query, 'flow');
@@ -2607,9 +2744,11 @@ function applyLinkTls(outbound, query, options: any = {}) {
     const serverName = pickQueryText(query, 'sni', 'peer');
     const alpn = splitCommaValues(query.get('alpn'));
     const fingerprint = pickQueryText(query, 'fp');
+    const ech = normalizeEchConfigBase64(pickQueryText(query, 'ech'));
     if (serverName) outbound.tls.server_name = serverName;
     if (alpn.length > 0) outbound.tls.alpn = alpn;
     if (fingerprint) outbound.tls.utls = { enabled: true, fingerprint };
+    if (ech) outbound.tls.ech = { enabled: true, config: [ech] };
 }
 
 // hysteria://host:port?auth=...&upmbps=..&downmbps=..&obfsParam=.. (Hysteria v1, as written by s-ui).
@@ -2727,6 +2866,8 @@ function toMihomoAnytlsProxy(outbound: any) {
     };
     if (Array.isArray(outbound.tls?.alpn) && outbound.tls.alpn.length > 0) proxy.alpn = outbound.tls.alpn;
     if (outbound.tls?.utls?.fingerprint) proxy['client-fingerprint'] = outbound.tls.utls.fingerprint;
+    const echCfg = Array.isArray(outbound.tls?.ech?.config) ? outbound.tls.ech.config[0] : outbound.tls?.ech?.config;
+    if (echCfg) proxy['ech-opts'] = { enable: true, config: normalizeEchConfigBase64(echCfg) };
     return proxy;
 }
 
@@ -2761,11 +2902,14 @@ function toMihomoHysteria2Proxy(outbound: any) {
         sni: outbound.tls?.server_name || '',
         'skip-cert-verify': !!outbound.tls?.insecure,
     };
-    if (outbound.server_ports) proxy.ports = outbound.server_ports;
+    const trimmedPorts = String(outbound.server_ports || '').trim();
+    if (trimmedPorts) proxy.ports = trimmedPorts;
     if (outbound.obfs?.type) proxy.obfs = outbound.obfs.type;
     if (outbound.obfs?.password) proxy['obfs-password'] = outbound.obfs.password;
     if (outbound.obfs?.min_size !== undefined) proxy['obfs-min-packet-size'] = outbound.obfs.min_size;
     if (outbound.obfs?.max_size !== undefined) proxy['obfs-max-packet-size'] = outbound.obfs.max_size;
+    const hy2Ech = Array.isArray(outbound.tls?.ech?.config) ? outbound.tls.ech.config[0] : outbound.tls?.ech?.config;
+    if (hy2Ech) proxy['ech-opts'] = { enable: true, config: normalizeEchConfigBase64(hy2Ech) };
     if (outbound.auth) proxy.auth = outbound.auth;
     if (outbound.up_mbps !== undefined) proxy.up = outbound.up_mbps;
     if (outbound.down_mbps !== undefined) proxy.down = outbound.down_mbps;
@@ -2795,6 +2939,8 @@ function toMihomoTuicProxy(outbound: any) {
     if (outbound.reduce_rtt !== undefined) proxy['reduce-rtt'] = outbound.reduce_rtt;
     if (outbound.fast_open !== undefined) proxy['fast-open'] = outbound.fast_open;
     if (outbound.disable_sni !== undefined) proxy['disable-sni'] = outbound.disable_sni;
+    const tuicEch = Array.isArray(outbound.tls?.ech?.config) ? outbound.tls.ech.config[0] : outbound.tls?.ech?.config;
+    if (tuicEch) proxy['ech-opts'] = { enable: true, config: normalizeEchConfigBase64(tuicEch) };
     return proxy;
 }
 
@@ -3222,13 +3368,21 @@ function applyTransportToSingboxOutbound(outbound, network, options: any = {}) {
         return true;
     }
     if (normalized === 'ws') {
+        const rawPath = decodeMaybeEncoded(options.path) || '/';
+        const edMatch = rawPath.match(/^(.*?)\?ed=(\d+)$/i);
+        const cleanPath = edMatch ? (edMatch[1] || '/') : rawPath;
+        const maxEarlyData = Number(options.maxEarlyData || (edMatch ? edMatch[2] : 0)) || 0;
         const transport: any = {
             type: 'ws',
-            path: decodeMaybeEncoded(options.path) || '/',
+            path: cleanPath,
         };
-        const host = decodeMaybeEncoded(options.host);
+        const host = decodeMaybeEncoded(options.host) || decodeMaybeEncoded(options.sni);
         if (host) {
             transport.headers = { Host: host };
+        }
+        if (maxEarlyData > 0) {
+            transport.max_early_data = maxEarlyData;
+            transport.early_data_header_name = decodeMaybeEncoded(options.earlyDataHeaderName) || 'Sec-WebSocket-Protocol';
         }
         outbound.transport = transport;
         return true;
@@ -3282,10 +3436,13 @@ function applySharedSingboxTls(outbound, options: any = {}) {
             };
         }
         if (echConfig) {
-            outbound.tls.ech = {
-                enabled: true,
-                config: [echConfig],
-            };
+            const bareEch = normalizeEchConfigBase64(echConfig);
+            if (bareEch) {
+                outbound.tls.ech = {
+                    enabled: true,
+                    config: [bareEch],
+                };
+            }
         }
     }
 
@@ -3333,9 +3490,10 @@ function parseSingboxVmessOutbound(link, usedNames, index) {
     if (!applyTransportToSingboxOutbound(outbound, payload.net || 'tcp', {
         path: payload.path,
         host: firstNonEmpty(payload.host, payload.authority),
+        sni: payload.sni,
         serviceName: payload.path,
         headerType: payload.type,
-        mode: payload.type,
+        mode: payload.mode || payload.type,
     })) {
         return null;
     }
@@ -3386,9 +3544,12 @@ function parseSingboxVlessOutbound(link, usedNames, index) {
     if (!applyTransportToSingboxOutbound(outbound, query.get('type') || 'tcp', {
         path: query.get('path'),
         host: query.get('host'),
+        sni: query.get('sni'),
         serviceName: query.get('serviceName'),
         headerType: query.get('headerType'),
         mode: query.get('mode'),
+        maxEarlyData: query.get('ed') || query.get('max-early-data') || query.get('max_early_data'),
+        earlyDataHeaderName: query.get('eh') || query.get('early-data-header-name'),
     })) {
         return null;
     }
@@ -3432,9 +3593,12 @@ function parseSingboxTrojanOutbound(link, usedNames, index) {
     if (!applyTransportToSingboxOutbound(outbound, query.get('type') || 'tcp', {
         path: query.get('path'),
         host: query.get('host'),
+        sni: query.get('sni'),
         serviceName: query.get('serviceName'),
         headerType: query.get('headerType'),
         mode: query.get('mode'),
+        maxEarlyData: query.get('ed') || query.get('max-early-data') || query.get('max_early_data'),
+        earlyDataHeaderName: query.get('eh') || query.get('early-data-header-name'),
     })) {
         return null;
     }
@@ -3531,11 +3695,21 @@ function parseSingboxHysteria2Outbound(link, usedNames, index) {
         password: base.password,
         tls: base.tls,
     };
-    if (base.obfs?.type && base.obfs?.password) {
-        outbound.obfs = {
-            type: base.obfs.type,
-            password: base.obfs.password,
-        };
+    if (base.obfs?.type) {
+        const obfsType = String(base.obfs.type).trim().toLowerCase();
+        if (obfsType === 'gecko') {
+            outbound.obfs = {
+                type: 'gecko',
+                ...(base.obfs.password ? { password: base.obfs.password } : {}),
+                ...(base.obfs.min_size !== undefined ? { min_packet_size: base.obfs.min_size } : {}),
+                ...(base.obfs.max_size !== undefined ? { max_packet_size: base.obfs.max_size } : {}),
+            };
+        } else if (base.obfs.password) {
+            outbound.obfs = {
+                type: base.obfs.type,
+                password: base.obfs.password,
+            };
+        }
     }
     const serverPorts = formatSingboxServerPorts(base.server_ports);
     if (serverPorts.length > 0) {
@@ -3567,6 +3741,42 @@ function parseSingboxTuicOutbound(link, usedNames, index) {
     return outbound;
 }
 
+// naive+https://user:pass@host:port?sni=...&uot=1 (s-ui v1.6.9/v1.6.11)
+function parseSingboxNaiveOutbound(link, usedNames, index) {
+    const endpoint = parseLinkEndpoint(link);
+    if (!endpoint) return null;
+    const { parsed, server, serverPort, query } = endpoint;
+    const scheme = parsed.protocol.replace(/:$/, '').toLowerCase();
+    const username = decodeMaybeEncoded(parsed.username);
+    const password = decodeMaybeEncoded(parsed.password);
+    if (!username && !password) return null;
+
+    // s-ui v1.6.9 (#1360): NaiveProxy outbounds reject uTLS / extra TLS options; keep minimal TLS block.
+    const tls: Record<string, any> = { enabled: true };
+    const serverName = pickQueryText(query, 'sni', 'peer');
+    if (serverName) tls.server_name = serverName;
+    if (pickQueryInsecure(query, false)) tls.insecure = true;
+
+    const outbound: any = {
+        type: 'naive',
+        tag: makeUniqueName(extractLinkLabel(link, `NODE-${index}`), usedNames),
+        server,
+        server_port: serverPort,
+        username,
+        password,
+        tls,
+    };
+    if (scheme === 'naive+quic') {
+        outbound.quic = true;
+    }
+    // s-ui v1.6.11 (#1377): preserve UDP over TCP (`uot`) setting in Naive links.
+    const uot = pickQueryText(query, 'uot', 'udp-over-tcp');
+    if (uot) {
+        outbound.udp_over_tcp = normalizeBoolean(uot, false);
+    }
+    return outbound;
+}
+
 function parseSingboxOutboundFromLink(link, usedNames, index) {
     const normalized = String(link || '').trim();
     if (!normalized) return null;
@@ -3578,6 +3788,7 @@ function parseSingboxOutboundFromLink(link, usedNames, index) {
     if (normalized.startsWith('tuic://')) return parseSingboxTuicOutbound(normalized, usedNames, index);
     if (normalized.startsWith('hysteria://')) return parseHysteriaOutbound(normalized, usedNames, index);
     if (normalized.startsWith('anytls://')) return parseAnytlsOutbound(normalized, usedNames, index);
+    if (/^naive\+(?:https|quic):\/\//i.test(normalized)) return parseSingboxNaiveOutbound(normalized, usedNames, index);
     if (SOCKS_OR_HTTP_LINK.test(normalized)) return parseSocksOrHttpOutbound(normalized, usedNames, index);
     return null;
 }
@@ -4380,7 +4591,9 @@ async function handlePublicTokenRequest(req, res, emailFromPath = '') {
     const serverId = normalizeServerId(req.query.serverId);
     const routingPolicy = String(req.query.policy || "rules").toLowerCase();
     // `target` is the subconverter-style alias for `format` that most client apps send.
-    const format = normalizeSubscriptionFormat(firstNonEmpty(req.query.format, req.query.target));
+    const requestedFormat = normalizeSubscriptionFormat(firstNonEmpty(req.query.format, req.query.target));
+    const rawUserAgent = String(req.headers['user-agent'] || '');
+    const format = requestedFormat === 'auto' ? resolveFormatForUserAgent(rawUserAgent) : requestedFormat;
 
     if (!tokenId || !tokenSecret) {
         appendSecurityAudit('subscription_public_denied', req, {
@@ -4444,7 +4657,6 @@ async function handlePublicTokenRequest(req, res, emailFromPath = '') {
         }
     }
 
-    const rawUserAgent = String(req.headers['user-agent'] || '');
     const ua = rawUserAgent.slice(0, 50);
     const resolvedSingboxVersion = format === 'singbox'
         ? resolveSingboxConfigVersion(resolveSingboxBuildOptions(req).version, rawUserAgent)
@@ -4607,6 +4819,18 @@ async function handlePublicTokenRequest(req, res, emailFromPath = '') {
         });
         return res.send(profile);
     }
+    if (format === 'happ') {
+        const happPayload = buildSubscriptionPayload(buildHappLinks(links)).encoded;
+        setPublicSubCacheEntry(cacheKey, {
+            body: happPayload,
+            contentType: 'text/plain; charset=utf-8',
+            userInfo,
+            tokenId,
+            status: 200,
+            timestamp: Date.now(),
+        });
+        return res.send(happPayload);
+    }
     const finalBody = format === 'raw' ? raw : encoded;
     setPublicSubCacheEntry(cacheKey, {
         body: finalBody,
@@ -4649,7 +4873,10 @@ router.get('/public/:email/:sig', async (req, res, next) => {
         const mode = normalizeMode(req.query.mode);
         const serverId = normalizeServerId(req.query.serverId);
         const routingPolicy = String(req.query.policy || "rules").toLowerCase();
-        const format = normalizeSubscriptionFormat(firstNonEmpty(req.query.format, req.query.target));
+        const requestedFormat = normalizeSubscriptionFormat(firstNonEmpty(req.query.format, req.query.target));
+        const format = requestedFormat === 'auto'
+            ? resolveFormatForUserAgent(String(req.headers['user-agent'] || ''))
+            : requestedFormat;
 
         if (!email || !verifyEmailSig(email, sig)) {
             appendSecurityAudit('subscription_public_denied_legacy', req, {
@@ -4788,6 +5015,7 @@ router.get('/public/:email/:sig', async (req, res, next) => {
             res.setHeader('Content-Type', 'text/plain; charset=utf-8');
             return res.send(profile);
         }
+        if (format === 'happ') return res.send(buildSubscriptionPayload(buildHappLinks(links)).encoded);
         if (format === 'raw') return res.send(raw);
         return res.send(encoded);
     } catch (error) {
@@ -5302,7 +5530,9 @@ export {
     collectByServer,
     buildMihomoConfigFromLinks,
     buildClientLink,
+    buildHappLinks,
     buildHysteria2Link,
+    buildMasqueLink,
     buildTuicLink,
     buildSurgeConfigFromLinks,
     buildSingboxConfigFromLinks,
@@ -5310,7 +5540,9 @@ export {
     buildXhttpExtra,
     getTag,
     mergeInboundClientEntries,
+    normalizeEchConfigBase64,
     normalizeSubscriptionFormat,
+    resolveFormatForUserAgent,
     resolvePublicBase,
     resolveSingboxConfigVersion,
     selectNativeSubIds,

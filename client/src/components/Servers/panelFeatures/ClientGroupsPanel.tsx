@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import {
     HiOutlineArrowUturnLeft,
+    HiOutlineGlobeAlt,
     HiOutlinePencilSquare,
     HiOutlinePlus,
     HiOutlineTrash,
@@ -26,6 +27,13 @@ type GroupRow = {
     trafficUsed?: number;
     up?: number;
     down?: number;
+    hostGroupIds?: string[];
+};
+
+type HostGroupOption = {
+    groupId: string;
+    remark?: string;
+    hosts?: string[];
 };
 
 type MembersState = {
@@ -58,6 +66,13 @@ export default function ClientGroupsPanel({ serverId, canManage }: ClientGroupsP
     const [assignEmails, setAssignEmails] = useState('');
     const [assignTarget, setAssignTarget] = useState('');
     const [members, setMembers] = useState<MembersState | null>(null);
+    const [hostDialog, setHostDialog] = useState<{
+        group: string;
+        selected: string[];
+        options: HostGroupOption[];
+        loading: boolean;
+        error: string;
+    } | null>(null);
 
     const loadMembers = useCallback(async (name: string) => {
         setMembers({ name, emails: [], loading: true, error: '' });
@@ -145,6 +160,50 @@ export default function ClientGroupsPanel({ serverId, canManage }: ClientGroupsP
         });
         if (!payload) return;
         loadMembers(group);
+        reload();
+    };
+
+    const openHostRules = async (row: GroupRow) => {
+        const initialSelected = Array.isArray(row.hostGroupIds) ? row.hostGroupIds.map(String) : [];
+        setHostDialog({ group: row.name, selected: initialSelected, options: [], loading: true, error: '' });
+        try {
+            const payload = assertPanelOk(await api.get(panelApiPath(serverId, '/hosts/list')));
+            const list = Array.isArray(payload.obj) ? payload.obj : [];
+            setHostDialog((current) => (current?.group === row.name
+                ? { ...current, options: list, loading: false, error: '' }
+                : current));
+        } catch (err) {
+            const message = getErrorMessage(err, tr('groups.hostsLoadFailed'), locale);
+            setHostDialog((current) => (current?.group === row.name
+                ? { ...current, loading: false, error: message }
+                : current));
+        }
+    };
+
+    const toggleGroupHost = (groupId: string) => {
+        setHostDialog((current) => {
+            if (!current) return current;
+            const exists = current.selected.includes(groupId);
+            const selected = exists
+                ? current.selected.filter((id) => id !== groupId)
+                : [...current.selected, groupId];
+            return { ...current, selected };
+        });
+    };
+
+    const saveHostRules = async () => {
+        if (!hostDialog) return;
+        const { group, selected } = hostDialog;
+        const payload = await run(
+            'groupHosts',
+            () => api.post(`${base}/${encodeURIComponent(group)}/hosts`, { hostGroupIds: selected }),
+            {
+                success: tr('groups.hostsSaved', { name: group }),
+                failure: tr('groups.hostsFailed'),
+            },
+        );
+        if (!payload) return;
+        setHostDialog(null);
         reload();
     };
 
@@ -243,6 +302,7 @@ export default function ClientGroupsPanel({ serverId, canManage }: ClientGroupsP
                                         <ActionsDropdown
                                             actions={[
                                                 { label: tr('groups.rename'), icon: HiOutlinePencilSquare, onClick: () => openNameDialog({ mode: 'rename', from: row.name }), disabled: rowBusy },
+                                                { label: tr('groups.hosts'), icon: HiOutlineGlobeAlt, onClick: () => openHostRules(row), disabled: rowBusy },
                                                 { label: tr('groups.assignHere'), icon: HiOutlineUserGroup, onClick: () => openAssign(row.name), disabled: rowBusy },
                                                 { label: tr('groups.reset'), icon: HiOutlineArrowUturnLeft, onClick: () => resetTraffic(row), disabled: rowBusy },
                                                 { label: tr('common.delete'), icon: HiOutlineTrash, onClick: () => deleteGroup(row), isDanger: true, disabled: rowBusy },
@@ -308,6 +368,49 @@ export default function ClientGroupsPanel({ serverId, canManage }: ClientGroupsP
                         onChange={(event) => setNameValue(event.target.value)}
                     />
                 </PanelField>
+            </PanelFormModal>
+
+            <PanelFormModal
+                isOpen={hostDialog !== null}
+                title={hostDialog ? tr('groups.hostsTitle', { name: hostDialog.group }) : ''}
+                description={tr('groups.hostsHint')}
+                submitLabel={tr('common.save')}
+                saving={busyKey === 'groupHosts'}
+                submitDisabled={Boolean(hostDialog?.loading || hostDialog?.error)}
+                onClose={() => setHostDialog(null)}
+                onSubmit={saveHostRules}
+            >
+                {hostDialog?.loading ? (
+                    <p className="pf-muted">{tr('common.loading')}</p>
+                ) : hostDialog?.error ? (
+                    <p className="pf-error-text" role="alert">{hostDialog.error}</p>
+                ) : hostDialog && hostDialog.options.length === 0 ? (
+                    <p className="pf-muted">{tr('groups.hostsEmpty')}</p>
+                ) : hostDialog ? (
+                    <ul className="pf-picker-list" aria-label={tr('groups.hosts')}>
+                        {hostDialog.options.map((host) => {
+                            const checked = hostDialog.selected.includes(host.groupId);
+                            const label = host.remark || host.groupId;
+                            const inputId = `pf-group-host-${host.groupId}`;
+                            return (
+                                <li key={host.groupId} className={`pf-picker-item${checked ? ' is-checked' : ''}`}>
+                                    <input
+                                        id={inputId}
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => toggleGroupHost(host.groupId)}
+                                    />
+                                    <label htmlFor={inputId} className="pf-picker-label">
+                                        <span className="pf-picker-name">{label}</span>
+                                        {Array.isArray(host.hosts) && host.hosts.length > 0 ? (
+                                            <span className="pf-picker-detail pf-machine">{host.hosts[0]}</span>
+                                        ) : null}
+                                    </label>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                ) : null}
             </PanelFormModal>
 
             <PanelFormModal

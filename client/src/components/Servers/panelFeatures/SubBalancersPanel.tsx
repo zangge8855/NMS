@@ -24,12 +24,20 @@ import {
 
 export const BALANCER_STRATEGIES = ['random', 'roundRobin', 'leastPing', 'leastLoad'] as const;
 
+type SubBalancerObservatory = {
+    destination?: string;
+    interval?: string;
+    sampling?: number;
+};
+
 type SubBalancer = {
     id: number;
     remark?: string;
     strategy?: string;
     inboundIds?: number[];
     memberWeights?: Record<string, number>;
+    observatory?: SubBalancerObservatory | null;
+    problems?: string[];
     sortOrder?: number;
     enabled?: boolean;
 };
@@ -41,6 +49,9 @@ type BalancerDraft = {
     weights: Record<number, string>;
     sortOrder: string;
     enabled: boolean;
+    observatoryDestination?: string;
+    observatoryInterval?: string;
+    observatorySampling?: string;
 };
 
 function toDraft(row?: SubBalancer): BalancerDraft {
@@ -55,12 +66,16 @@ function toDraft(row?: SubBalancer): BalancerDraft {
         weights,
         sortOrder: row?.sortOrder ? String(row.sortOrder) : '',
         enabled: row ? row.enabled !== false : true,
+        observatoryDestination: String(row?.observatory?.destination || ''),
+        observatoryInterval: String(row?.observatory?.interval || ''),
+        observatorySampling: row?.observatory?.sampling ? String(row.observatory.sampling) : '',
     };
 }
 
 /**
  * Form fields for POST /sub-balancers. Weights only travel with leastLoad (xray ignores
- * them otherwise); a member left blank weighs 1 on the panel side.
+ * them otherwise); a member left blank weighs 1 on the panel side. Observatory overrides
+ * apply to leastPing / leastLoad (3x-ui v3.13+).
  */
 export function buildBalancerForm(draft: BalancerDraft) {
     const fields: Record<string, unknown> = {
@@ -79,6 +94,18 @@ export function buildBalancerForm(draft: BalancerDraft) {
             weights[String(id)] = Number(raw);
         }
         fields.memberWeights = JSON.stringify(weights);
+    }
+    if (draft.strategy === 'leastPing' || draft.strategy === 'leastLoad') {
+        const obs: SubBalancerObservatory = {};
+        const dest = String(draft.observatoryDestination || '').trim();
+        const interval = String(draft.observatoryInterval || '').trim();
+        const sampling = Number.parseInt(String(draft.observatorySampling || '').trim(), 10);
+        if (dest) obs.destination = dest;
+        if (interval) obs.interval = interval;
+        if (Number.isFinite(sampling) && sampling >= 1 && sampling <= 1000) obs.sampling = sampling;
+        if (Object.keys(obs).length > 0) {
+            fields.observatory = JSON.stringify(obs);
+        }
     }
     return fields;
 }
@@ -142,6 +169,13 @@ export default function SubBalancersPanel({ serverId, canManage, inbounds }: Sub
         if (!draft.remark.trim()) return setFormError(tr('balancers.remarkRequired'));
         if (draft.inboundIds.length === 0) return setFormError(tr('balancers.inboundRequired'));
         if (invalidWeight(draft)) return setFormError(tr('balancers.weightInvalid'));
+        const samplingText = String(draft.observatorySampling || '').trim();
+        if (samplingText && (draft.strategy === 'leastPing' || draft.strategy === 'leastLoad')) {
+            const samplingVal = Number.parseInt(samplingText, 10);
+            if (!Number.isFinite(samplingVal) || samplingVal < 1 || samplingVal > 1000) {
+                return setFormError(tr('balancers.observatorySamplingInvalid'));
+            }
+        }
         setFormError('');
         const fields = buildBalancerForm(draft);
         const id = editing.original?.id;
@@ -214,7 +248,13 @@ export default function SubBalancersPanel({ serverId, canManage, inbounds }: Sub
                                     <div className="pf-row-sub pf-row-sub--split">
                                         <span>{tr(`balancers.strategies.${row.strategy || 'random'}`)}</span>
                                         {row.sortOrder ? <span>{tr('balancers.positionShort', { position: row.sortOrder })}</span> : null}
+                                        {row.observatory?.interval ? <span className="pf-machine">{row.observatory.interval}</span> : null}
                                     </div>
+                                    {Array.isArray(row.problems) && row.problems.length > 0 && (
+                                        <div className="pf-error-text" role="status" aria-label={tr('balancers.problemsTitle')}>
+                                            {row.problems.join(' · ')}
+                                        </div>
+                                    )}
                                     {leastLoad ? (
                                         <ul className="pf-weights" aria-label={tr('balancers.members')}>
                                             {memberShares(row).map(({ id, weight, share }) => (
@@ -303,6 +343,41 @@ export default function SubBalancersPanel({ serverId, canManage, inbounds }: Sub
                         );
                     } : undefined}
                 />
+                {(draft.strategy === 'leastPing' || draft.strategy === 'leastLoad') && (
+                    <details className="pf-disclosure" open={Boolean(draft.observatoryDestination || draft.observatoryInterval || draft.observatorySampling)}>
+                        <summary>{tr('balancers.observatorySection')}</summary>
+                        <div className="pf-form-grid">
+                            <PanelField id="pf-balancer-obs-dest" label={tr('balancers.observatoryDestination')} hint={tr('balancers.observatoryDestinationHint')}>
+                                <input
+                                    id="pf-balancer-obs-dest"
+                                    className="form-input pf-machine"
+                                    value={draft.observatoryDestination || ''}
+                                    placeholder="https://www.gstatic.com/generate_204"
+                                    onChange={(e) => update('observatoryDestination', e.target.value)}
+                                />
+                            </PanelField>
+                            <PanelField id="pf-balancer-obs-interval" label={tr('balancers.observatoryInterval')} hint={tr('balancers.observatoryIntervalHint')}>
+                                <input
+                                    id="pf-balancer-obs-interval"
+                                    className="form-input pf-machine"
+                                    value={draft.observatoryInterval || ''}
+                                    placeholder="2m"
+                                    onChange={(e) => update('observatoryInterval', e.target.value)}
+                                />
+                            </PanelField>
+                            <PanelField id="pf-balancer-obs-sampling" label={tr('balancers.observatorySampling')} hint={tr('balancers.observatorySamplingHint')}>
+                                <input
+                                    id="pf-balancer-obs-sampling"
+                                    className="form-input"
+                                    inputMode="numeric"
+                                    value={draft.observatorySampling || ''}
+                                    placeholder="3"
+                                    onChange={(e) => update('observatorySampling', e.target.value.replace(/[^\d]/g, ''))}
+                                />
+                            </PanelField>
+                        </div>
+                    </details>
+                )}
                 <PanelToggle id="pf-balancer-enabled" label={tr('balancers.enabled')} checked={draft.enabled} onChange={(value) => update('enabled', value)} />
             </PanelFormModal>
         </PanelFeatureFrame>

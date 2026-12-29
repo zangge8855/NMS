@@ -60,6 +60,20 @@ describe('panel feature helpers', () => {
         const random = buildBalancerForm({ ...draft, strategy: 'random', sortOrder: '' });
         expect(random).not.toHaveProperty('memberWeights');
         expect(random).not.toHaveProperty('sortOrder');
+
+        const withObs = buildBalancerForm({
+            ...draft,
+            strategy: 'leastPing',
+            observatoryDestination: 'https://www.gstatic.com/generate_204',
+            observatoryInterval: '2m',
+            observatorySampling: '5',
+        });
+        expect(JSON.parse(String(withObs.observatory))).toEqual({
+            destination: 'https://www.gstatic.com/generate_204',
+            interval: '2m',
+            sampling: 5,
+        });
+        expect(buildBalancerForm({ ...draft, strategy: 'random', observatoryInterval: '2m' })).not.toHaveProperty('observatory');
     });
 
     it('scales member shares so the favoured inbound has the longest bar', () => {
@@ -134,6 +148,10 @@ describe('panel feature helpers', () => {
             path: '/ws',
             alpn: 'h2, http/1.1',
             fingerprint: 'chrome',
+            pinnedPeerCertSha256: 'AA:BB\nCC:DD',
+            verifyPeerCertByName: 'cert.example.com',
+            echConfigList: 'QUFB',
+            keepSniBlank: true,
             allowInsecure: false,
             tags: 'CDN, EU',
         }, original);
@@ -148,6 +166,10 @@ describe('panel feature helpers', () => {
             isHidden: true,
             sni: 'sni.example.com',
             alpn: ['h2', 'http/1.1'],
+            pinnedPeerCertSha256: ['AA:BB', 'CC:DD'],
+            verifyPeerCertByName: 'cert.example.com',
+            echConfigList: 'QUFB',
+            keepSniBlank: true,
             tags: ['CDN', 'EU'],
         });
     });

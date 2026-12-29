@@ -1,5 +1,6 @@
 import React from 'react';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../../test/render';
 import DownloadsCenter from './DownloadsCenter';
 
@@ -19,5 +20,21 @@ describe('DownloadsCenter', () => {
         expect(screen.queryByText('通用链接')).not.toBeInTheDocument();
         expect(screen.queryByRole('link', { name: '导入到 Shadowrocket' })).not.toBeInTheDocument();
         expect(screen.queryByText('订阅地址与导入')).not.toBeInTheDocument();
+    });
+
+    it('filters client cards by platform tab and resets cleanly', async () => {
+        const user = userEvent.setup();
+        const { container } = renderWithRouter(<DownloadsCenter />);
+
+        expect(container.querySelectorAll('.subscription-device-card')).toHaveLength(6);
+
+        const macTab = screen.getByRole('button', { name: 'macOS' });
+        await user.click(macTab);
+        expect(macTab).toHaveAttribute('aria-pressed', 'true');
+        expect(container.querySelectorAll('.subscription-device-card')).toHaveLength(1);
+        expect(screen.queryByRole('link', { name: 'Shadowrocket' })).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: '清除筛选' }));
+        expect(container.querySelectorAll('.subscription-device-card')).toHaveLength(6);
     });
 });

@@ -77,9 +77,24 @@ describe('capabilities payload alignment', () => {
         assert.equal(tools.xrayLogs, undefined);
         assert.equal(tools.tlsProfiles.available, true);
         assert.equal(tools.endpoints.available, false);
+        assert.equal(tools.routeRules.available, true);
+        assert.equal(tools.dnsServers.available, true);
+        assert.equal(tools.dnsRules.available, true);
         assert.equal(tools.coreControl.available, null);
         assert.equal(calls.some(([, url]) => url === '/panel/api/server/restartXrayService'), false);
         assert.equal(calls.some(([, url]) => url.startsWith('/panel/api/xray')), false);
+    });
+
+    it('includes 3x-ui v3.12–v3.13 capabilities in probe results', async () => {
+        const tools = await detectToolCapabilities(async () => ({ data: { success: true } }));
+
+        assert.equal(tools.realityWatch.available, true);
+        assert.equal(tools.openvpnStatus.available, true);
+        assert.equal(tools.remoteCertHash.available, null);
+        assert.equal(tools.scanRealityTarget.available, null);
+        assert.equal(tools.sharedNodeRouting.available, null);
+        assert.equal(tools.hwidBlock.available, null);
+        assert.equal(tools.clientUsageHistory.available, null);
     });
 
     it('marks custom geo resources as removed in latest 3x-ui without probing old routes', async () => {
