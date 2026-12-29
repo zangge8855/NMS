@@ -63,6 +63,9 @@ import {
     getSecurityBootstrapStatus,
 } from '../lib/securityBootstrap.js';
 import { canTrustForwardedHeaders } from '../lib/requestIp.js';
+import lifecycleStateStore from '../store/lifecycleStateStore.js';
+import userLifecycleService from '../lib/userLifecycleService.js';
+import inboundPortProbeService from '../lib/inboundPortProbeService.js';
 
 const router = Router();
 const backupUpload = multer({
@@ -1595,6 +1598,76 @@ router.post('/db/switch', adminOnly, async (req, res) => {
             current: nextModes,
             hydration,
         },
+    });
+});
+
+// ── Automation: Lifecycle & Failover Control ─────────────────
+
+router.get('/automation/status', operatorOrAbove, (_req, res) => {
+    return res.json({
+        success: true,
+        obj: {
+            lifecycle: userLifecycleService.getStatus(),
+            failover: inboundPortProbeService.getStatus(),
+        },
+    });
+});
+
+router.post('/automation/lifecycle/preview', operatorOrAbove, async (_req, res, next) => {
+    try {
+        const preview = await userLifecycleService.preview();
+        return res.json({
+            success: true,
+            obj: preview,
+        });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+router.post('/automation/lifecycle/run', adminOnly, async (req, res, next) => {
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const dryRun = body.dryRun === true;
+        const replayPendingOnly = body.replayPendingOnly === true;
+        const actor = (req as any).user?.username || (req as any).user?.role || 'admin';
+        const result = await userLifecycleService.run({
+            dryRun,
+            replayPendingOnly,
+            trigger: 'manual',
+            actor,
+        });
+        return res.json({
+            success: true,
+            msg: dryRun
+                ? pickRequestText(req, '已完成干跑预览（未修改任何节点）', 'Dry-run preview completed (no node changes applied)')
+                : pickRequestText(req, '生命周期自动化执行完成', 'Lifecycle automation run completed'),
+            obj: result,
+        });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+router.post('/automation/pending/:actionId/dismiss', adminOnly, (req, res) => {
+    const actionId = String(req.params.actionId || '').trim();
+    if (!actionId) {
+        return res.status(400).json({
+            success: false,
+            msg: pickRequestText(req, '缺少待补偿任务 ID', 'Missing pending action ID'),
+        });
+    }
+    const removed = lifecycleStateStore.removePendingAction(actionId);
+    if (!removed) {
+        return res.status(404).json({
+            success: false,
+            msg: pickRequestText(req, '待补偿任务不存在或已处理', 'Pending action not found or already resolved'),
+        });
+    }
+    appendSecurityAudit('lifecycle_pending_dismissed', req, { actionId });
+    return res.json({
+        success: true,
+        msg: pickRequestText(req, '已忽略该待补偿任务', 'Pending action dismissed'),
     });
 });
 

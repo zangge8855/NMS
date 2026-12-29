@@ -73,6 +73,9 @@ function sanitizePolicy(input: any = {}, fallbackInheritGroup: boolean = false):
             'limitIp',
             'trafficLimitBytes',
             'trafficResetCycle',
+            'trafficResetAnchor',
+            'trafficResetAnchorAt',
+            'subscriptionRuleTemplateId',
             'ipLimitPolicy',
             'speedLimitUp',
             'speedLimitDown',
@@ -100,6 +103,7 @@ function sanitizePolicy(input: any = {}, fallbackInheritGroup: boolean = false):
         && input.inheritGroup !== undefined
     );
 
+    const rawAnchor = String(input.trafficResetAnchor || '').trim().toLowerCase();
     return {
         allowedServerIds: serverScopeMode === 'selected' ? selectedServerIds : [],
         blockedServerIds,
@@ -116,6 +120,9 @@ function sanitizePolicy(input: any = {}, fallbackInheritGroup: boolean = false):
         trafficResetCycle: TRAFFIC_RESET_CYCLES.has(String(input.trafficResetCycle || '').trim().toLowerCase())
             ? String(input.trafficResetCycle).trim().toLowerCase()
             : 'none',
+        trafficResetAnchor: rawAnchor === 'rolling' ? 'rolling' : 'calendar',
+        trafficResetAnchorAt: normalizeNonNegativeInt(input.trafficResetAnchorAt, 0),
+        subscriptionRuleTemplateId: String(input.subscriptionRuleTemplateId || '').trim().slice(0, 64),
         ipLimitPolicy: IP_LIMIT_POLICIES.has(String(input.ipLimitPolicy || '').trim().toLowerCase())
             ? String(input.ipLimitPolicy).trim().toLowerCase()
             : 'first-wins',
@@ -188,6 +195,9 @@ class UserPolicyStore {
                 speedLimitUp: 0,
                 speedLimitDown: 0,
                 trafficResetCycle: 'none',
+                trafficResetAnchor: 'calendar',
+                trafficResetAnchorAt: 0,
+                subscriptionRuleTemplateId: '',
                 ipLimitPolicy: 'first-wins',
                 tgId: 0,
                 group: '',

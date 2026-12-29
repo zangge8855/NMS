@@ -47,6 +47,8 @@ import { startServerPanelSnapshotWarmLoop, stopServerPanelSnapshotWarmLoop } fro
 import { startClusterStatusWarmLoop, stopClusterStatusWarmLoop } from './lib/serverStatusService.js';
 import telegramAlertService from './lib/telegramAlertService.js';
 import subscriptionExpiryNotifier from './lib/subscriptionExpiryNotifier.js';
+import userLifecycleService from './lib/userLifecycleService.js';
+import inboundPortProbeService from './lib/inboundPortProbeService.js';
 import { getAcmeHttpChallengeResponse } from './services/acmeService.js';
 import { startTrafficStatsWarmLoop, stopTrafficStatsWarmLoop } from './store/trafficStatsStore.js';
 import { pathToFileURL } from 'url';
@@ -299,6 +301,8 @@ function setupGracefulShutdown(httpServer: HttpServer) {
         console.log(`\n  ⏳ Received ${signal}, shutting down gracefully...`);
 
         serverHealthMonitor.stop();
+        userLifecycleService.stop();
+        inboundPortProbeService.stop();
         stopClusterStatusWarmLoop();
         stopServerPanelSnapshotWarmLoop();
         stopTrafficStatsWarmLoop();
@@ -346,6 +350,7 @@ function setupGracefulShutdown(httpServer: HttpServer) {
 }
 
 const app = createApp();
+let lifecycleRecoveryHookRegistered = false;
 
 export function createHttpServer(options: { app?: Express; enableWebSocket?: boolean } = {}) {
     const serverApp = options.app || app;
@@ -398,6 +403,14 @@ export async function startServer(options: { port?: number | string; host?: stri
         app: options.app || app,
         enableWebSocket: options.enableWebSocket,
     });
+    if (!lifecycleRecoveryHookRegistered) {
+        lifecycleRecoveryHookRegistered = true;
+        serverHealthMonitor.onServerRecovered(({ serverId }) => {
+            void userLifecycleService.replayPendingForServer(serverId).catch((err: any) => {
+                console.error('[UserLifecycleService] recovery replay failed:', err?.message || err);
+            });
+        });
+    }
     serverHealthMonitor.start();
     startClusterStatusWarmLoop({
         intervalMs: config.performance?.clusterStatusIntervalMs,
@@ -408,6 +421,8 @@ export async function startServer(options: { port?: number | string; host?: stri
     startTrafficStatsWarmLoop();
     telegramAlertService.start();
     subscriptionExpiryNotifier.start();
+    userLifecycleService.start();
+    inboundPortProbeService.start();
 
     const listenOnHost = (targetHost: string) => new Promise<void>((resolvePromise, rejectPromise) => {
         httpServer.once('error', rejectPromise);

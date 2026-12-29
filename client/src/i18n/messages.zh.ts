@@ -950,6 +950,10 @@ const zhCNMessages = {
         tabPolicy: '策略与审计',
         tabDb: '数据与备份',
         tabNotify: '通知与告警',
+        tabAutomation: '自动化与巡检',
+        automationTab: '自动化与巡检',
+        automationSubtitle: '用户生命周期配额重置、到期/超额自动停用与订阅入站端口容灾',
+        automationSummary: '支持安全冷启动干跑预览、离线节点自动补偿与全局熔断保护。',
         saveDock: {
           saving: '正在保存设置',
           loading: '正在加载配置',

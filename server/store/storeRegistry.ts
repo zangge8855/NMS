@@ -10,6 +10,8 @@ import userGroupStore from './userGroupStore.js';
 import clientEntitlementOverrideStore from './clientEntitlementOverrideStore.js';
 import inviteCodeStore from './inviteCodeStore.js';
 import certificateStore from './certificateStore.js';
+import lifecycleStateStore from './lifecycleStateStore.js';
+import subscriptionRuleTemplateStore from './subscriptionRuleTemplateStore.js';
 import { isDbReady } from '../db/client.js';
 import { isSqliteReady, sqliteReadSnapshot } from '../db/sqliteClient.js';
 import { loadStoreSnapshot, writeStoreSnapshotNow } from './dbMirror.js';
@@ -95,6 +97,8 @@ const STORE_REGISTRY: StoreRegistryEntry[] = [
     { key: 'user_groups', store: userGroupStore },
     { key: 'client_entitlement_overrides', store: clientEntitlementOverrideStore },
     { key: 'certificates', store: certificateStore },
+    { key: 'lifecycle_state', store: lifecycleStateStore },
+    { key: 'subscription_rule_templates', store: subscriptionRuleTemplateStore },
 ];
 
 function resolveKeys(inputKeys: any = []): StoreRegistryEntry[] {

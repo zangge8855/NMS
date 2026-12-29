@@ -77,6 +77,22 @@ const ALLOWED_KEYS: Record<string, Set<string>> = {
     geofiles: new Set([
         'customSources',
     ]),
+    automation: new Set([
+        'lifecycleEnabled',
+        'lifecycleDryRunOnly',
+        'lifecycleIntervalMinutes',
+        'lifecycleTimezone',
+        'enableTrafficReset',
+        'enableExpiryDisable',
+        'enableQuotaDisable',
+        'enableAutoRestore',
+        'failoverEnabled',
+        'failoverProbeIntervalSeconds',
+        'failoverProbeTimeoutMs',
+        'failoverFailureThreshold',
+        'failoverCircuitBreakerRatio',
+        'failoverHideMaintenanceNodes',
+    ]),
 };
 
 const GEO_PROVIDERS = new Set<string>(['ip_api', 'ipip_myip']);
@@ -615,6 +631,22 @@ export class SystemSettingsStore {
                     certExpiring: true,
                 },
             },
+            automation: {
+                lifecycleEnabled: true,
+                lifecycleDryRunOnly: true,
+                lifecycleIntervalMinutes: 15,
+                lifecycleTimezone: 'Asia/Shanghai',
+                enableTrafficReset: true,
+                enableExpiryDisable: true,
+                enableQuotaDisable: true,
+                enableAutoRestore: true,
+                failoverEnabled: true,
+                failoverProbeIntervalSeconds: 120,
+                failoverProbeTimeoutMs: 3000,
+                failoverFailureThreshold: 2,
+                failoverCircuitBreakerRatio: 0.7,
+                failoverHideMaintenanceNodes: true,
+            },
             serverOrder: [],
             inboundOrder: {},
             inboundRemarks: {},
@@ -790,6 +822,7 @@ export class SystemSettingsStore {
         const telegramFallback = mergeSection(defaults.telegram, fallbackRoot.telegram);
         const webhookFallback = mergeSection(defaults.webhook, fallbackRoot.webhook);
         const geofilesFallback = mergeSection(defaults.geofiles, fallbackRoot.geofiles);
+        const automationFallback = mergeSection(defaults.automation, fallbackRoot.automation);
         const serverOrderFallback = normalizeIdList(fallbackRoot.serverOrder);
         const inboundOrderFallback = normalizeInboundOrderMap(fallbackRoot.inboundOrder);
         const inboundRemarksFallback = normalizeInboundRemarksMap(fallbackRoot.inboundRemarks);
@@ -806,6 +839,7 @@ export class SystemSettingsStore {
         const telegramInput = mergeSection(defaults.telegram, input.telegram);
         const webhookInput = mergeSection(defaults.webhook, input.webhook);
         const geofilesInput = mergeSection(defaults.geofiles, input.geofiles);
+        const automationInput = mergeSection(defaults.automation, input.automation);
         const serverOrderInput = normalizeIdList(input.serverOrder);
         const inboundOrderInput = normalizeInboundOrderMap(input.inboundOrder);
         const inboundRemarksInput = normalizeInboundRemarksMap(input.inboundRemarks);
@@ -832,12 +866,47 @@ export class SystemSettingsStore {
             telegram: this._normalizeTelegram(telegramInput, telegramFallback),
             webhook: this._normalizeWebhook(webhookInput, webhookFallback),
             geofiles: this._normalizeGeofiles(geofilesInput, geofilesFallback),
+            automation: this._normalizeAutomation(automationInput, automationFallback),
             serverOrder: hasServerOrder ? serverOrderInput : (serverOrderInput.length > 0 ? serverOrderInput : serverOrderFallback),
             inboundOrder: hasInboundOrder ? inboundOrderInput : (Object.keys(inboundOrderInput).length > 0 ? inboundOrderInput : inboundOrderFallback),
             inboundRemarks: hasInboundRemarks ? inboundRemarksInput : (Object.keys(inboundRemarksInput).length > 0 ? inboundRemarksInput : inboundRemarksFallback),
             hiddenInbounds: hasHiddenInbounds ? hiddenInboundsInput : (Object.keys(hiddenInboundsInput).length > 0 ? hiddenInboundsInput : hiddenInboundsFallback),
             userOrder: hasUserOrder ? userOrderInput : (userOrderInput.length > 0 ? userOrderInput : userOrderFallback),
             updatedAt: String(input.updatedAt || '').trim() || new Date().toISOString(),
+        };
+    }
+
+    _normalizeAutomation(input: any = {}, fallback: any = {}): any {
+        const rawTz = String(input?.lifecycleTimezone || '').trim();
+        let lifecycleTimezone = String(fallback?.lifecycleTimezone || 'Asia/Shanghai').trim() || 'Asia/Shanghai';
+        if (rawTz) {
+            try {
+                Intl.DateTimeFormat('en-US', { timeZone: rawTz });
+                lifecycleTimezone = rawTz;
+            } catch {
+                // Keep fallback timezone when invalid IANA identifier is supplied
+            }
+        }
+        const rawRatio = Number(input?.failoverCircuitBreakerRatio);
+        const fallbackRatio = Number(fallback?.failoverCircuitBreakerRatio);
+        const resolvedRatio = Number.isFinite(rawRatio)
+            ? Math.max(0.3, Math.min(1, rawRatio))
+            : (Number.isFinite(fallbackRatio) ? Math.max(0.3, Math.min(1, fallbackRatio)) : 0.7);
+        return {
+            lifecycleEnabled: normalizeBoolean(input?.lifecycleEnabled, fallback?.lifecycleEnabled !== false),
+            lifecycleDryRunOnly: normalizeBoolean(input?.lifecycleDryRunOnly, fallback?.lifecycleDryRunOnly !== false),
+            lifecycleIntervalMinutes: normalizeInt(input?.lifecycleIntervalMinutes, fallback?.lifecycleIntervalMinutes ?? 15, { min: 1, max: 1440 }),
+            lifecycleTimezone,
+            enableTrafficReset: normalizeBoolean(input?.enableTrafficReset, fallback?.enableTrafficReset !== false),
+            enableExpiryDisable: normalizeBoolean(input?.enableExpiryDisable, fallback?.enableExpiryDisable !== false),
+            enableQuotaDisable: normalizeBoolean(input?.enableQuotaDisable, fallback?.enableQuotaDisable !== false),
+            enableAutoRestore: normalizeBoolean(input?.enableAutoRestore, fallback?.enableAutoRestore !== false),
+            failoverEnabled: normalizeBoolean(input?.failoverEnabled, fallback?.failoverEnabled !== false),
+            failoverProbeIntervalSeconds: normalizeInt(input?.failoverProbeIntervalSeconds, fallback?.failoverProbeIntervalSeconds ?? 120, { min: 15, max: 3600 }),
+            failoverProbeTimeoutMs: normalizeInt(input?.failoverProbeTimeoutMs, fallback?.failoverProbeTimeoutMs ?? 3000, { min: 500, max: 15000 }),
+            failoverFailureThreshold: normalizeInt(input?.failoverFailureThreshold, fallback?.failoverFailureThreshold ?? 2, { min: 1, max: 10 }),
+            failoverCircuitBreakerRatio: Number(resolvedRatio.toFixed(2)),
+            failoverHideMaintenanceNodes: normalizeBoolean(input?.failoverHideMaintenanceNodes, fallback?.failoverHideMaintenanceNodes !== false),
         };
     }
 
@@ -900,6 +969,10 @@ export class SystemSettingsStore {
 
     getSettings(): any {
         return this.getAll();
+    }
+
+    getAutomation(): any {
+        return { ...(this.settings?.automation || this._defaults().automation) };
     }
 
     getSecurity(): any {
@@ -1361,6 +1434,7 @@ export class SystemSettingsStore {
             telegram: mergeSection(this.settings.telegram, sanitizedPatch.telegram),
             webhook: mergeSection(this.settings.webhook, sanitizedPatch.webhook),
             geofiles: mergeSection(this.settings.geofiles, sanitizedPatch.geofiles),
+            automation: mergeSection(this.settings.automation, sanitizedPatch.automation),
             serverOrder: this.settings.serverOrder,
             inboundOrder: this.settings.inboundOrder,
             inboundRemarks: this.settings.inboundRemarks,

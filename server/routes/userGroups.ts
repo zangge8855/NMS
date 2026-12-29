@@ -54,6 +54,9 @@ function normalizeGroupPayload(body: any = {}) {
         speedLimitUp: parseNonNegativeInt(body?.speedLimitUp, 'speedLimitUp'),
         speedLimitDown: parseNonNegativeInt(body?.speedLimitDown, 'speedLimitDown'),
         trafficResetCycle: String(body?.trafficResetCycle || 'none').trim().toLowerCase(),
+        trafficResetAnchor: String(body?.trafficResetAnchor || 'calendar').trim().toLowerCase(),
+        trafficResetAnchorAt: parseNonNegativeInt(body?.trafficResetAnchorAt, 'trafficResetAnchorAt'),
+        subscriptionRuleTemplateId: String(body?.subscriptionRuleTemplateId || '').trim().slice(0, 64),
         ipLimitPolicy: String(body?.ipLimitPolicy || 'first-wins').trim().toLowerCase(),
     };
     if (Object.prototype.hasOwnProperty.call(body || {}, 'memberUserIds')) {

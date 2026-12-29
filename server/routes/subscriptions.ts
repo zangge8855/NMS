@@ -27,7 +27,17 @@ import { isSuiPanelContext } from '../lib/clientProtocols.js';
 import { isSuiPanelServer } from '../lib/panelType.js';
 import { parseInboundClients } from '../lib/panelApiCompat.js';
 import { getServerPanelSnapshot, getServerPanelSnapshots } from '../lib/serverPanelSnapshotService.js';
-import { getCachedClusterStatusSnapshot, UNREACHABLE } from '../lib/serverStatusService.js';
+import { getCachedClusterStatusSnapshot, MAINTENANCE, UNREACHABLE } from '../lib/serverStatusService.js';
+import inboundPortProbeService from '../lib/inboundPortProbeService.js';
+import subscriptionRuleTemplateStore, {
+    normalizeCustomTemplate,
+    type SubscriptionRuleTemplate,
+} from '../store/subscriptionRuleTemplateStore.js';
+import {
+    applyRuleTemplateToMihomoConfig,
+    applyRuleTemplateToSingboxConfig,
+    applyRuleTemplateToSurgeConfig,
+} from '../lib/subscriptionRuleCompiler.js';
 import { canAccessSubscriptionEmail } from '../lib/subscriptionAccess.js';
 import { resolveClientIpDetails } from '../lib/requestIp.js';
 import { normalizeBoolean, parseJsonObjectLike } from '../lib/normalize.js';
@@ -1279,6 +1289,7 @@ async function collectByServer(serverMeta, normalizedEmail, mode, options: any =
         filteredByPolicy: 0,
         nativeLinks: 0,
         reconstructedLinks: 0,
+        filteredByFailover: 0,
         usedTrafficBytes: 0,
         trafficLimitBytes: 0,
         remainingTrafficBytes: 0,
@@ -1372,6 +1383,14 @@ async function collectByServer(serverMeta, normalizedEmail, mode, options: any =
                 || systemSettingsStore.isInboundHidden(serverMeta.id, inbound?.id)
             ) {
                 hasExcludedInbound = true;
+                continue;
+            }
+            if (
+                options.excludedInboundKeys instanceof Set
+                && options.excludedInboundKeys.has(`${serverMeta.id}:${inbound?.id}`)
+            ) {
+                hasExcludedInbound = true;
+                perServer.filteredByFailover = Number(perServer.filteredByFailover || 0) + 1;
                 continue;
             }
             if (inbound?.enable === false) continue;
@@ -1615,7 +1634,8 @@ async function buildMergedLinksByEmail(email, options: any = {}) {
     const mode = normalizeMode(options.mode);
     const requestedServerId = normalizeServerId(options.serverId);
     const bypassCache = options.bypassCache === true;
-    const cacheKey = `${normalizedEmail}:${mode}:${requestedServerId || 'all'}`;
+    const applyFailover = options.applyFailover !== false;
+    const cacheKey = `${normalizedEmail}:${mode}:${requestedServerId || 'all'}:${applyFailover ? 'fo1' : 'fo0'}`;
 
     if (normalizedEmail && !bypassCache) {
         const cached = getMergedLinksCacheEntry(cacheKey);
@@ -1643,7 +1663,7 @@ async function buildMergedLinksByEmail(email, options: any = {}) {
     return work;
 }
 
-async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerId, _options: any = {}) {
+async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerId, options: any = {}) {
     const nowTs = Date.now();
     const policy = resolveEffectivePolicyForEmail(normalizedEmail);
     const policyAllowedServerIds = Array.isArray(policy.allowedServerIds) ? policy.allowedServerIds : [];
@@ -1681,15 +1701,51 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
     const warnings = [];
     const perServer = [];
 
+    const applyFailover = options.applyFailover !== false;
+    const automationCfg = typeof systemSettingsStore.getAutomation === 'function'
+        ? systemSettingsStore.getAutomation()
+        : {};
+    const hideMaintenance = applyFailover && automationCfg.failoverHideMaintenanceNodes !== false;
+    const excludedInboundKeys = applyFailover ? inboundPortProbeService.getExcludedInboundKeys() : new Set<string>();
+
     const clusterStatus = getCachedClusterStatusSnapshot()?.items || [];
+    const statusByServerId = new Map<string, any>();
+    clusterStatus.forEach((item: any) => {
+        if (item?.serverId) statusByServerId.set(String(item.serverId), item);
+    });
     const unreachableServerIds = new Set(
-        clusterStatus.filter(item => item.health === UNREACHABLE).map(item => item.serverId)
+        clusterStatus
+            .filter((item: any) => item.health === UNREACHABLE || item.reasonCode === 'auth_failed')
+            .map((item: any) => item.serverId)
+    );
+    const maintenanceServerIds = new Set(
+        clusterStatus
+            .filter((item: any) => item.health === MAINTENANCE)
+            .map((item: any) => item.serverId)
     );
 
     const allServers = serverStore.getAll();
+    allServers.forEach((srv: any) => {
+        const h = String(srv?.health || '').trim().toLowerCase();
+        if (h === MAINTENANCE) maintenanceServerIds.add(srv.id);
+        if (h === UNREACHABLE) unreachableServerIds.add(srv.id);
+    });
+
+    let excludedByHealth = 0;
+    let excludedByMaintenance = 0;
     const scopedServers = requestedServerId
         ? allServers.filter((item) => item.id === requestedServerId)
-        : allServers.filter((item) => !unreachableServerIds.has(item.id));
+        : allServers.filter((item) => {
+            if (unreachableServerIds.has(item.id)) {
+                excludedByHealth += 1;
+                return false;
+            }
+            if (hideMaintenance && maintenanceServerIds.has(item.id)) {
+                excludedByMaintenance += 1;
+                return false;
+            }
+            return true;
+        });
     const servers = sortServersForSubscription(scopedServers);
     const serverNotFound = requestedServerId && servers.length === 0;
     const requestedBlockedByPolicy = requestedServerId
@@ -1698,6 +1754,16 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
             || (policyServerScopeMode === 'selected' && !policyAllowedServerIds.includes(requestedServerId))
             || policyBlockedServerIds.includes(requestedServerId)
         );
+
+    const emptyAvailability = {
+        totalNodes: allServers.length,
+        availableNodes: Math.max(0, allServers.length - excludedByHealth - excludedByMaintenance),
+        excludedByMaintenance,
+        excludedByHealth,
+        excludedByPortProbe: 0,
+        circuitBreakerOpen: inboundPortProbeService.circuitBreakerOpen,
+        applyFailover,
+    };
 
     if (serverNotFound) {
         return {
@@ -1716,6 +1782,7 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
             subscriptionActive: false,
             inactiveReason: 'server-not-found',
             policy,
+            availability: emptyAvailability,
         };
     }
     if (requestedBlockedByPolicy) {
@@ -1735,6 +1802,7 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
             subscriptionActive: false,
             inactiveReason: 'blocked-by-policy',
             policy,
+            availability: emptyAvailability,
         };
     }
 
@@ -1748,6 +1816,7 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
             nowTs,
             policy,
             extraClients,
+            excludedInboundKeys,
         }))
     );
 
@@ -1765,6 +1834,7 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
     const filteredExpired = perServer.reduce((sum, item) => sum + Number(item.filteredExpired || 0), 0);
     const filteredDisabled = perServer.reduce((sum, item) => sum + Number(item.filteredDisabled || 0), 0);
     const filteredByPolicy = perServer.reduce((sum, item) => sum + Number(item.filteredByPolicy || 0), 0);
+    const filteredByFailover = perServer.reduce((sum, item) => sum + Number(item.filteredByFailover || 0), 0);
     const uploadTrafficBytes = perServer.reduce((sum, item) => sum + Number(item.uploadTrafficBytes || 0), 0);
     const downloadTrafficBytes = perServer.reduce((sum, item) => sum + Number(item.downloadTrafficBytes || 0), 0);
     const usedTrafficBytes = perServer.reduce((sum, item) => sum + Number(item.usedTrafficBytes || 0), 0);
@@ -1795,6 +1865,16 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
         else inactiveReason = 'no-links-found';
     }
 
+    const availability = {
+        totalNodes: allServers.length,
+        availableNodes: Math.max(0, allServers.length - excludedByHealth - excludedByMaintenance),
+        excludedByMaintenance,
+        excludedByHealth,
+        excludedByPortProbe: filteredByFailover,
+        circuitBreakerOpen: inboundPortProbeService.circuitBreakerOpen,
+        applyFailover,
+    };
+
     return {
         links: Array.from(links),
         skipped,
@@ -1817,6 +1897,7 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
         subscriptionActive: totalLinks > 0,
         inactiveReason,
         policy,
+        availability,
     };
 }
 
@@ -3058,9 +3139,21 @@ function hasMihomoCompatibleLinks(links: any[] = []) {
     return !!buildMihomoConfigObject(links);
 }
 
-function buildMihomoConfigFromLinks(links: any[] = [], subscriptionUrl = "", routingPolicy = "rules") {
-    const config = buildMihomoConfigObject(links, routingPolicy);
+function buildMihomoConfigFromLinks(
+    links: any[] = [],
+    subscriptionUrl = '',
+    routingPolicy = 'rules',
+    ruleTemplate: SubscriptionRuleTemplate | null = null
+) {
+    const effectivePolicy = ruleTemplate
+        ? (ruleTemplate.basePreset === 'global' ? 'global' : (ruleTemplate.basePreset === 'direct-nodes' ? 'auto' : 'rules'))
+        : routingPolicy;
+    let config: any = buildMihomoConfigObject(links, effectivePolicy);
     if (!config) return '';
+    if (ruleTemplate) {
+        const proxyNames = Array.isArray(config.proxies) ? config.proxies.map((p: any) => String(p?.name || '')).filter(Boolean) : [];
+        config = applyRuleTemplateToMihomoConfig(config, ruleTemplate, proxyNames);
+    }
     const lines = [];
     const managedUrl = String(subscriptionUrl || '').trim();
     if (managedUrl) {
@@ -3234,9 +3327,21 @@ function buildSurgeConfigObject(links: any[] = [], routingPolicy = "rules") {
     };
 }
 
-function buildSurgeConfigFromLinks(links: any[] = [], subscriptionUrl = '', routingPolicy = 'rules') {
-    const config = buildSurgeConfigObject(links, routingPolicy);
+function buildSurgeConfigFromLinks(
+    links: any[] = [],
+    subscriptionUrl = '',
+    routingPolicy = 'rules',
+    ruleTemplate: SubscriptionRuleTemplate | null = null
+) {
+    const effectivePolicy = ruleTemplate
+        ? (ruleTemplate.basePreset === 'global' ? 'global' : (ruleTemplate.basePreset === 'direct-nodes' ? 'auto' : 'rules'))
+        : routingPolicy;
+    let config: any = buildSurgeConfigObject(links, effectivePolicy);
     if (!config) return '';
+    if (ruleTemplate) {
+        const proxyNames = Array.isArray(config.proxies) ? config.proxies.map((p: any) => String(p?.name || '')).filter(Boolean) : [];
+        config = applyRuleTemplateToSurgeConfig(config, ruleTemplate, proxyNames);
+    }
 
     const lines = [];
     const managedUrl = String(subscriptionUrl || '').trim();
@@ -4067,8 +4172,27 @@ function buildSingboxConfigObject(links: any[] = [], options: any = {}) {
 }
 
 function buildSingboxConfigFromLinks(links: any[] = [], options: any = {}) {
-    const config = buildSingboxConfigObject(links, options);
+    const ruleTemplate: SubscriptionRuleTemplate | null = options?.ruleTemplate || null;
+    const effectiveOptions = ruleTemplate
+        ? {
+            ...options,
+            routingPolicy: ruleTemplate.basePreset === 'global'
+                ? 'global'
+                : (ruleTemplate.basePreset === 'direct-nodes' ? 'auto' : 'rules'),
+        }
+        : options;
+    let config: any = buildSingboxConfigObject(links, effectiveOptions);
     if (!config) return '';
+    if (ruleTemplate) {
+        const configVersion = resolveSingboxConfigVersion(effectiveOptions?.version, effectiveOptions?.userAgent);
+        const builtinTypes = new Set(['direct', 'block', 'dns', 'selector', 'urltest']);
+        const proxyTags = Array.isArray(config.outbounds)
+            ? config.outbounds
+                .filter((o: any) => o?.tag && !builtinTypes.has(String(o?.type || '').toLowerCase()))
+                .map((o: any) => String(o.tag))
+            : [];
+        config = applyRuleTemplateToSingboxConfig(config, ruleTemplate, proxyTags, configVersion);
+    }
     return `${JSON.stringify(config, null, 2)}\n`;
 }
 
@@ -4661,9 +4785,17 @@ async function handlePublicTokenRequest(req, res, emailFromPath = '') {
     const resolvedSingboxVersion = format === 'singbox'
         ? resolveSingboxConfigVersion(resolveSingboxBuildOptions(req).version, rawUserAgent)
         : '';
+    const effectivePolicyForTemplate = resolveEffectivePolicyForEmail(email);
+    const requestedTemplateId = String(req.query.template || '').trim();
+    const ruleTemplate = subscriptionRuleTemplateStore.resolveTemplate({
+        requestedTemplateId,
+        legacyPolicy: String(req.query.policy || '').trim(),
+        userPolicyTemplateId: effectivePolicyForTemplate?.subscriptionRuleTemplateId || '',
+        isEndUser: true,
+    });
     const publicBase = resolvePublicBase(req);
     const profileTitle = sanitizeProfileTitleHeader(email || 'NMS');
-    const cacheKey = `${email}:${tokenId}:${format}:${mode}:${serverId || 'all'}:${routingPolicy}:${resolvedSingboxVersion}:${publicBase}:${ua}`;
+    const cacheKey = `${email}:${tokenId}:${format}:${mode}:${serverId || 'all'}:${routingPolicy}:${ruleTemplate.id}:${resolvedSingboxVersion}:${publicBase}:${ua}`;
     const cached = getPublicSubCacheEntry(cacheKey);
     if (cached) {
         subscriptionTokenStore.touchLastUsedByTokenId(tokenId);
@@ -4687,7 +4819,7 @@ async function handlePublicTokenRequest(req, res, emailFromPath = '') {
         downloadTrafficBytes,
         trafficLimitBytes,
         expiryTime,
-    } = await buildMergedLinksByEmail(email, { mode, serverId });
+    } = await buildMergedLinksByEmail(email, { mode, serverId, applyFailover: true });
     if (serverNotFound) {
         appendSubscriptionAccessAudit(req, {
             email,
@@ -4772,7 +4904,7 @@ async function handlePublicTokenRequest(req, res, emailFromPath = '') {
     }
     res.setHeader('Subscription-Userinfo', userInfo);
     if (format === 'clash') {
-        const yaml = buildMihomoConfigFromLinks(links, scopedUrls.subscriptionUrlClash, routingPolicy);
+        const yaml = buildMihomoConfigFromLinks(links, scopedUrls.subscriptionUrlClash, routingPolicy, ruleTemplate);
         if (!yaml) {
             return res.status(410).send('no clash-compatible links found');
         }
@@ -4788,7 +4920,10 @@ async function handlePublicTokenRequest(req, res, emailFromPath = '') {
         return res.send(yaml);
     }
     if (format === 'singbox') {
-        const profile = buildSingboxConfigFromLinks(links, resolveSingboxBuildOptions(req));
+        const profile = buildSingboxConfigFromLinks(links, {
+            ...resolveSingboxBuildOptions(req),
+            ruleTemplate,
+        });
         if (!profile) {
             return res.status(410).send('no sing-box-compatible links found');
         }
@@ -4804,7 +4939,7 @@ async function handlePublicTokenRequest(req, res, emailFromPath = '') {
         return res.send(profile);
     }
     if (format === 'surge') {
-        const profile = buildSurgeConfigFromLinks(links, scopedUrls.subscriptionUrlSurge, routingPolicy);
+        const profile = buildSurgeConfigFromLinks(links, scopedUrls.subscriptionUrlSurge, routingPolicy, ruleTemplate);
         if (!profile) {
             return res.status(410).send('no surge-compatible links found');
         }
@@ -4909,6 +5044,14 @@ router.get('/public/:email/:sig', async (req, res, next) => {
         }
 
         subscriptionTokenStore.migrateLegacySigToken(email, sig, { createdBy: 'legacy-signature' });
+        const effectivePolicyForTemplate = resolveEffectivePolicyForEmail(email);
+        const requestedTemplateId = String(req.query.template || '').trim();
+        const ruleTemplate = subscriptionRuleTemplateStore.resolveTemplate({
+            requestedTemplateId,
+            legacyPolicy: String(req.query.policy || '').trim(),
+            userPolicyTemplateId: effectivePolicyForTemplate?.subscriptionRuleTemplateId || '',
+            isEndUser: true,
+        });
         const {
             links,
             serverNotFound,
@@ -4917,7 +5060,7 @@ router.get('/public/:email/:sig', async (req, res, next) => {
             downloadTrafficBytes,
             trafficLimitBytes,
             expiryTime,
-        } = await buildMergedLinksByEmail(email, { mode, serverId });
+        } = await buildMergedLinksByEmail(email, { mode, serverId, applyFailover: true });
         if (serverNotFound) {
             appendSubscriptionAccessAudit(req, {
                 email,
@@ -4992,7 +5135,7 @@ router.get('/public/:email/:sig', async (req, res, next) => {
             expiryTime,
         }));
         if (format === 'clash') {
-            const yaml = buildMihomoConfigFromLinks(links, scopedUrls.subscriptionUrlClash, routingPolicy);
+            const yaml = buildMihomoConfigFromLinks(links, scopedUrls.subscriptionUrlClash, routingPolicy, ruleTemplate);
             if (!yaml) {
                 return res.status(410).send('no clash-compatible links found');
             }
@@ -5000,7 +5143,10 @@ router.get('/public/:email/:sig', async (req, res, next) => {
             return res.send(yaml);
         }
         if (format === 'singbox') {
-            const profile = buildSingboxConfigFromLinks(links, resolveSingboxBuildOptions(req));
+            const profile = buildSingboxConfigFromLinks(links, {
+                ...resolveSingboxBuildOptions(req),
+                ruleTemplate,
+            });
             if (!profile) {
                 return res.status(410).send('no sing-box-compatible links found');
             }
@@ -5008,7 +5154,7 @@ router.get('/public/:email/:sig', async (req, res, next) => {
             return res.send(profile);
         }
         if (format === 'surge') {
-            const profile = buildSurgeConfigFromLinks(links, scopedUrls.subscriptionUrlSurge, routingPolicy);
+            const profile = buildSurgeConfigFromLinks(links, scopedUrls.subscriptionUrlSurge, routingPolicy, ruleTemplate);
             if (!profile) {
                 return res.status(410).send('no surge-compatible links found');
             }
@@ -5201,6 +5347,209 @@ router.post('/concurrency-sentinel/kick', authMiddleware, operatorOrAbove, async
     }
 });
 
+// ── Active Port-Level Failover ───────────────────────────────
+
+router.get('/failover/status', authMiddleware, auditorOrAbove, (_req, res) => {
+    return res.json({
+        success: true,
+        obj: inboundPortProbeService.getStatus(),
+    });
+});
+
+router.post('/failover/probe', authMiddleware, operatorOrAbove, async (req, res, next) => {
+    try {
+        const result = await inboundPortProbeService.probeAll({ force: true });
+        invalidatePublicSubCache();
+        appendSecurityAudit('subscription_failover_probe_triggered', req, {
+            probeableInbounds: result.summary.probeableInbounds,
+            excludedInbounds: result.summary.excludedInbounds,
+            circuitBreakerOpen: result.summary.circuitBreakerOpen,
+        });
+        return res.json({
+            success: true,
+            msg: pickRequestText(req, '入站端口探测已完成', 'Inbound port probe completed'),
+            obj: result,
+        });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+// ── Subscription Rule Templates ──────────────────────────────
+
+router.get('/rule-templates', authMiddleware, (req: any, res) => {
+    const role = String(req.user?.role || '').trim().toLowerCase();
+    const isStaff = role === 'admin' || role === 'operator' || role === 'auditor';
+    if (isStaff) {
+        return res.json({
+            success: true,
+            obj: {
+                defaultTemplateId: subscriptionRuleTemplateStore.getDefaultTemplateId(),
+                items: subscriptionRuleTemplateStore.listAll(),
+            },
+        });
+    }
+    const email = normalizeEmail(req.user?.subscriptionEmail || req.user?.email);
+    const effectivePolicy = email ? resolveEffectivePolicyForEmail(email) : null;
+    const boundId = effectivePolicy?.subscriptionRuleTemplateId || '';
+    return res.json({
+        success: true,
+        obj: {
+            defaultTemplateId: boundId || subscriptionRuleTemplateStore.getDefaultTemplateId(),
+            items: subscriptionRuleTemplateStore.listPublicForEndUser(boundId),
+        },
+    });
+});
+
+router.post('/rule-templates', authMiddleware, adminOnly, (req: any, res) => {
+    try {
+        const actor = req.user?.username || req.user?.role || 'admin';
+        const created = subscriptionRuleTemplateStore.create(req.body || {}, actor);
+        invalidatePublicSubCache();
+        appendSecurityAudit('subscription_rule_template_created', req, {
+            templateId: created.id,
+            name: created.name,
+            basePreset: created.basePreset,
+        });
+        return res.status(201).json({
+            success: true,
+            msg: pickRequestText(req, '规则模板已创建', 'Rule template created'),
+            obj: created,
+        });
+    } catch (error: any) {
+        return res.status(400).json({
+            success: false,
+            msg: error?.message || 'Failed to create rule template',
+        });
+    }
+});
+
+router.put('/rule-templates/:id', authMiddleware, adminOnly, (req: any, res) => {
+    try {
+        const actor = req.user?.username || req.user?.role || 'admin';
+        const updated = subscriptionRuleTemplateStore.update(req.params.id, req.body || {}, actor);
+        if (!updated) {
+            return res.status(404).json({
+                success: false,
+                msg: pickRequestText(req, '规则模板不存在', 'Rule template not found'),
+            });
+        }
+        invalidatePublicSubCache();
+        appendSecurityAudit('subscription_rule_template_updated', req, {
+            templateId: updated.id,
+            name: updated.name,
+            isDefault: updated.isDefault === true,
+        });
+        return res.json({
+            success: true,
+            msg: pickRequestText(req, '规则模板已更新', 'Rule template updated'),
+            obj: updated,
+        });
+    } catch (error: any) {
+        return res.status(400).json({
+            success: false,
+            msg: error?.message || 'Failed to update rule template',
+        });
+    }
+});
+
+router.delete('/rule-templates/:id', authMiddleware, adminOnly, (req: any, res) => {
+    try {
+        const removed = subscriptionRuleTemplateStore.remove(req.params.id);
+        if (!removed) {
+            return res.status(404).json({
+                success: false,
+                msg: pickRequestText(req, '规则模板不存在', 'Rule template not found'),
+            });
+        }
+        invalidatePublicSubCache();
+        appendSecurityAudit('subscription_rule_template_deleted', req, {
+            templateId: req.params.id,
+        });
+        return res.json({
+            success: true,
+            msg: pickRequestText(req, '规则模板已删除', 'Rule template deleted'),
+        });
+    } catch (error: any) {
+        return res.status(400).json({
+            success: false,
+            msg: error?.message || 'Failed to delete rule template',
+        });
+    }
+});
+
+router.post('/rule-templates/preview', authMiddleware, operatorOrAbove, async (req: any, res) => {
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const format = normalizeSubscriptionFormat(body.format || 'clash');
+        const email = normalizeEmail(body.email || '');
+        const previewAsUser = body.previewAsUser !== false;
+
+        let ruleTemplate: SubscriptionRuleTemplate;
+        if (body.template && typeof body.template === 'object') {
+            if (body.template.builtin && body.template.id) {
+                ruleTemplate = subscriptionRuleTemplateStore.getById(body.template.id)
+                    || subscriptionRuleTemplateStore.resolveTemplate({});
+            } else {
+                ruleTemplate = normalizeCustomTemplate(
+                    { name: body.template.name || 'Preview Draft', ...body.template },
+                    null,
+                    req.user?.username || 'admin'
+                );
+            }
+        } else {
+            ruleTemplate = subscriptionRuleTemplateStore.resolveTemplate({
+                requestedTemplateId: String(body.templateId || '').trim(),
+                isEndUser: false,
+            });
+        }
+
+        let links: string[] = [];
+        let availability: any = null;
+        if (email) {
+            const merged = await buildMergedLinksByEmail(email, { mode: 'auto', applyFailover: previewAsUser });
+            links = merged.links || [];
+            availability = merged.availability || null;
+        }
+        let usedSampleLinks = false;
+        if (links.length === 0) {
+            usedSampleLinks = true;
+            links = [
+                'vless://11111111-1111-4111-8111-111111111111@hk.example.com:443?security=tls&type=ws&path=%2Fws#%F0%9F%87%AD%F0%9F%87%B0%20HK-01',
+                'trojan://sample-pass@jp.example.com:443?security=tls&sni=jp.example.com#%F0%9F%87%AF%F0%9F%87%B5%20JP-01',
+                'trojan://sample-pass@us.example.com:443?security=tls&sni=us.example.com#%F0%9F%87%BA%F0%9F%87%B8%20US-01',
+            ];
+        }
+
+        let content = '';
+        if (format === 'singbox') {
+            content = buildSingboxConfigFromLinks(links, { version: '1.12', ruleTemplate });
+        } else if (format === 'surge') {
+            content = buildSurgeConfigFromLinks(links, '', 'rules', ruleTemplate);
+        } else {
+            content = buildMihomoConfigFromLinks(links, '', 'rules', ruleTemplate);
+        }
+
+        return res.json({
+            success: true,
+            obj: {
+                format,
+                templateId: ruleTemplate.id,
+                templateName: ruleTemplate.name,
+                usedSampleLinks,
+                linkCount: links.length,
+                availability,
+                content,
+            },
+        });
+    } catch (error: any) {
+        return res.status(400).json({
+            success: false,
+            msg: error?.message || 'Failed to preview rule template',
+        });
+    }
+});
+
 router.get('/:email/tokens', authMiddleware, auditorOrAbove, (req, res) => {
     try {
         return res.json({
@@ -5374,6 +5723,9 @@ router.get('/:email', authMiddleware, ensureEmailAccess, async (req, res, next) 
         const email = normalizeEmail(req.params.email);
         const mode = normalizeMode(req.query.mode);
         const serverId = normalizeServerId(req.query.serverId);
+        const actorRole = String(req.user?.role || '').trim().toLowerCase();
+        const isEndUser = actorRole === 'user';
+        const previewAsUser = isEndUser || req.query.previewAsUser === 'true' || req.query.previewAsUser === '1';
 
         const {
             links,
@@ -5396,7 +5748,8 @@ router.get('/:email', authMiddleware, ensureEmailAccess, async (req, res, next) 
             subscriptionActive,
             inactiveReason,
             policy,
-        } = await buildMergedLinksByEmail(email, { mode, serverId });
+            availability,
+        } = await buildMergedLinksByEmail(email, { mode, serverId, applyFailover: previewAsUser });
 
         if (serverNotFound) {
             return res.status(404).json({ success: false, msg: pickRequestText(req, '节点不存在，请刷新节点列表后重试', 'Node not found. Refresh the node list and try again.') });
@@ -5408,7 +5761,6 @@ router.get('/:email', authMiddleware, ensureEmailAccess, async (req, res, next) 
         // token minting from the admin preview UI.
         const hasResolvedSubscription = (Array.isArray(links) && links.length > 0)
             || Number(matchedClientsRaw || 0) > 0;
-        const actorRole = String(req.user?.role || '').trim().toLowerCase();
         const canAutoIssue = actorRole !== 'auditor' && hasResolvedSubscription;
         const scopeToken = getOrCreateScopeToken(email, serverId, req.user?.role || 'admin', {
             allowIssue: canAutoIssue,
@@ -5465,6 +5817,20 @@ router.get('/:email', authMiddleware, ensureEmailAccess, async (req, res, next) 
             includeRevoked: true,
             includeExpired: true,
         });
+        const boundTemplateId = String(policy?.subscriptionRuleTemplateId || '').trim();
+        const activeRuleTemplateId = boundTemplateId || subscriptionRuleTemplateStore.getDefaultTemplateId();
+        const availableRuleTemplates = (isEndUser
+            ? subscriptionRuleTemplateStore.listPublicForEndUser(boundTemplateId)
+            : subscriptionRuleTemplateStore.listAll()
+        ).map((item) => ({
+            id: item.id,
+            name: item.name,
+            description: item.description,
+            builtin: item.builtin,
+            basePreset: item.basePreset,
+            isDefault: item.isDefault === true,
+            allowEndUserSelect: item.allowEndUserSelect === true,
+        }));
 
         return res.json({
             success: true,
@@ -5491,6 +5857,9 @@ router.get('/:email', authMiddleware, ensureEmailAccess, async (req, res, next) 
                 remainingTrafficBytes,
                 expiryTime,
                 policy,
+                availability,
+                activeRuleTemplateId,
+                availableRuleTemplates,
                 raw,
                 subscription: encoded,
                 subscriptionUrl,

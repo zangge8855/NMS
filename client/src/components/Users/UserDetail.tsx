@@ -2126,6 +2126,19 @@ export default function UserDetail() {
                                     {user.role === 'admin' ? copy.labels.roleAdmin : user.role === 'operator' ? copy.labels.roleOperator : user.role === 'auditor' ? copy.labels.roleAuditor : copy.labels.roleUser}
                                 </span>
                                 <span className={`badge ${user.enabled ? 'badge-success' : 'badge-danger'}`}>{user.enabled ? copy.labels.enabled : copy.labels.disabled}</span>
+                                {detail?.lifecycleState?.autoSuspendedReason === 'expired' ? (
+                                    <span className="badge badge-warning">
+                                        {locale === 'en-US' ? 'Auto-suspended · Expired' : '系统自动暂停 · 已到期'}
+                                    </span>
+                                ) : detail?.lifecycleState?.autoSuspendedReason === 'quota_exhausted' ? (
+                                    <span className="badge badge-warning">
+                                        {locale === 'en-US' ? 'Auto-suspended · Quota Exhausted' : '系统自动暂停 · 流量耗尽'}
+                                    </span>
+                                ) : !user.enabled ? (
+                                    <span className="badge badge-neutral">
+                                        {locale === 'en-US' ? 'Manual Disable' : '人工禁用'}
+                                    </span>
+                                ) : null}
                                 <span className={`badge ${user.emailVerified ? 'badge-success' : 'badge-warning'}`}>{user.emailVerified ? copy.labels.emailVerified : copy.labels.emailUnverified}</span>
                             </div>
                             <div className="user-profile-meta">
@@ -2229,6 +2242,30 @@ export default function UserDetail() {
                                         <div className="user-detail-policy-items">
                                             <span>{copy.labels.server}{locale === 'en-US' ? ': ' : '：'}<strong>{detail.policy.serverScopeMode === 'all' ? copy.labels.unlimited : detail.policy.serverScopeMode === 'none' ? copy.labels.blocked : `${(detail.policy.allowedServerIds || []).length}`}</strong></span>
                                             <span>{copy.labels.protocol}{locale === 'en-US' ? ': ' : '：'}<strong>{detail.policy.protocolScopeMode === 'all' ? copy.labels.unlimited : detail.policy.protocolScopeMode === 'none' ? copy.labels.blocked : (detail.policy.allowedProtocols || []).join(', ')}</strong></span>
+                                            {detail.policy.trafficResetCycle && detail.policy.trafficResetCycle !== 'none' && (
+                                                <span>
+                                                    {locale === 'en-US' ? 'Traffic Reset: ' : '流量重置：'}
+                                                    <strong>
+                                                        {detail.policy.trafficResetCycle}
+                                                        {' · '}
+                                                        {detail.policy.trafficResetAnchor === 'rolling'
+                                                            ? (locale === 'en-US' ? 'Rolling' : '滚动周期')
+                                                            : (locale === 'en-US' ? 'Calendar' : '自然周期')}
+                                                    </strong>
+                                                </span>
+                                            )}
+                                            {detail.policy.subscriptionRuleTemplateId && (
+                                                <span>
+                                                    {locale === 'en-US' ? 'Rule Template: ' : '订阅规则模板：'}
+                                                    <strong>{detail.policy.subscriptionRuleTemplateId}</strong>
+                                                </span>
+                                            )}
+                                            {detail?.lifecycleState?.lastResetPeriodKey && (
+                                                <span>
+                                                    {locale === 'en-US' ? 'Last Reset Period: ' : '最近重置周期：'}
+                                                    <strong>{detail.lifecycleState.lastResetPeriodKey}</strong>
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
                                 )}

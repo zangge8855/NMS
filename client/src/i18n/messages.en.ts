@@ -950,6 +950,10 @@ const enUSMessages = {
         tabPolicy: 'Policy & Audit',
         tabDb: 'Data & Backup',
         tabNotify: 'Notifications',
+        tabAutomation: 'Automation & Probes',
+        automationTab: 'Automation & Probes',
+        automationSubtitle: 'Scheduled quota resets, expiry/quota auto-suspension, and active port-level subscription failover',
+        automationSummary: 'Supports safe dry-run previews, offline node auto-compensation, and 70% circuit-breaker protection.',
         saveDock: {
           saving: 'Saving settings',
           loading: 'Loading configuration',

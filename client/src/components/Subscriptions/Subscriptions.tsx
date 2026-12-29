@@ -1,6 +1,15 @@
-import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { HiOutlineArrowPath, HiOutlineBolt, HiOutlineExclamationTriangle, HiOutlineLink, HiOutlineQrCode, HiOutlineXMark } from 'react-icons/hi2';
+import {
+    HiOutlineArrowPath,
+    HiOutlineBolt,
+    HiOutlineCodeBracket,
+    HiOutlineExclamationTriangle,
+    HiOutlineLink,
+    HiOutlineQrCode,
+    HiOutlineSignal,
+    HiOutlineXMark,
+} from 'react-icons/hi2';
 import ExpandableQRCode from '../UI/ExpandableQRCode';
 import toast from 'react-hot-toast';
 import api from '../../api/client';
@@ -20,6 +29,17 @@ import EmptyState from '../UI/EmptyState';
 import ModalShell from '../UI/ModalShell';
 import CopyFeedbackButton from '../UI/CopyFeedbackButton';
 import { readSessionSnapshot, writeSessionSnapshot } from '../../utils/sessionSnapshot';
+import { handleRovingTabKeyDown } from '../../utils/rovingTabs';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const SubscriptionRuleTemplatesPanel = lazyWithRetry(
+    () => import('./SubscriptionRuleTemplatesPanel'),
+    'SubscriptionRuleTemplatesPanel'
+);
+const SubscriptionFailoverPanel = lazyWithRetry(
+    () => import('./SubscriptionFailoverPanel'),
+    'SubscriptionFailoverPanel'
+);
 
 const SUBSCRIPTIONS_SNAPSHOT_KEY = 'subscriptions_center_bootstrap_v1';
 const SUBSCRIPTIONS_SNAPSHOT_TTL_MS = 2 * 60_000;
@@ -70,8 +90,30 @@ function normalizeInactiveReason(reason, locale = 'zh-CN') {
 
 function appendRoutingPolicy(url, policy) {
     if (!url || typeof url !== 'string') return url;
-    if (url.includes('policy=')) return url.replace(/policy=[^&]*/, 'policy=' + policy);
-    return url.includes('?') ? url + '&policy=' + policy : url + '?policy=' + policy;
+    const selection = String(policy || '').trim();
+    if (!selection || selection === 'rules') return url;
+    try {
+        const parsed = new URL(url, window.location.origin);
+        if (selection.startsWith('template:')) {
+            const templateId = selection.slice('template:'.length).trim();
+            if (!templateId) return url;
+            parsed.searchParams.delete('policy');
+            parsed.searchParams.set('template', templateId);
+        } else {
+            parsed.searchParams.delete('template');
+            parsed.searchParams.set('policy', selection);
+        }
+        return /^https?:\/\//i.test(url) ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+        if (selection.startsWith('template:')) {
+            const templateId = encodeURIComponent(selection.slice('template:'.length).trim());
+            if (!templateId) return url;
+            const cleaned = url.replace(/([?&])(policy|template)=[^&]*/g, '$1').replace(/[?&]&+/g, '?').replace(/[?&]$/, '');
+            return cleaned.includes('?') ? `${cleaned}&template=${templateId}` : `${cleaned}?template=${templateId}`;
+        }
+        if (url.includes('policy=')) return url.replace(/policy=[^&]*/, `policy=${encodeURIComponent(selection)}`);
+        return url.includes('?') ? `${url}&policy=${encodeURIComponent(selection)}` : `${url}?policy=${encodeURIComponent(selection)}`;
+    }
 }
 
 function compactSubscriptionUrl(url) {
@@ -339,7 +381,23 @@ function getUserFacingProfileLabel(profile) {
 function rewriteImportSchemeUrl(href, policy) {
     if (!href || !policy || policy === 'rules') return href;
     try {
-        const match = String(href).match(/^([a-z0-9+-]+:\/\/[^?]*\?)(.*)$/i);
+        const rawHref = String(href);
+        if (/^sub:\/\//i.test(rawHref)) {
+            const payload = rawHref.slice(6);
+            const hashIdx = payload.indexOf('#');
+            const encoded = hashIdx >= 0 ? payload.slice(0, hashIdx) : payload;
+            const hashPart = hashIdx >= 0 ? payload.slice(hashIdx) : '';
+            const normalizedB64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+            const padded = normalizedB64.padEnd(Math.ceil(normalizedB64.length / 4) * 4, '=');
+            const decoded = window.atob(padded);
+            if (/^https?:\/\//i.test(decoded)) {
+                const updatedInner = appendRoutingPolicy(decoded, policy);
+                const reencoded = window.btoa(updatedInner).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                return `sub://${reencoded}${hashPart}`;
+            }
+            return rawHref;
+        }
+        const match = rawHref.match(/^([a-z0-9+-]+:\/\/[^?]*\?)(.*)$/i);
         if (!match) return href;
         const prefix = match[1];
         const rest = match[2];
@@ -393,6 +451,19 @@ function buildSelectedImportActions(bundle, profileKey, locale = 'zh-CN', routin
 
 function buildSubscriptionResult(payload, { locale = 'zh-CN', resolvedEmail = '', selectedServerId = 'all' } = {}) {
     const bundle = buildSubscriptionProfileBundle(payload, locale);
+    const availability = payload?.availability && typeof payload.availability === 'object'
+        ? {
+            totalNodes: Number(payload.availability.totalNodes || 0),
+            availableNodes: Number(payload.availability.availableNodes || 0),
+            excludedByMaintenance: Number(payload.availability.excludedByMaintenance || 0),
+            excludedByHealth: Number(payload.availability.excludedByHealth || 0),
+            excludedByPortProbe: Number(payload.availability.excludedByPortProbe || 0),
+            circuitBreakerActive: payload.availability.circuitBreakerActive === true,
+        }
+        : null;
+    const availableRuleTemplates = Array.isArray(payload?.availableRuleTemplates)
+        ? payload.availableRuleTemplates
+        : [];
     return {
         email: payload.email || resolvedEmail,
         total: Number(payload.total || 0),
@@ -410,6 +481,9 @@ function buildSubscriptionResult(payload, { locale = 'zh-CN', resolvedEmail = ''
         expiryTime: Number(payload.expiryTime || 0),
         matchedClientsRaw: Number(payload.matchedClientsRaw || 0),
         matchedClientsActive: Number(payload.matchedClientsActive || 0),
+        availability,
+        activeRuleTemplateId: String(payload?.activeRuleTemplateId || '').trim(),
+        availableRuleTemplates,
         scope: selectedServerId && selectedServerId !== 'all' ? 'server' : 'all',
         serverId: selectedServerId && selectedServerId !== 'all' ? selectedServerId : '',
         rawPayload: payload,
@@ -422,7 +496,7 @@ export default function Subscriptions() {
     const confirmAction = useConfirm();
     const { t, locale } = useI18n();
     const isCompactViewport = useMediaQuery('(max-width: 768px)');
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     const isAdmin = isAdminRole(user?.role);
     const isStaff = isStaffRole(user?.role);
     const canResetSubscriptionLink = !isStaff || canMutateOperations(user?.role);
@@ -433,6 +507,15 @@ export default function Subscriptions() {
     );
     const queryEmail = String(searchParams.get('email') || '').trim();
     const queryServerId = String(searchParams.get('serverId') || '').trim();
+    const queryWorkspaceTab = String(searchParams.get('tab') || '').trim();
+    const resolveWorkspaceTab = (raw: string): 'distribution' | 'templates' | 'failover' => {
+        if (isStaff && (raw === 'templates' || raw === 'failover')) return raw;
+        return 'distribution';
+    };
+    const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'distribution' | 'templates' | 'failover'>(
+        () => resolveWorkspaceTab(queryWorkspaceTab)
+    );
+    const [previewAsUser, setPreviewAsUser] = useState(false);
     const bootstrapRef = useRef(readSubscriptionsSnapshot());
     const hasHydratedLiveRef = useRef(false);
     const subscriptionRequestIdRef = useRef(0);
@@ -472,14 +555,62 @@ export default function Subscriptions() {
         const profile = findSubscriptionProfile(result?.bundle, profileKey);
         if (!profile || !profile.url) return profile;
         if (routingPolicy && routingPolicy !== 'rules') {
-            const separator = profile.url.includes('?') ? '&' : '?';
             return {
                 ...profile,
-                url: `${profile.url}${separator}policy=${encodeURIComponent(routingPolicy)}`,
+                url: appendRoutingPolicy(profile.url, routingPolicy),
             };
         }
         return profile;
     }, [result, profileKey, routingPolicy]);
+    const availableRuleTemplates = useMemo(
+        () => (Array.isArray(result?.availableRuleTemplates) ? result.availableRuleTemplates : []),
+        [result?.availableRuleTemplates]
+    );
+    const routingSelectOptions = useMemo(() => {
+        if (availableRuleTemplates.length === 0) {
+            return [
+                { value: 'rules', label: locale === 'en-US' ? 'Rules' : '规则策略' },
+                { value: 'global', label: locale === 'en-US' ? 'Global' : '全局代理' },
+                { value: 'auto', label: locale === 'en-US' ? 'Auto Select' : '自动优选' },
+            ];
+        }
+        const activeTpl = availableRuleTemplates.find((tpl: any) => tpl.id === result?.activeRuleTemplateId)
+            || availableRuleTemplates.find((tpl: any) => tpl.isDefault)
+            || availableRuleTemplates[0];
+        const options = [
+            {
+                value: 'rules',
+                label: activeTpl
+                    ? (locale === 'en-US' ? `${activeTpl.name} (Default)` : `${activeTpl.name}（默认）`)
+                    : (locale === 'en-US' ? 'Default Rules' : '默认规则模板'),
+            },
+        ];
+        availableRuleTemplates.forEach((tpl: any) => {
+            if (activeTpl && tpl.id === activeTpl.id) return;
+            options.push({
+                value: `template:${tpl.id}`,
+                label: tpl.name || tpl.id,
+            });
+        });
+        options.push({
+            value: 'auto',
+            label: locale === 'en-US' ? 'Auto Select (URL-Test)' : '自动优选（延迟测速）',
+        });
+        return options;
+    }, [availableRuleTemplates, locale, result?.activeRuleTemplateId]);
+    const availabilitySummary = result?.availability || null;
+    const excludedAvailabilityCount = availabilitySummary
+        ? Number(availabilitySummary.excludedByMaintenance || 0)
+            + Number(availabilitySummary.excludedByHealth || 0)
+            + Number(availabilitySummary.excludedByPortProbe || 0)
+        : 0;
+    const availabilityPillText = useMemo(() => {
+        if (!availabilitySummary || excludedAvailabilityCount <= 0) return '';
+        if (locale === 'en-US') {
+            return `${availabilitySummary.availableNodes}/${availabilitySummary.totalNodes} nodes ready · ${excludedAvailabilityCount} hidden`;
+        }
+        return `可用 ${availabilitySummary.availableNodes}/${availabilitySummary.totalNodes} 节点 · ${excludedAvailabilityCount} 个维护/异常已自动屏蔽`;
+    }, [availabilitySummary, excludedAvailabilityCount, locale]);
     const activeProfileSupportedClients = useMemo(
         () => (Array.isArray(activeProfile?.supportedClients) ? activeProfile.supportedClients : []),
         [activeProfile]
@@ -598,14 +729,33 @@ export default function Subscriptions() {
     normalizedEmailRef.current = normalizedEmail;
     const selectedServerIdRef = useRef(selectedServerId);
     selectedServerIdRef.current = selectedServerId;
+    const previewAsUserRef = useRef(previewAsUser);
+    previewAsUserRef.current = previewAsUser;
+
+    const handleWorkspaceTabChange = (nextTab: 'distribution' | 'templates' | 'failover') => {
+        setActiveWorkspaceTab(nextTab);
+        const nextParams = new URLSearchParams(searchParams);
+        if (nextTab === 'distribution') {
+            nextParams.delete('tab');
+        } else {
+            nextParams.set('tab', nextTab);
+        }
+        setSearchParams(nextParams, { replace: true });
+    };
 
     const syncFromQuery = () => {
         const emailFromQuery = String(searchParams.get('email') || '').trim();
         const serverIdFromQuery = String(searchParams.get('serverId') || '').trim();
         const profileFromQuery = normalizeProfileKey(searchParams.get('profile') || '');
+        const tabFromQuery = String(searchParams.get('tab') || '').trim();
         if (emailFromQuery) setSelectedEmail(emailFromQuery);
         if (isStaff && serverIdFromQuery) setSelectedServerId(serverIdFromQuery);
         if (profileFromQuery) setProfileKey(profileFromQuery);
+        if (isStaff && (tabFromQuery === 'templates' || tabFromQuery === 'failover' || tabFromQuery === 'distribution')) {
+            setActiveWorkspaceTab(tabFromQuery);
+        } else if (!isStaff) {
+            setActiveWorkspaceTab('distribution');
+        }
     };
 
     const loadUsers = async (options: any = {}) => {
@@ -655,6 +805,9 @@ export default function Subscriptions() {
         const requestServerId = isStaff
             ? String((options.serverId ?? selectedServerIdRef.current) || '').trim() || 'all'
             : 'all';
+        const requestPreviewAsUser = isStaff
+            ? Boolean(options.previewAsUser ?? previewAsUserRef.current)
+            : false;
         if (!resolvedEmail) {
             subscriptionRequestIdRef.current += 1;
             setResult(null);
@@ -676,6 +829,9 @@ export default function Subscriptions() {
             const query = new URLSearchParams();
             if (isStaff && requestServerId && requestServerId !== 'all') {
                 query.append('serverId', requestServerId);
+            }
+            if (isStaff && requestPreviewAsUser) {
+                query.append('previewAsUser', 'true');
             }
 
             const res = await api.get(`/subscriptions/${encodeURIComponent(resolvedEmail)}${query.toString() ? `?${query.toString()}` : ''}`);
@@ -746,6 +902,7 @@ export default function Subscriptions() {
                 loadSubscriptionRef.current(normalizedEmailRef.current, {
                     preserveCurrent: true,
                     serverId: selectedServerIdRef.current,
+                    previewAsUser: previewAsUserRef.current,
                 });
             }
         };
@@ -763,7 +920,8 @@ export default function Subscriptions() {
     useEffect(() => {
         const snapshot = readSubscriptionsSnapshot();
         const scopedServerId = selectedServerId && selectedServerId !== 'all' ? selectedServerId : '';
-        const canUseSnapshot = snapshot?.subscriptionPayload
+        const canUseSnapshot = !previewAsUser
+            && snapshot?.subscriptionPayload
             && snapshot?.subscriptionEmail === deferredEmail
             && snapshot?.subscriptionServerId === scopedServerId;
         if (canUseSnapshot) {
@@ -780,8 +938,9 @@ export default function Subscriptions() {
         loadSubscriptionRef.current(deferredEmail, {
             preserveCurrent: canUseSnapshot,
             serverId: selectedServerId,
+            previewAsUser,
         });
-    }, [deferredEmail, selectedServerId]);
+    }, [deferredEmail, selectedServerId, previewAsUser]);
 
     useEffect(() => {
         setResult((prev) => {
@@ -795,7 +954,7 @@ export default function Subscriptions() {
     }, [locale]);
 
     useEffect(() => {
-        if (!hasHydratedLiveRef.current) return;
+        if (!hasHydratedLiveRef.current || previewAsUser) return;
         writeSessionSnapshot(SUBSCRIPTIONS_SNAPSHOT_KEY, {
             users,
             usersAccessDenied,
@@ -806,7 +965,7 @@ export default function Subscriptions() {
             subscriptionServerId: selectedServerId && selectedServerId !== 'all' ? selectedServerId : '',
             subscriptionPayload: result?.rawPayload || null,
         });
-    }, [normalizedEmail, profileKey, result, selectedEmail, selectedServerId, users, usersAccessDenied]);
+    }, [normalizedEmail, previewAsUser, profileKey, result, selectedEmail, selectedServerId, users, usersAccessDenied]);
 
     useEffect(() => {
         if (!canShowQr) {
@@ -895,7 +1054,13 @@ export default function Subscriptions() {
                                     <span className="subscription-status-pulse-dot" aria-hidden="true" />
                                     {subscriptionStatusLabel}
                                 </span>
-                                <span className="badge badge-neutral">{ui.nodeCount}</span>
+                                {availabilityPillText ? (
+                                    <span className="badge badge-info sub-availability-pill">
+                                        {availabilityPillText}
+                                    </span>
+                                ) : (
+                                    <span className="badge badge-neutral">{ui.nodeCount}</span>
+                                )}
                             </div>
                         </div>
 
@@ -934,7 +1099,7 @@ export default function Subscriptions() {
 
                                             <div className="subscription-routing-policy">
                                                 <label htmlFor="subscription-user-routing-policy-select" className="subscription-routing-policy-label">
-                                                    {locale === 'en-US' ? 'Routing policy' : '路由策略'}
+                                                    {locale === 'en-US' ? 'Rule template' : '路由模板'}
                                                 </label>
                                                 <select
                                                     id="subscription-user-routing-policy-select"
@@ -942,9 +1107,9 @@ export default function Subscriptions() {
                                                     value={routingPolicy}
                                                     onChange={e => setRoutingPolicy(e.target.value)}
                                                 >
-                                                    <option value="rules">{locale === 'en-US' ? 'Rules' : '规则策略'}</option>
-                                                    <option value="global">{locale === 'en-US' ? 'Global' : '全局代理'}</option>
-                                                    <option value="auto">{locale === 'en-US' ? 'Auto Select' : '自动优选'}</option>
+                                                    {routingSelectOptions.map((opt) => (
+                                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                                    ))}
                                                 </select>
                                             </div>
                                         </div>
@@ -1087,10 +1252,85 @@ export default function Subscriptions() {
         </div>
     ) : null;
 
+    const staffWorkspaceTabs = useMemo(
+        () => ([
+            {
+                id: 'distribution' as const,
+                label: locale === 'en-US' ? 'Distribution & Preview' : '分发与预览',
+                icon: <HiOutlineLink aria-hidden="true" />,
+            },
+            {
+                id: 'templates' as const,
+                label: locale === 'en-US' ? 'Rule Templates' : '规则模板',
+                icon: <HiOutlineCodeBracket aria-hidden="true" />,
+            },
+            {
+                id: 'failover' as const,
+                label: locale === 'en-US' ? 'Failover & Port Probe' : '容灾与端口探测',
+                icon: <HiOutlineSignal aria-hidden="true" />,
+            },
+        ]),
+        [locale]
+    );
+
     return (
         <>
             <Header title={t('pages.subscriptions.title')} />
             <div className="page-content page-content--wide page-enter subscriptions-page">
+                {isStaff && (
+                    <div
+                        className="sub-workspace-tabs"
+                        role="tablist"
+                        aria-label={locale === 'en-US' ? 'Subscription workspaces' : '订阅管理工作区'}
+                        onKeyDown={(e) => handleRovingTabKeyDown(e, staffWorkspaceTabs, activeWorkspaceTab, handleWorkspaceTabChange)}
+                    >
+                        {staffWorkspaceTabs.map((tab) => {
+                            const isActive = activeWorkspaceTab === tab.id;
+                            return (
+                                <button
+                                    key={tab.id}
+                                    id={`sub-workspace-tab-${tab.id}`}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={isActive}
+                                    tabIndex={isActive ? 0 : -1}
+                                    className={`sub-workspace-tab${isActive ? ' is-active' : ''}`}
+                                    onClick={() => handleWorkspaceTabChange(tab.id)}
+                                >
+                                    {tab.icon}
+                                    <span>{tab.label}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
+
+                {isStaff && activeWorkspaceTab === 'templates' ? (
+                    <div role="tabpanel" aria-labelledby="sub-workspace-tab-templates">
+                        <Suspense fallback={<div className="card p-6 text-sm text-muted">{locale === 'en-US' ? 'Loading rule templates...' : '正在加载规则模板...'}</div>}>
+                            <SubscriptionRuleTemplatesPanel
+                                previewEmail={normalizedEmail}
+                                canEdit={isAdmin}
+                                onTemplatesChanged={() => {
+                                    if (normalizedEmailRef.current) {
+                                        loadSubscriptionRef.current(normalizedEmailRef.current, {
+                                            preserveCurrent: true,
+                                            serverId: selectedServerIdRef.current,
+                                            previewAsUser: previewAsUserRef.current,
+                                        });
+                                    }
+                                }}
+                            />
+                        </Suspense>
+                    </div>
+                ) : isStaff && activeWorkspaceTab === 'failover' ? (
+                    <div role="tabpanel" aria-labelledby="sub-workspace-tab-failover">
+                        <Suspense fallback={<div className="card p-6 text-sm text-muted">{locale === 'en-US' ? 'Loading port failover status...' : '正在加载端口探测状态...'}</div>}>
+                            <SubscriptionFailoverPanel canProbe={canResetSubscriptionLink} />
+                        </Suspense>
+                    </div>
+                ) : (
+                <>
                 {isStaff && (
                     <ListToolbar
                         className="card mb-8 subscriptions-toolbar"
@@ -1133,6 +1373,14 @@ export default function Subscriptions() {
                         actions={(
                             <>
                                 <div className="subscriptions-toolbar-secondary">
+                                    <label className="btn btn-secondary btn-sm flex items-center gap-2 cursor-pointer" title={locale === 'en-US' ? 'Apply maintenance & failover node filtering just like end users see' : '启用后将与普通用户视角一致，自动屏蔽维护与异常端口节点'}>
+                                        <input
+                                            type="checkbox"
+                                            checked={previewAsUser}
+                                            onChange={(e) => setPreviewAsUser(e.target.checked)}
+                                        />
+                                        <span>{locale === 'en-US' ? 'Preview as user' : '按用户视角预览'}</span>
+                                    </label>
                                     {normalizedEmail && (
                                         <Link className="btn btn-secondary" to={linkedUserHref}>
                                             {ui.manageUsers}
@@ -1263,18 +1511,18 @@ export default function Subscriptions() {
 
                                             <div className="subscription-routing-policy mt-2 mb-2">
                                                 <label htmlFor="subscription-routing-policy-select" className="subscription-routing-policy-label">
-                                                    {locale === 'en-US' ? 'Routing policy' : '路由策略'}
+                                                    {locale === 'en-US' ? 'Rule template' : '路由模板'}
                                                 </label>
                                                 <select
                                                     id="subscription-routing-policy-select"
                                                     className="form-select form-select-sm subscription-routing-policy-select"
-                                                    aria-label={locale === 'en-US' ? 'Routing policy' : '路由策略'}
+                                                    aria-label={locale === 'en-US' ? 'Rule template' : '路由模板'}
                                                     value={routingPolicy}
                                                     onChange={e => setRoutingPolicy(e.target.value)}
                                                 >
-                                                    <option value="rules">{locale === 'en-US' ? 'Rules' : '规则策略'}</option>
-                                                    <option value="global">{locale === 'en-US' ? 'Global' : '全局代理'}</option>
-                                                    <option value="auto">{locale === 'en-US' ? 'Auto Select' : '自动优选'}</option>
+                                                    {routingSelectOptions.map((opt) => (
+                                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                                    ))}
                                                 </select>
                                             </div>
 
@@ -1461,7 +1709,25 @@ export default function Subscriptions() {
                                         <div className="subscription-summary-item">
                                             <div className="subscription-summary-label">{ui.summaryNodes}</div>
                                             <div className="subscription-summary-value">{result.total}</div>
-                                            <div className="subscription-summary-meta">{ui.summaryMatched.replace('{active}', String(result.matchedClientsActive)).replace('{raw}', String(result.matchedClientsRaw))}</div>
+                                            <div className="subscription-summary-meta">
+                                                {ui.summaryMatched.replace('{active}', String(result.matchedClientsActive)).replace('{raw}', String(result.matchedClientsRaw))}
+                                                {excludedAvailabilityCount > 0 ? (
+                                                    <>
+                                                        {' · '}
+                                                        {locale === 'en-US'
+                                                            ? `Failover hidden ${excludedAvailabilityCount}`
+                                                            : `容灾/维护屏蔽 ${excludedAvailabilityCount}`}
+                                                    </>
+                                                ) : null}
+                                                {availabilitySummary?.circuitBreakerActive ? (
+                                                    <>
+                                                        {' · '}
+                                                        <span className="badge badge-warning">
+                                                            {locale === 'en-US' ? 'Circuit breaker active' : '熔断保护中'}
+                                                        </span>
+                                                    </>
+                                                ) : null}
+                                            </div>
                                         </div>
                                             <div className="subscription-summary-item">
                                                 <div className="subscription-summary-label">{ui.summaryScope}</div>
@@ -1481,6 +1747,8 @@ export default function Subscriptions() {
                         </div>
                     )}
                 </div>
+                </>
+                )}
             </div>
             <ModalShell isOpen={qrModalOpen} onClose={() => setQrModalOpen(false)}>
                 {qrModalOpen ? (

@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import userStore from '../store/userStore.js';
 import userPolicyStore from '../store/userPolicyStore.js';
 import userGroupStore from '../store/userGroupStore.js';
+import lifecycleStateStore from '../store/lifecycleStateStore.js';
 import auditStore from '../store/auditStore.js';
 import subscriptionTokenStore from '../store/subscriptionTokenStore.js';
 import { authMiddleware, auditorOrAbove, operatorOrAbove } from '../middleware/auth.js';
@@ -183,6 +184,8 @@ router.get('/:id/detail', auditorOrAbove, async (req: Request, res: Response) =>
         } catch (e: any) { console.error(`[Users Route] Failed to list tokens for ${subscriptionEmail}:`, e.message); }
     }
 
+    const lifecycleState = subscriptionEmail ? lifecycleStateStore.getUserState(subscriptionEmail) : null;
+
     return res.json({
         success: true,
         obj: {
@@ -190,6 +193,7 @@ router.get('/:id/detail', auditorOrAbove, async (req: Request, res: Response) =>
             policy,
             effectivePolicy,
             group,
+            lifecycleState,
             recentAudit,
             subscriptionAccess,
             tokens,

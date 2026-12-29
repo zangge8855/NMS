@@ -404,8 +404,16 @@ export default function UsersHub() {
     const [groupAllowedInboundKeys, setGroupAllowedInboundKeys] = useState([]);
     const [groupLimitIp, setGroupLimitIp] = useState('0');
     const [groupTrafficLimitGb, setGroupTrafficLimitGb] = useState('0');
+    const [groupTrafficResetCycle, setGroupTrafficResetCycle] = useState('none');
+    const [groupTrafficResetAnchor, setGroupTrafficResetAnchor] = useState('calendar');
+    const [groupRuleTemplateId, setGroupRuleTemplateId] = useState('');
     const [groupMemberIds, setGroupMemberIds] = useState([]);
     const [groupMemberQuery, setGroupMemberQuery] = useState('');
+    const [ruleTemplateOptions, setRuleTemplateOptions] = useState<Array<{ id: string; name: string }>>([
+        { id: 'smart-routing', name: '智能分流（地区 + AI/流媒体）' },
+        { id: 'global', name: '全局代理' },
+        { id: 'direct-nodes', name: '纯净节点（自动测速）' },
+    ]);
 
     useEffect(() => {
         setSelectedIds(new Set());
@@ -477,6 +485,9 @@ export default function UsersHub() {
     const [editGroup, setEditGroup] = useState('');
     const [editComment, setEditComment] = useState('');
     const [editReset, setEditReset] = useState('0');
+    const [editTrafficResetCycle, setEditTrafficResetCycle] = useState('none');
+    const [editTrafficResetAnchor, setEditTrafficResetAnchor] = useState('calendar');
+    const [editRuleTemplateId, setEditRuleTemplateId] = useState('');
     const [editOverrideFields, setEditOverrideFields] = useState([]);
 
     // Create user modal
@@ -1599,6 +1610,9 @@ export default function UsersHub() {
             setEditGroup(p.group || '');
             setEditComment(p.comment || '');
             setEditReset(String(p.reset || 0));
+            setEditTrafficResetCycle(String(p.trafficResetCycle || 'none').toLowerCase());
+            setEditTrafficResetAnchor(String(p.trafficResetAnchor || 'calendar').toLowerCase());
+            setEditRuleTemplateId(String(p.subscriptionRuleTemplateId || ''));
             setEditInheritGroup(p.inheritGroup === true || (String(targetUser?.groupId || '') && !p.updatedAt));
             setEditOverrideFields(Array.isArray(p.overrideFields) ? p.overrideFields.slice() : []);
             let fallbackExpiry = 0;
@@ -1623,6 +1637,21 @@ export default function UsersHub() {
             if (requestId === editPolicyRequestIdRef.current) {
                 setEditPolicyLoading(false);
             }
+        }
+    };
+
+    const loadRuleTemplates = async () => {
+        try {
+            const res = await api.get('/subscriptions/rule-templates');
+            const items = Array.isArray(res.data?.obj?.items) ? res.data.obj.items : [];
+            if (items.length > 0) {
+                setRuleTemplateOptions(items.map((item: any) => ({
+                    id: String(item.id || ''),
+                    name: String(item.name || item.id || ''),
+                })).filter((item) => item.id));
+            }
+        } catch {
+            // Keep default built-in preset options when endpoint is unavailable.
         }
     };
 
@@ -1654,6 +1683,7 @@ export default function UsersHub() {
             setEditExpiryDate(prefilled);
             setEditExpiryInitial(prefilled);
 
+            void loadRuleTemplates();
             void loadEditUserPolicy(user, prefilled);
 
             setEditOpen(true);
@@ -1742,6 +1772,9 @@ export default function UsersHub() {
                 if (editGroup.trim() !== String(group?.group || '').trim()) overrideFieldsNext.add('group');
                 if (editComment.trim() !== String(group?.comment || '').trim()) overrideFieldsNext.add('comment');
                 if (Number(editReset) !== Number(group?.reset ?? 0)) overrideFieldsNext.add('reset');
+                if (editTrafficResetCycle !== String(group?.trafficResetCycle || 'none').toLowerCase()) overrideFieldsNext.add('trafficResetCycle');
+                if (editTrafficResetAnchor !== String(group?.trafficResetAnchor || 'calendar').toLowerCase()) overrideFieldsNext.add('trafficResetAnchor');
+                if (editRuleTemplateId.trim() !== String(group?.subscriptionRuleTemplateId || '').trim()) overrideFieldsNext.add('subscriptionRuleTemplateId');
             }
             if (policyEmail) {
                 const serverScopeMode = editNoServerLimit ? 'all' : (editServerIds.length > 0 ? 'selected' : 'none');
@@ -1763,6 +1796,9 @@ export default function UsersHub() {
                         group: editGroup.trim(),
                         comment: editComment.trim(),
                         reset: Number(editReset) || 0,
+                        trafficResetCycle: editTrafficResetCycle || 'none',
+                        trafficResetAnchor: editTrafficResetAnchor || 'calendar',
+                        subscriptionRuleTemplateId: editRuleTemplateId.trim(),
                     };
                     const policyRes = await api.put(`/user-policy/${encodeURIComponent(policyEmail)}`, policyPayload);
                     policySyncPartialFailure = policyRes.data?.obj?.partialFailure === true;
@@ -1846,6 +1882,9 @@ export default function UsersHub() {
         setGroupAllowedInboundKeys([]);
         setGroupLimitIp('0');
         setGroupTrafficLimitGb('0');
+        setGroupTrafficResetCycle('none');
+        setGroupTrafficResetAnchor('calendar');
+        setGroupRuleTemplateId('');
         setGroupMemberIds([]);
         setGroupMemberQuery('');
         setGroupSaving(false);
@@ -1861,6 +1900,7 @@ export default function UsersHub() {
     const openGroupModal = (group = null) => {
         if (!canMutate) return;
         resetGroupForm();
+        void loadRuleTemplates();
         if (group) {
             setEditingGroup(group);
             setGroupName(group.name || '');
@@ -1869,6 +1909,9 @@ export default function UsersHub() {
             setGroupAllowedInboundKeys(Array.isArray(group.allowedInboundKeys) ? group.allowedInboundKeys : []);
             setGroupLimitIp(String(normalizeLimitIp(group.limitIp)));
             setGroupTrafficLimitGb(bytesToGigabytesInput(group.trafficLimitBytes));
+            setGroupTrafficResetCycle(String(group.trafficResetCycle || 'none').toLowerCase());
+            setGroupTrafficResetAnchor(String(group.trafficResetAnchor || 'calendar').toLowerCase());
+            setGroupRuleTemplateId(String(group.subscriptionRuleTemplateId || ''));
             const memberIds = Array.isArray(group.memberIds) && group.memberIds.length > 0
                 ? group.memberIds
                 : users
@@ -1921,6 +1964,9 @@ export default function UsersHub() {
             blockedInboundKeys: [],
             limitIp: normalizeLimitIp(groupLimitIp),
             trafficLimitBytes: gigabytesInputToBytes(groupTrafficLimitGb),
+            trafficResetCycle: groupTrafficResetCycle || 'none',
+            trafficResetAnchor: groupTrafficResetAnchor || 'calendar',
+            subscriptionRuleTemplateId: groupRuleTemplateId.trim(),
             memberUserIds: groupMemberIds,
         };
 
@@ -2799,6 +2845,56 @@ export default function UsersHub() {
                                                 <span className="text-sm text-muted">GB</span>
                                             </div>
                                         </div>
+                                        <div className="form-group mb-0">
+                                            <label htmlFor="users-hub-group-reset-cycle" className="form-label">
+                                                {locale === 'en-US' ? 'Traffic Reset Cycle' : '自动流量重置周期'}
+                                            </label>
+                                            <select
+                                                id="users-hub-group-reset-cycle"
+                                                name="usersHubGroupResetCycle"
+                                                className="form-select"
+                                                value={groupTrafficResetCycle}
+                                                onChange={(e) => setGroupTrafficResetCycle(e.target.value)}
+                                            >
+                                                <option value="none">{locale === 'en-US' ? 'None' : '不重置'}</option>
+                                                <option value="hourly">{locale === 'en-US' ? 'Hourly' : '每小时'}</option>
+                                                <option value="daily">{locale === 'en-US' ? 'Daily' : '每日'}</option>
+                                                <option value="weekly">{locale === 'en-US' ? 'Weekly' : '每周'}</option>
+                                                <option value="monthly">{locale === 'en-US' ? 'Monthly' : '每月'}</option>
+                                            </select>
+                                        </div>
+                                        <div className="form-group mb-0">
+                                            <label htmlFor="users-hub-group-reset-anchor" className="form-label">
+                                                {locale === 'en-US' ? 'Reset Anchor' : '重置基准'}
+                                            </label>
+                                            <select
+                                                id="users-hub-group-reset-anchor"
+                                                name="usersHubGroupResetAnchor"
+                                                className="form-select"
+                                                value={groupTrafficResetAnchor}
+                                                onChange={(e) => setGroupTrafficResetAnchor(e.target.value)}
+                                            >
+                                                <option value="calendar">{locale === 'en-US' ? 'Calendar (natural period)' : '自然周期（按系统时区）'}</option>
+                                                <option value="rolling">{locale === 'en-US' ? 'Rolling (from join/anchor)' : '滚动周期（按开通日锚点）'}</option>
+                                            </select>
+                                        </div>
+                                        <div className="form-group mb-0">
+                                            <label htmlFor="users-hub-group-rule-template" className="form-label">
+                                                {locale === 'en-US' ? 'Default Rule Template' : '默认订阅规则模板'}
+                                            </label>
+                                            <select
+                                                id="users-hub-group-rule-template"
+                                                name="usersHubGroupRuleTemplate"
+                                                className="form-select"
+                                                value={groupRuleTemplateId}
+                                                onChange={(e) => setGroupRuleTemplateId(e.target.value)}
+                                            >
+                                                <option value="">{locale === 'en-US' ? 'Follow system default' : '跟随系统默认'}</option>
+                                                {ruleTemplateOptions.map((tpl) => (
+                                                    <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
+                                                ))}
+                                            </select>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -3296,6 +3392,56 @@ export default function UsersHub() {
                                                             onChange={(e) => setEditComment(e.target.value)}
                                                         />
                                                         <p className="text-muted text-sm mt-1">{t('comp.users.provisionCommentHint')}</p>
+                                                    </div>
+                                                    <div className="form-group mb-0">
+                                                        <label htmlFor="users-hub-edit-reset-cycle" className="form-label">
+                                                            {locale === 'en-US' ? 'Traffic Reset Cycle' : '自动流量重置周期'}
+                                                        </label>
+                                                        <select
+                                                            id="users-hub-edit-reset-cycle"
+                                                            name="usersHubEditResetCycle"
+                                                            className="form-select"
+                                                            value={editTrafficResetCycle}
+                                                            onChange={(e) => setEditTrafficResetCycle(e.target.value)}
+                                                        >
+                                                            <option value="none">{locale === 'en-US' ? 'None' : '不重置'}</option>
+                                                            <option value="hourly">{locale === 'en-US' ? 'Hourly' : '每小时'}</option>
+                                                            <option value="daily">{locale === 'en-US' ? 'Daily' : '每日'}</option>
+                                                            <option value="weekly">{locale === 'en-US' ? 'Weekly' : '每周'}</option>
+                                                            <option value="monthly">{locale === 'en-US' ? 'Monthly' : '每月'}</option>
+                                                        </select>
+                                                    </div>
+                                                    <div className="form-group mb-0">
+                                                        <label htmlFor="users-hub-edit-reset-anchor" className="form-label">
+                                                            {locale === 'en-US' ? 'Reset Anchor' : '重置基准'}
+                                                        </label>
+                                                        <select
+                                                            id="users-hub-edit-reset-anchor"
+                                                            name="usersHubEditResetAnchor"
+                                                            className="form-select"
+                                                            value={editTrafficResetAnchor}
+                                                            onChange={(e) => setEditTrafficResetAnchor(e.target.value)}
+                                                        >
+                                                            <option value="calendar">{locale === 'en-US' ? 'Calendar (natural period)' : '自然周期（按系统时区）'}</option>
+                                                            <option value="rolling">{locale === 'en-US' ? 'Rolling (from join/anchor)' : '滚动周期（按开通日锚点）'}</option>
+                                                        </select>
+                                                    </div>
+                                                    <div className="form-group mb-0">
+                                                        <label htmlFor="users-hub-edit-rule-template" className="form-label">
+                                                            {locale === 'en-US' ? 'Default Rule Template' : '默认订阅规则模板'}
+                                                        </label>
+                                                        <select
+                                                            id="users-hub-edit-rule-template"
+                                                            name="usersHubEditRuleTemplate"
+                                                            className="form-select"
+                                                            value={editRuleTemplateId}
+                                                            onChange={(e) => setEditRuleTemplateId(e.target.value)}
+                                                        >
+                                                            <option value="">{locale === 'en-US' ? 'Follow group / system default' : '跟随分组 / 系统默认'}</option>
+                                                            {ruleTemplateOptions.map((tpl) => (
+                                                                <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
+                                                            ))}
+                                                        </select>
                                                     </div>
                                                 </div>
                                             </div>

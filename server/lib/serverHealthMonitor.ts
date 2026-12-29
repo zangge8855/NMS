@@ -367,6 +367,7 @@ class ServerHealthMonitor {
     lastSummary: any;
     serverStates: Map<string, any>;
     pendingFailures: Map<string, any>;
+    recoveryListeners: Set<(event: { serverId: string; name: string; previousHealth: string }) => void>;
 
     constructor() {
         this.timer = null;
@@ -377,6 +378,14 @@ class ServerHealthMonitor {
         this.lastSummary = null;
         this.serverStates = new Map();
         this.pendingFailures = new Map();
+        this.recoveryListeners = new Set();
+    }
+
+    onServerRecovered(listener: (event: { serverId: string; name: string; previousHealth: string }) => void): () => void {
+        this.recoveryListeners.add(listener);
+        return () => {
+            this.recoveryListeners.delete(listener);
+        };
     }
 
     configure(options: any = {}): void {
@@ -519,6 +528,19 @@ class ServerHealthMonitor {
 
             if (effectiveResult.health !== previous.health) {
                 updater(server.id, { health: effectiveResult.health });
+                if (effectiveResult.health === HEALTHY && previous.health && previous.health !== HEALTHY && previous.health !== 'unknown') {
+                    for (const listener of this.recoveryListeners) {
+                        try {
+                            listener({
+                                serverId: server.id,
+                                name: server.name || server.id,
+                                previousHealth: previous.health,
+                            });
+                        } catch {
+                            // Isolate listener errors from health monitor loop
+                        }
+                    }
+                }
             }
         }
 

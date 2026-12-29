@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Header from '../Layout/Header';
 import api from '../../api/client';
@@ -11,6 +11,7 @@ import { handleRovingTabKeyDown } from '../../utils/rovingTabs';
 import {
     HiOutlineArrowDownTray,
     HiOutlineArrowUpTray,
+    HiOutlineBolt,
     HiOutlineChartBarSquare,
     HiOutlineCloud,
     HiOutlineCog6Tooth,
@@ -34,6 +35,9 @@ import SectionHeader from '../UI/SectionHeader';
 import CopyFeedbackButton from '../UI/CopyFeedbackButton';
 import SiteAccessDangerModal from './SiteAccessDangerModal';
 import { readSessionSnapshot, SESSION_SNAPSHOT_EVENT, writeSessionSnapshot } from '../../utils/sessionSnapshot';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const AutomationSettingsTab = lazyWithRetry(() => import('./AutomationSettingsTab'), 'AutomationSettingsTab');
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -245,6 +249,12 @@ function buildSettingsWorkspaceConfig(t) {
             routeTab: 'monitor',
         },
         {
+            id: 'automation',
+            label: t('pages.settings.tabAutomation'),
+            icon: HiOutlineBolt,
+            routeTab: 'automation',
+        },
+        {
             id: 'backup',
             label: t('pages.settings.tabDb'),
             icon: HiOutlineArrowDownTray,
@@ -253,7 +263,7 @@ function buildSettingsWorkspaceConfig(t) {
     ];
 }
 
-const VALID_SETTINGS_TAB_IDS = new Set(['status', 'access', 'policy', 'db', 'backup', 'monitor']);
+const VALID_SETTINGS_TAB_IDS = new Set(['status', 'access', 'policy', 'db', 'backup', 'monitor', 'automation']);
 
 function resolveSettingsTab(value) {
     if (value === 'basic') return 'access';
@@ -267,6 +277,7 @@ function resolveWorkspaceSection(value) {
     if (normalized === 'policy') return 'policy';
     if (normalized === 'db' || normalized === 'backup') return 'backup';
     if (normalized === 'monitor') return 'operations';
+    if (normalized === 'automation') return 'automation';
     return 'access';
 }
 
@@ -3540,6 +3551,19 @@ export default function SystemSettings() {
             subtitle: t('pages.settings.putEmailTelegramAndNodeInspectionAc'),
             summary: t('pages.settings.theLinkStatusAndInspectionOverviewA'),
             content: renderOperationsWorkspace(),
+            heroMode: 'hidden',
+        },
+        {
+            id: 'automation',
+            title: t('pages.settings.automationTab'),
+            eyebrow: 'Automation',
+            subtitle: t('pages.settings.automationSubtitle'),
+            summary: t('pages.settings.automationSummary'),
+            content: (
+                <Suspense fallback={<div className="card"><div className="card-body text-sm text-muted">Loading...</div></div>}>
+                    <AutomationSettingsTab />
+                </Suspense>
+            ),
             heroMode: 'hidden',
         },
         {

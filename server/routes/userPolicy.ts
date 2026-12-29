@@ -209,6 +209,13 @@ router.put('/:email', operatorOrAbove, async (req: Request, res: Response) => {
                     ? parseRequestLimit(req.body?.speedLimitDown, 'speedLimitDown')
                     : normalizeNonNegativeInt(currentPolicy.speedLimitDown, 0),
                 trafficResetCycle: String(req.body?.trafficResetCycle || currentPolicy.trafficResetCycle || 'none').trim().toLowerCase(),
+                trafficResetAnchor: String(req.body?.trafficResetAnchor || currentPolicy.trafficResetAnchor || 'calendar').trim().toLowerCase(),
+                trafficResetAnchorAt: Object.prototype.hasOwnProperty.call(req.body || {}, 'trafficResetAnchorAt')
+                    ? parseRequestLimit(req.body?.trafficResetAnchorAt, 'trafficResetAnchorAt')
+                    : normalizeNonNegativeInt(currentPolicy.trafficResetAnchorAt, 0),
+                subscriptionRuleTemplateId: Object.prototype.hasOwnProperty.call(req.body || {}, 'subscriptionRuleTemplateId')
+                    ? String(req.body?.subscriptionRuleTemplateId || '').trim().slice(0, 64)
+                    : String(currentPolicy.subscriptionRuleTemplateId || '').trim().slice(0, 64),
                 ipLimitPolicy: String(req.body?.ipLimitPolicy || currentPolicy.ipLimitPolicy || 'first-wins').trim().toLowerCase(),
                 inheritGroup: (
                     Object.prototype.hasOwnProperty.call(req.body || {}, 'inheritGroup')

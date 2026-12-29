@@ -4,228 +4,164 @@
 
 ### 系统组成
 
-NMS 由三层组成：
+NMS 由三层构成：
 
-- 前端：`client/` 下的 React 18 + TypeScript + Vite 单页应用，所有组件使用 TSX，类型定义位于 `client/src/types/index.ts`
-- 后端：`server/index.ts`（支持 `server/index.js` 兼容引导）启动的 Express + TypeScript 应用，提供 REST API、WebSocket ticket、静态资源托管与统一错误处理，类型定义位于 `server/types/index.ts`
-- 数据层：默认使用 `data/` 下的文件存储，可按配置切换到 PostgreSQL 或文件 / 数据库双写模式
+- **前端**：`client/` 下的 React 18 + TypeScript + Vite 单页应用，类型定义位于 `client/src/types/index.ts`。
+- **后端**：`server/index.ts`（兼容 `server/index.js` 入口）启动的 Express + TypeScript 应用，提供 REST API、WebSocket 服务、静态资源托管与统一错误处理，类型定义位于 `server/types/index.ts`。
+- **数据层**：默认使用 `data/` 下的本地 JSON 文件存储，可按配置切换到 PostgreSQL（`dual` 双写或 `db` 模式）。
 
-### 请求流
+### 请求链路
 
-1. 浏览器访问前端页面或已构建的静态资源；生产环境下前端真实入口路径由系统设置里的 `site.accessPath` 控制，未命中时可按 `site.camouflageEnabled` 返回公开伪装首页
-2. 前端通过 `/api/*` 调用后端接口
-3. 后端经过认证、中间件、路由、服务层与存储层处理请求
-4. 需要实时刷新的页面通过 WebSocket ticket 建立安全连接
-5. 涉及节点数据时，由服务层调用面板网关或面板客户端转发请求
+1. 浏览器请求前端页面或静态资源；生产模式下由系统设置 `site.accessPath` 决定真实入口，未命中时可按 `site.camouflageEnabled` 返回伪装首页。
+2. 前端通过 `/api/*` 调用后端接口。
+3. 请求依次经过认证、权限守卫、路由、业务服务与存储层。
+4. 实时监控页先通过 `/api/ws/ticket` 换取单次票据，再建立 WebSocket 连接。
+5. 涉及远程面板的数据读写由服务层经面板网关（`services/panelGateway.ts`）与客户端（`lib/panelClient.ts`）转发。
 
 ### 后端分层
 
-- `routes/`: HTTP 接口入口，负责参数校验、权限边界与响应格式（`routes/*.ts`）
-- `services/`: 业务编排，例如订阅同步、邮件验证码、用户管理、日志聚合（`services/*.ts`）
-- `repositories/` / `store/`: 数据访问与持久化层，适配文件模式与数据库模式（`repositories/*.ts`, `store/*.ts`）
-- `lib/`: 通用能力，如健康检查、审计、告警、协议目录、邮件发送（`lib/*.ts`）
-- `db/`: PostgreSQL 启动、schema 与运行模式管理（`db/*.ts`）
-- `types/`: 核心领域实体与接口契约声明（`types/*.ts`）
+- `routes/`：HTTP 路由入口，处理参数校验、RBAC 权限与统一响应格式（`routes/*.ts`）。
+- `services/`：业务编排，涵盖用户治理、订阅同步、邮件认证、日志聚合（`services/*.ts`）。
+- `repositories/` / `store/`：文件与数据库双后端的持久化抽象（`repositories/*.ts`、`store/*.ts`）。
+- `lib/`：后台调度与核心领域库，包括健康巡检、生命周期自动化、端口探测、规则编译、审计与通知（`lib/*.ts`）。
+- `db/`：PostgreSQL 初始化、表结构迁移与运行模式切换（`db/*.ts`）。
+- `types/`：领域实体与接口契约（`types/*.ts`）。
 
-### 关键模块
+### 核心模块
 
-- 认证与安全：`auth`, `middleware/auth.ts`, `services/authSessionService.ts`, `services/emailAuthService.ts`
-- 节点与面板：`routes/servers.ts`, `services/panelGateway.ts`, `lib/panelClient.ts`, `lib/serverHealthMonitor.ts`, `lib/serverStatusService.ts`
-- 用户与订阅管理：`routes/users.ts`, `routes/clients.ts`, `services/userAdminService.ts`, `lib/clientEntitlements.ts`
-- 订阅中心与访问审计：`routes/subscriptions.ts`, `services/subscriptionSyncService.ts`, `services/subscriptionAuditService.ts`, `lib/subscriptionAlias.ts`
-- 审计与流量：`routes/audit.ts`, `routes/traffic.ts`, `store/trafficStatsStore.ts`, `lib/auditEventEnrichment.ts`
-- 系统设置与邀请码：`routes/system.ts`, `store/systemSettingsStore.ts`, `store/inviteCodeStore.ts`
-- Telegram 通知与汇总：`lib/telegramAlertService.ts`, `lib/notifications.ts`, `lib/subscriptionExpiryNotifier.ts`, `lib/alertEngine.ts`
-- 安全加固：`lib/securityAudit.ts`（持久化写入流 + 内存环形缓冲）, `lib/batchRiskControl.ts`, `lib/taskQueue.ts`（队列容量上限）, `lib/requestIp.ts`, `lib/ipGeoResolver.ts`, `lib/ipIspResolver.ts`
-- 站点伪装：`lib/siteCamouflage.ts`, `middleware/siteCamouflage.ts`, `middleware/searchBotProtection.ts`
+- **认证与会话**：`routes/auth.ts`、`middleware/auth.ts`、`services/authSessionService.ts`、`services/emailAuthService.ts`
+- **节点与面板代理**：`routes/servers.ts`、`services/panelGateway.ts`、`lib/panelClient.ts`、`lib/proxyAccessPolicy.ts`、`lib/serverHealthMonitor.ts`、`lib/serverStatusService.ts`
+- **用户与策略解析**：`routes/users.ts`、`routes/clients.ts`、`routes/userPolicy.ts`、`routes/userGroups.ts`、`services/userAdminService.ts`、`lib/userPolicyResolver.ts`、`lib/clientEntitlements.ts`
+- **生命周期与配额自动化**：`lib/userLifecycleService.ts`、`store/lifecycleStateStore.ts`、`routes/system.ts`（`/api/system/automation/*`），并与 `serverHealthMonitor.onServerRecovered` 挂钩自动重放离线节点补偿队列
+- **订阅分发、规则编译与主动容灾**：`routes/subscriptions.ts`、`lib/inboundPortProbeService.ts`、`lib/subscriptionRuleCompiler.ts`、`store/subscriptionRuleTemplateStore.ts`、`services/subscriptionSyncService.ts`、`services/subscriptionAuditService.ts`、`lib/subscriptionAlias.ts`
+- **审计与流量**：`routes/audit.ts`、`routes/traffic.ts`、`store/trafficStatsStore.ts`、`lib/auditEventEnrichment.ts`
+- **系统设置与通知**：`routes/system.ts`、`store/systemSettingsStore.ts`、`store/inviteCodeStore.ts`、`lib/telegramAlertService.ts`、`lib/notifications.ts`、`lib/subscriptionExpiryNotifier.ts`、`lib/alertEngine.ts`
+- **安全与伪装**：`lib/securityAudit.ts`、`lib/batchRiskControl.ts`、`lib/taskQueue.ts`、`lib/requestIp.ts`、`lib/ipGeoResolver.ts`、`lib/ipIspResolver.ts`、`lib/siteCamouflage.ts`、`middleware/siteCamouflage.ts`、`middleware/searchBotProtection.ts`
 
 ### 存储模式
 
 | 模式 | 读取 | 写入 | 适用场景 |
 | --- | --- | --- | --- |
 | `file` | 文件 | 文件 | 默认开发与轻量部署 |
-| `dual` | 文件 | 文件 + PostgreSQL | 迁移与灰度阶段 |
-| `db` | PostgreSQL | PostgreSQL | 稳定生产环境 |
+| `dual` | 文件 | 文件 + PostgreSQL | 迁移与灰度验证 |
+| `db` | PostgreSQL | PostgreSQL | 生产数据库模式 |
 
-相关环境变量：
+关键环境变量：`DB_ENABLED`、`DB_URL`、`STORE_READ_MODE`、`STORE_WRITE_MODE`、`DB_MIGRATION_AUTO`、`DB_BACKFILL_REDACT`。
 
-- `DB_ENABLED`
-- `DB_URL`
-- `STORE_READ_MODE`
-- `STORE_WRITE_MODE`
-- `DB_MIGRATION_AUTO`
-- `DB_BACKFILL_REDACT`
+`storeRegistry.ts` 统一注册全部持久化 Store（含 `lifecycle_state` 与 `subscription_rule_templates`），确保备份导入导出与数据库镜像一致。
 
-### 前端信息架构
+### 前端结构
 
-- Layout：Sidebar + Header + Content + 移动端 Bottom Nav（`viewport-fit=cover` + `scroll-padding-bottom` 安全区适配）
-- CSS 分层与现代交互：`theme.css` 统一维护调色板、`accent-color` 与 `scrollbar-color`（传统 WebKit 滚动条封装于 `@supports not (scrollbar-color: auto)` 内）；`identity.css` 提供 Forced-Colors 安全的 `::after` `border-block-end` 活动标签指示、基于 `@supports (animation-timeline: scroll())` 的横向标签边缘渐隐遮罩、`container-type: inline-size` + 吸顶表头的键盘可聚焦 `.table-container`（`role="region"`、`tabIndex={0}`），以及 `prefers-reduced-motion` 约束下的 `scale: 0.98` 按压与 `ease-out` + `linear(...)` 弹窗动效
-- JS / TS 运行基线：`client/tsconfig.json` 面向 `ES2023`（采用 `AbortSignal.timeout`、`.toSorted()` 与 `structuredClone()`），通过 `rovingTabs.ts` 为水平标签页提供 WAI-ARIA 键盘导航
-- 管理：Dashboard（支持按用户 `localStorage` 定制区块与 UTF-8 BOM CSV 快照导出）、Inbounds、Users、Audit、3x-ui Capabilities、Node Tools
-- 运维：Settings（仅 `admin`）、Xray Console（仅 `admin`）、Servers（含 `admin` 专属 API Token 页签与 3x-ui v3 面板功能页签）
-- 系统工作台：Settings 内包含对外访问、安全审计、运维通知、数据备份，以及独立的系统状态与 Node Console
-- 用户自助：Subscriptions、Downloads（软件下载）、Account（账户中心）
-
-### 防护与伪装
-
-- `searchBotProtection` 中间件拦截搜索引擎爬虫和常见扫描器的探测请求
-- 站点伪装支持三套模板：`corporate`（城市周刊）、`blog`（影像笔记）、`nginx`（周末指南）；公开内容与站内运维、订阅、节点、审计等业务语义保持脱钩
-- 伪装模板使用启动时随机化的 CSS class 后缀，避免指纹识别
-- 公开订阅端点有独立的轻量限流器（60 次/分钟），与管理 API 限流策略分离
-
-### CI/CD
-
-- GitHub Actions CI（`.github/workflows/ci.yml`）在每次 push/PR 时自动运行服务端测试、客户端 lint + 测试 + 构建
-- Docker 工作流（`.github/workflows/docker.yml`）在 CI 通过后自动构建并推送镜像到 GHCR，支持手动触发
+- **布局与样式**：`Sidebar` + `Header` + 主内容区 + 移动端底部导航；样式按 `tokens.css` -> `theme.css` -> `identity.css` -> 按功能拆分的模块化样式表（如 `automation-and-rules.css`）分层维护，遵循键盘无障碍（`rovingTabs.ts`）与移动端安全区适配。
+- **管理工作区**：Dashboard、Servers（含 API Token 与 3x-ui v3 面板功能页签）、Inbounds、Users（含用户分组、重置策略与规则模板绑定）、Subscriptions（`分发与预览` / `规则模板` / `容灾与端口探测` 三个惰性加载工作区）、Audit、Capabilities、Tools。
+- **系统工作区（仅 `admin`）**：Settings（入口与订阅、安全与注册、自动化与巡检、通知渠道、数据备份、存储与状态、节点控制台）与 Xray Console。
+- **普通用户自助页**：Subscriptions（精简导入与规则模板切换）、Downloads、Account。
 
 ### 安全边界
 
-- **四层 RBAC 路由挂载与细粒度守卫**：`server/index.ts` 将 `/api/ws`、`/api/capabilities`、`/api/protocol-schemas`、`/api/audit`、`/api/traffic`、`/api/servers`、`/api/panel`、`/api/batch`、`/api/jobs`、`/api/user-policy`、`/api/user-groups`、`/api/users`、`/api/clients`、`/api/certificates` 与 `/api/system` 挂载在 `authMiddleware + auditorOrAbove` 之下，由各路由内部对写操作进一步要求 `operatorOrAbove`（如批量写操作、策略/分组/令牌修改、用户管理仅限普通 `user` 账号且禁止 `operator` 变更工作人员账号）或 `adminOnly`（如 `/api/xray`、`/api/system/settings`、`/api/system/credentials/rotate`、审计日志删除、全局系统配置与面板多节点/Token 管理）
-- **面板代理访问策略（`server/lib/proxyAccessPolicy.ts`）**：所有 `/api/panel/:serverId/*` 请求先做解码和 POSIX 路径规范化后再判定：`admin` 放行；`operator` 禁止访问 `ADMIN_ONLY_PATHS`（面板设置、凭据与 API Token `/panel/api/setting*`、原始数据库导入导出、3x-ui v3 多节点 `/panel/api/nodes*`、s-ui `tokens`/`users`/`sessions`/`settings`/`load`/`getdb`/`importdb`），且 `POST /sui/save` 仅允许写入非管理类对象白名单；`auditor` 仅限 `AUDITOR_GET_PATHS`（含 `clients/list/paged`、`clients/get/subId/*`、`clients/get/tgId/*`、`clients/groups*`、`hosts/*`、`sub-balancers` 等）及显式 `READ_ONLY_POST_PATHS`
-- **全局错误处理**：生产环境隐藏 500 堆栈与敏感细节并返回中英双语统一错误提示，对 `413` 请求体过大与 `400` JSON 解析错误返回本地化提示
-- 订阅公开访问通过 token 校验，不复用管理员会话
-- 首页访问路径和伪装首页只影响前端页面入口，不改变 `/api/subscriptions/public/*` 的公开订阅地址
-- 订阅内容构建时会先按持久化的服务器顺序，再按每台服务器的入站顺序聚合链接；排序变化不会改写已签发的订阅 URL
-- 生产环境会强制检查弱口令、弱用户名与弱密钥，且 `runtime.env` 不再落盘明文 `ADMIN_PASSWORD`
-- **静态加密与统一密钥轮换**：节点凭据、`systemSettingsStore`（Webhook 密钥与 Bark Key）、`certificateStore`（私钥与 Cloudflare API Token）及 `subscriptionTokenStore` 使用 `CREDENTIALS_SECRET` 加密存储，并可通过 `POST /api/system/credentials/rotate`（支持 `dryRun`）统一轮换；本地与 Telegram 备份采用 AES-256-GCM + scrypt v3 格式加密
-- 反向代理场景采用受控 `TRUST_PROXY` 与可选 `TRUST_CLOUDFLARE_HEADERS` / Cloudflare Edge IP 校验及从右向左 XFF 解析，防止伪造来源 IP
+- **四层 RBAC 路由守卫**：`/api/ws`、`/api/capabilities`、`/api/protocol-schemas`、`/api/audit`、`/api/traffic`、`/api/servers`、`/api/panel`、`/api/batch`、`/api/jobs`、`/api/user-policy`、`/api/user-groups`、`/api/users`、`/api/clients`、`/api/certificates` 与 `/api/system` 挂载在 `authMiddleware + auditorOrAbove` 之下；写操作按路由细分要求 `operatorOrAbove`（运维不得变更非 `user` 工作人员账号）或 `adminOnly`（`/api/xray`、`/api/system/settings`、`/api/system/automation/lifecycle/*`、规则模板增删改、凭据轮换与审计清空）。
+- **面板代理白名单（`lib/proxyAccessPolicy.ts`）**：先对路径做解码和 POSIX 规范化再鉴权；`operator` 禁止访问面板设置、Token、数据库导入导出和多节点接口，`auditor` 仅允许白名单内的只读 GET/POST 路径。
+- **订阅容灾与 SSRF 防护**：`inboundPortProbeService` 探测目标地址前会过滤回环、链路本地及私有保留网段；仅在端口连续失败达到阈值且全量故障比例未触发全局熔断（默认 70%）时才摘除入站。
+- **静态加密与轮换**：节点凭据、Webhook/Bark 密钥、证书私钥、Cloudflare Token 与订阅令牌使用 `CREDENTIALS_SECRET` 加密存储，支持 `POST /api/system/credentials/rotate` 统一轮换；备份采用 AES-256-GCM + scrypt v3。
+- **公开接口隔离**：公开订阅访问走独立令牌校验与 60 次/分钟限流；自定义入口路径和伪装首页不改写 `/api/subscriptions/public/*`。
 
-### 实时与后台任务
+### 后台调度与停机流程
 
-- **WebSocket 单次 Ticket 与载荷防护**：`/api/ws/ticket` 签发带 `jti` 与 `tokenVersion` 的短时票据；`verifyWsTicket` 维护已消费 `jti` 防重放缓存（上限 10,000），`wsServer.ts` 校验启用状态、`staff` 角色与 `tokenVersion` 并限制单帧载荷 `64 KiB`
-- **优雅停机链路**：`setupGracefulShutdown` 收到 `SIGTERM`/`SIGINT` 后停止健康巡检、缓存预热、Telegram 与到期提醒调度，顺序刷新通知队列、审计缓冲区、`securityAudit` 写入流与 DB 快照队列（`flushSnapshotQueue`），随后关闭 WebSocket、HTTP 服务、PostgreSQL 连接池与 SQLite 连接
-- `serverHealthMonitor` 在后台持续采样节点状态
-- `telegramAlertService` 负责结构化通知投递、可选命令菜单管理、周期摘要与重复事件聚合
-- `subscriptionExpiryNotifier` 定期检查订阅到期并触发通知
-- `securityAudit` 使用带日志轮转的持久化写入流与内存滑动窗口环形缓冲进行安全模式匹配，避免阻塞事件循环
-- `taskQueue` 设有容量上限（1000），超限时自动清理已完成任务
-- 批量任务与日志、流量统计都具有独立保留策略
-
-### 前端加载策略
-
-- `Dashboard` 首屏优先使用 WebSocket / 集群状态快照，只有在展开更重的在线明细时才补充跨节点扫描
-- `Users` 先渲染基础账号表，再后台同步节点统计，避免整页阻塞在全量面板请求上
-- `User Detail` 与 `Users` 共享节点面板缓存，减少同一批节点被重复扫描
-- 通知中心首屏只拉轻量预览与未读数，完整列表在用户展开通知面板后再补齐
-- `Settings` 按当前工作区分组惰性加载依赖状态，而不是在首次进入时一次性请求全部系统诊断数据
-
-### 推荐扩展方式
-
-- 新增接口时，优先补充 route -> service -> repository 的完整链路
-- 存储逻辑不要直接写死在 route 中，统一通过 store 或 repository 抽象
-- 涉及 UI 组件层级、浮层、表格和弹窗时，复用现有 Layout 与样式 token
-
-## English
-
-### System shape
-
-NMS is built from three layers:
-
-- Frontend: a React 18 + TypeScript + Vite SPA under `client/`, covering Dashboard, Servers, Inbounds, Users, Subscriptions, Audit, and System Settings with type models in `client/src/types/index.ts`
-- Backend: an Express app started by `server/index.ts` (with backward-compatible `server/index.js` loader), exposing REST APIs, WebSocket ticket endpoints, static asset hosting, and global error handling with domain types in `server/types/index.ts`
-- Data layer: file-backed stores under `data/` by default, with optional PostgreSQL or dual-write runtime modes
-
-### Request flow
-
-1. The browser loads the SPA or the built static assets; in production the real UI entry is controlled by `site.accessPath`, while non-matching document requests can render a public camouflage landing page when `site.camouflageEnabled` is enabled
-2. The frontend calls backend endpoints under `/api/*`
-3. The backend processes requests through auth, middleware, routes, services, and stores
-4. Real-time pages obtain a secure WebSocket ticket before connecting
-5. Panel-related actions are forwarded through the panel gateway and panel client services
-
-### Backend layers
-
-- `routes/`: HTTP entry points, response shape, and permission boundaries (`routes/*.ts`)
-- `services/`: business orchestration for subscriptions, email auth, user admin, and log aggregation (`services/*.ts`)
-- `repositories/` / `store/`: persistence adapters for file and database modes (`repositories/*.ts`, `store/*.ts`)
-- `lib/`: shared utilities such as health monitoring, auditing, alerts, protocol catalog, and mail delivery (`lib/*.ts`)
-- `db/`: PostgreSQL bootstrap, schema management, and runtime mode control (`db/*.ts`)
-- `types/`: core domain interfaces and API payload types (`types/*.ts`)
-
-### Key modules
-
-- Auth and security: `auth`, `middleware/auth.ts`, `services/authSessionService.ts`, `services/emailAuthService.ts`
-- Servers and panel access: `routes/servers.ts`, `services/panelGateway.ts`, `lib/panelClient.ts`, `lib/serverHealthMonitor.ts`, `lib/serverStatusService.ts`
-- Users and subscription administration: `routes/users.ts`, `routes/clients.ts`, `services/userAdminService.ts`, `lib/clientEntitlements.ts`
-- Subscription center and access audit: `routes/subscriptions.ts`, `services/subscriptionSyncService.ts`, `services/subscriptionAuditService.ts`, `lib/subscriptionAlias.ts`
-- Audit and traffic: `routes/audit.ts`, `routes/traffic.ts`, `store/trafficStatsStore.ts`, `lib/auditEventEnrichment.ts`
-- System settings and invite codes: `routes/system.ts`, `store/systemSettingsStore.ts`, `store/inviteCodeStore.ts`
-- Telegram notifications and digests: `lib/telegramAlertService.ts`, `lib/notifications.ts`, `lib/subscriptionExpiryNotifier.ts`, `lib/alertEngine.ts`
-- Security hardening: `lib/securityAudit.ts` (persistent write stream + in-memory ring buffer), `lib/batchRiskControl.ts`, `lib/taskQueue.ts` (queue capacity cap), `lib/requestIp.ts`, `lib/ipGeoResolver.ts`, `lib/ipIspResolver.ts`
-- Site camouflage: `lib/siteCamouflage.ts`, `middleware/siteCamouflage.ts`, `middleware/searchBotProtection.ts`
-
-### Storage modes
-
-| Mode | Read path | Write path | Recommended use |
-| --- | --- | --- | --- |
-| `file` | file | file | default development and small installs |
-| `dual` | file | file + PostgreSQL | migrations and staged rollout |
-| `db` | PostgreSQL | PostgreSQL | stable production |
-
-Related environment variables:
-
-- `DB_ENABLED`
-- `DB_URL`
-- `STORE_READ_MODE`
-- `STORE_WRITE_MODE`
-- `DB_MIGRATION_AUTO`
-- `DB_BACKFILL_REDACT`
-
-### Frontend information architecture
-
-- Layout: Sidebar + Header + Content + mobile Bottom Nav (`viewport-fit=cover` + `scroll-padding-bottom` safe-area adaptation)
-- CSS layers & modern interactions: `theme.css` owns the OKLCH-tuned palette, `accent-color`, and `scrollbar-color` (wrapping legacy `::-webkit-scrollbar` fallbacks inside `@supports not (scrollbar-color: auto)`); `identity.css` adds Forced-Colors-safe `::after` `border-block-end` active tab indicators, `@supports (animation-timeline: scroll())` horizontal edge-fade masks, container-query sticky-header keyboard-scrollable `.table-container` regions (`role="region"`, `tabIndex={0}`), and `prefers-reduced-motion`-guarded `scale: 0.98` press + `ease-out`/`linear(...)` spring popover animations
-- JS / TS runtime target: `client/tsconfig.json` targets `ES2023` (`AbortSignal.timeout`, `.toSorted()`, `structuredClone()`), with shared `rovingTabs.ts` WAI-ARIA keyboard navigation across horizontal tablists
-- Manage: Dashboard (per-user `localStorage` section visibility + UTF-8 BOM CSV snapshot export), Inbounds, Users, Audit, 3x-ui Capabilities, Node Tools
-- Operate: Settings (`admin` only), Xray Console (`admin` only), Servers (with `admin`-only API Tokens tab and 3x-ui v3 Panel Features tab)
-- System workbench: `Settings` groups external access, security audit, operations notifications, data backup, plus a separate system-status tab and the embedded Node Console
-- End-user self-service: Subscriptions, Downloads, Account
-
-### Protection and camouflage
-
-- `searchBotProtection` middleware blocks search engine crawlers and common scanner probes
-- Site camouflage supports three templates: `corporate` (city weekly), `blog` (photo notes), and `nginx` (weekend guide); public content stays detached from internal operations, subscriptions, nodes, audit, and related product language
-- Camouflage templates use startup-randomized CSS class suffixes to prevent fingerprinting
-- Public subscription endpoints have a dedicated lightweight rate limiter (60 req/min), separated from the admin API rate limiter
+- **后台服务**：`serverHealthMonitor`（节点健康采样与恢复事件）、`userLifecycleService`（周期流量重置、到期/超额自动停用与离线补偿重放）、`inboundPortProbeService`（TCP 入站端口探测与防抖熔断）、`telegramAlertService`、`subscriptionExpiryNotifier`。
+- **WebSocket 防护**：`/api/ws/ticket` 签发带 `jti` 与 `tokenVersion` 的单次票据，防重放缓存上限 10,000，单帧载荷限制 64 KiB。
+- **优雅停机**：收到 `SIGTERM`/`SIGINT` 后顺序停止上述后台调度，刷盘通知队列、审计缓冲、安全日志写入流与数据库快照队列，再关闭 WebSocket、HTTP、PostgreSQL 和 SQLite 连接。
 
 ### CI/CD
 
-- GitHub Actions CI (`.github/workflows/ci.yml`) runs server tests, client lint + tests + build on every push/PR
-- Docker workflow (`.github/workflows/docker.yml`) builds and pushes images to GHCR after CI passes, with manual dispatch support
+- `.github/workflows/ci.yml`：每次 push/PR 运行服务端测试、客户端 lint/typecheck/测试/构建与生产依赖漏洞扫描。
+- `.github/workflows/docker.yml`：CI 通过后构建并推送镜像到 GHCR，支持手动触发。
 
-### Security boundaries
+### 扩展约定
 
-- **4-tier RBAC route mounts & granular guards**: `server/index.ts` mounts `/api/ws`, `/api/capabilities`, `/api/protocol-schemas`, `/api/audit`, `/api/traffic`, `/api/servers`, `/api/panel`, `/api/batch`, `/api/jobs`, `/api/user-policy`, `/api/user-groups`, `/api/users`, `/api/clients`, `/api/certificates`, and `/api/system` behind `authMiddleware + auditorOrAbove`, while individual routes enforce `operatorOrAbove` on operational mutations (with staff-account protection preventing `operator` from creating, modifying, disabling, or deleting non-`user` accounts) and `adminOnly` on `/api/xray`, `/api/system/settings`, `/api/system/credentials/rotate`, and audit deletion
-- **Panel proxy access policy (`server/lib/proxyAccessPolicy.ts`)**: `/api/panel/:serverId/*` paths are decoded and POSIX-normalized before evaluation: `admin` has full access; `operator` is denied `ADMIN_ONLY_PATHS` (panel settings/credentials/API tokens, raw DB export/import, multi-node `/panel/api/nodes*`, s-ui `tokens`/`users`/`sessions`/`settings`/`load`/`getdb`/`importdb`) and `POST /sui/save` is constrained to an allowlist of non-admin objects; `auditor` is restricted to `AUDITOR_GET_PATHS` (including `clients/list/paged`, `clients/get/subId/*`, `clients/get/tgId/*`, `clients/groups*`, `hosts/*`, `sub-balancers`) and `READ_ONLY_POST_PATHS`
-- **Global error handler**: hides internal stacks in production with bilingual 413/400/4xx/500 JSON responses
-- Public subscription access uses token validation, not admin sessions
-- The configurable homepage access path and camouflage landing page only change how the UI entry is served; they do not rewrite `/api/subscriptions/public/*`
-- Subscription payloads are merged by persisted server order first and inbound order second; changing sort order does not rewrite issued subscription URLs
-- Production mode enforces checks against weak usernames, passwords, and secrets, and `securityBootstrap` avoids persisting plaintext `ADMIN_PASSWORD` in `${DATA_DIR}/runtime.env`
-- **Encryption at rest & unified rotation**: server credentials, `systemSettingsStore` (webhook secrets & Bark keys), `certificateStore` (`privateKey` & `cfApiToken`), and `subscriptionTokenStore` encrypt secrets using `CREDENTIALS_SECRET` and support unified rotation via `POST /api/system/credentials/rotate` (`dryRun` supported); local and Telegram backups use AES-256-GCM + scrypt v3 archives
-- Trusted proxy handling supports `TRUST_PROXY`, gated `TRUST_CLOUDFLARE_HEADERS` / Cloudflare edge IP range verification, and right-to-left XFF parsing to prevent client IP spoofing
+- 新增功能保持 `route -> service -> store/repository` 分层，不直接在路由里写磁盘或 SQL。
+- 新增持久化数据时同步在 `storeRegistry.ts` 注册，以接入统一备份与数据库双写。
+- 新增界面优先拆分为独立惰性加载组件，并复用 `tokens.css` 变量。
 
-### Real-time and background work
+---
 
-- **Single-use WebSocket tickets & payload caps**: `/api/ws/ticket` issues short-lived tokens carrying `jti` and `tokenVersion`; `verifyWsTicket` enforces a bounded single-use `jti` replay cache (10,000 max), and `wsServer.ts` validates active staff status, role, `tokenVersion`, and a `64 KiB` `maxPayload` cap
-- **Graceful shutdown pipeline**: `setupGracefulShutdown` stops background monitors, warmers, Telegram alerts, and expiry notifiers, flushes pending notifications, audit buffers, the `securityAudit` stream, and `flushSnapshotQueue`, then closes WebSocket, HTTP, PostgreSQL, and SQLite handles cleanly
-- `serverHealthMonitor` samples server health in the background
-- `telegramAlertService` handles structured Telegram delivery, optional command-menu management, periodic digests, and repeated-event aggregation
-- `subscriptionExpiryNotifier` periodically checks subscription expiry and dispatches notifications
-- `securityAudit` uses a rotating persistent write stream and an in-memory sliding-window ring buffer for security pattern matching, avoiding event-loop blocking
-- `taskQueue` enforces a capacity cap (1000) and auto-prunes completed tasks on overflow
-- Batch jobs, audit records, and traffic stats each have dedicated retention controls
+## English
 
-### Frontend loading strategy
+### System Layers
 
-- `Dashboard` prefers WebSocket or cached cluster snapshots on first paint, and only hydrates heavier online detail when the operator opens it
-- `Users` renders the base account table first and then syncs node statistics in the background
-- `User Detail` reuses the same server-panel cache path as `Users` to avoid rescanning the same nodes
-- The notification center fetches only unread count and a lightweight preview first, and expands into a fuller list only when the bell is opened
-- `Settings` lazily loads per-workspace diagnostics instead of fetching every system status block on first open
+NMS consists of three layers:
 
-### Preferred extension pattern
+- **Frontend**: React 18 + TypeScript + Vite SPA in `client/`, with shared types in `client/src/types/index.ts`.
+- **Backend**: Express + TypeScript service started via `server/index.ts` (with `server/index.js` entry shim), serving REST APIs, WebSocket updates, built SPA assets, and centralized error handling.
+- **Persistence**: local JSON files in `data/` by default, with optional PostgreSQL (`dual` or `db` runtime modes).
 
-- For new features, keep the route -> service -> repository chain explicit
-- Avoid embedding storage writes directly inside routes
-- Reuse existing layout patterns and UI tokens for floating panels, tables, and modal behavior
+### Request Flow
+
+1. Browser requests hit the static SPA (entry path governed by `site.accessPath`, with optional camouflage landing page for non-matching document paths).
+2. The SPA calls `/api/*` endpoints.
+3. Requests pass through auth, RBAC middleware, route handlers, services, and stores/repositories.
+4. Real-time views request a single-use ticket from `/api/ws/ticket` before opening a WebSocket.
+5. Panel mutations and reads are forwarded through `services/panelGateway.ts` and `lib/panelClient.ts`.
+
+### Backend Structure
+
+- `routes/`: HTTP entry points, validation, RBAC guards, and response formatting.
+- `services/`: business orchestration (user administration, subscription sync, email auth, log aggregation).
+- `repositories/` / `store/`: persistence adapters shared by file and PostgreSQL modes.
+- `lib/`: background workers and domain utilities (health checks, lifecycle automation, port probing, rule compilation, audit, alerts).
+- `db/`: PostgreSQL bootstrap, migrations, and storage mode switching.
+- `types/`: domain models and payload interfaces.
+
+### Core Modules
+
+- **Auth & Sessions**: `routes/auth.ts`, `middleware/auth.ts`, `services/authSessionService.ts`, `services/emailAuthService.ts`
+- **Servers & Panel Proxy**: `routes/servers.ts`, `services/panelGateway.ts`, `lib/panelClient.ts`, `lib/proxyAccessPolicy.ts`, `lib/serverHealthMonitor.ts`, `lib/serverStatusService.ts`
+- **Users & Policy Resolution**: `routes/users.ts`, `routes/clients.ts`, `routes/userPolicy.ts`, `routes/userGroups.ts`, `services/userAdminService.ts`, `lib/userPolicyResolver.ts`, `lib/clientEntitlements.ts`
+- **Lifecycle & Quota Automation**: `lib/userLifecycleService.ts`, `store/lifecycleStateStore.ts`, `routes/system.ts` (`/api/system/automation/*`), hooked into `serverHealthMonitor.onServerRecovered` for offline compensation replay
+- **Subscriptions, Rule Compilation & Failover**: `routes/subscriptions.ts`, `lib/inboundPortProbeService.ts`, `lib/subscriptionRuleCompiler.ts`, `store/subscriptionRuleTemplateStore.ts`, `services/subscriptionSyncService.ts`, `services/subscriptionAuditService.ts`, `lib/subscriptionAlias.ts`
+- **Audit & Traffic**: `routes/audit.ts`, `routes/traffic.ts`, `store/trafficStatsStore.ts`, `lib/auditEventEnrichment.ts`
+- **System Settings & Alerts**: `routes/system.ts`, `store/systemSettingsStore.ts`, `store/inviteCodeStore.ts`, `lib/telegramAlertService.ts`, `lib/notifications.ts`, `lib/subscriptionExpiryNotifier.ts`, `lib/alertEngine.ts`
+- **Security & Camouflage**: `lib/securityAudit.ts`, `lib/batchRiskControl.ts`, `lib/taskQueue.ts`, `lib/requestIp.ts`, `lib/ipGeoResolver.ts`, `lib/ipIspResolver.ts`, `lib/siteCamouflage.ts`, `middleware/siteCamouflage.ts`, `middleware/searchBotProtection.ts`
+
+### Storage Modes
+
+| Mode | Read Path | Write Path | Typical Use |
+| --- | --- | --- | --- |
+| `file` | file | file | default development and small deployments |
+| `dual` | file | file + PostgreSQL | migration and staged rollout |
+| `db` | PostgreSQL | PostgreSQL | production database mode |
+
+Environment variables: `DB_ENABLED`, `DB_URL`, `STORE_READ_MODE`, `STORE_WRITE_MODE`, `DB_MIGRATION_AUTO`, `DB_BACKFILL_REDACT`.
+
+All stores—including `lifecycle_state` and `subscription_rule_templates`—are registered in `storeRegistry.ts` so backups and database mirroring stay consistent.
+
+### Frontend Architecture
+
+- **Layout & Styling**: Sidebar, Header, main content, and mobile bottom navigation. Styles layer `tokens.css`, `theme.css`, `identity.css`, and feature-scoped modules (such as `automation-and-rules.css`) with roving-tab keyboard navigation (`rovingTabs.ts`) and mobile safe-area handling.
+- **Staff Workspaces**: Dashboard, Servers (with API Tokens and 3x-ui v3 Panel Features), Inbounds, Users (including user groups, reset schedules, and rule template bindings), Subscriptions (`Distribution & Preview`, lazy-loaded `Rule Templates`, and `Failover & Port Probe`), Audit, Capabilities, and Tools.
+- **Admin System Workbench (`admin` only)**: Settings (including lazy-loaded `Automation` tab and embedded Node Console) and Xray Console.
+- **End-User Self-Service**: Subscriptions, Downloads, and Account.
+
+### Security Boundaries
+
+- **4-tier RBAC**: staff routes mount behind `authMiddleware + auditorOrAbove`, with route-level `operatorOrAbove` for operational mutations (blocking operator edits on staff accounts) and `adminOnly` for `/api/xray`, `/api/system/settings`, lifecycle execution/preview, rule template writes, credential rotation, and audit clearing.
+- **Panel Proxy Allowlist (`lib/proxyAccessPolicy.ts`)**: paths are URL-decoded and POSIX-normalized before checking. `operator` is blocked from panel settings, tokens, DB import/export, and multi-node endpoints; `auditor` is limited to read-only allowlists.
+- **Failover SSRF Protection & Circuit Breaker**: `inboundPortProbeService` rejects loopback, link-local, and private network ranges before probing, debounces consecutive failures, and halts exclusion when the failure ratio exceeds the global threshold (default 70%).
+- **Encryption & Rotation**: stored node credentials, webhook/Bark secrets, certificate private keys, Cloudflare tokens, and subscription tokens are encrypted with `CREDENTIALS_SECRET` and rotated together via `POST /api/system/credentials/rotate`. Backups use AES-256-GCM + scrypt v3.
+- **Public Route Isolation**: public subscription endpoints use dedicated token validation and a 60 req/min rate limit; custom UI paths and camouflage landing pages never rewrite `/api/subscriptions/public/*`.
+
+### Background Workers and Shutdown
+
+- **Workers**: `serverHealthMonitor` (node health sampling and recovery events), `userLifecycleService` (scheduled resets, quota/expiry enforcement, compensation replay), `inboundPortProbeService` (TCP port checks and failover state), `telegramAlertService`, and `subscriptionExpiryNotifier`.
+- **WebSocket Protection**: single-use `jti` + `tokenVersion` tickets with a 10,000-entry replay cache and 64 KiB payload cap.
+- **Graceful Shutdown**: on `SIGTERM`/`SIGINT`, stops all background workers, flushes notification/audit/security/DB snapshot queues, and closes WebSocket, HTTP, PostgreSQL, and SQLite handles cleanly.
+
+### CI/CD
+
+- `.github/workflows/ci.yml`: runs server tests, client lint/typecheck/tests/build, and production dependency audits on push and PR.
+- `.github/workflows/docker.yml`: builds and pushes images to GHCR after CI passes.
+
+### Extension Guidelines
+
+- Keep `route -> service -> store/repository` boundaries clear; avoid direct file/SQL access in route handlers.
+- Register every new persistent store in `storeRegistry.ts` so backups and DB mirroring cover it automatically.
+- Build new complex views as modular lazy-loaded components using existing `tokens.css` variables.

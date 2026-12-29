@@ -12,6 +12,7 @@ import userRepository from '../repositories/userRepository.js';
 import serverRepository from '../repositories/serverRepository.js';
 import userPolicyRepository from '../repositories/userPolicyRepository.js';
 import userGroupRepository from '../repositories/userGroupRepository.js';
+import lifecycleStateStore from '../store/lifecycleStateStore.js';
 import {
     getInboundScopeKey,
     isProtocolAllowedByPolicy,
@@ -1106,6 +1107,14 @@ async function setManagedUserEnabled(id: string, payload: any = {}, actor: strin
         includeToggle: true,
         includeDeploy: enabled,
     }, deps);
+
+    if (sync.subscriptionEmail) {
+        try {
+            lifecycleStateStore.clearAutoSuspension(sync.subscriptionEmail);
+        } catch {
+            // best-effort
+        }
+    }
 
     if (enabled && sync.subscriptionEmail && sync.policy) {
         try {

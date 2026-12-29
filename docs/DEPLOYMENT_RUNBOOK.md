@@ -56,27 +56,20 @@ pm2 save
 
 The production startup entry now runs a preflight that fails fast when `.env` is unsafe or `client/dist/index.html` is missing.
 
-### Source Install Verification Status
+### Pre-Release Verification
 
-The source deployment path was re-verified on May 6, 2026 with:
+Before deploying a source build, run the root workspace checks:
 
 ```bash
-cd client
 npm ci
+npm run lint
+npm run typecheck
+npm run test:server
+npm run test:client
 npm run build
-npm test
-
-cd ../server
-npm ci
-npm test
 ```
 
-Recorded result:
-
-- `client`: install, production build, and full tests passed (`232/232`)
-- `server`: install and full tests passed (`313/313`)
-- `client`: `npm audit` reports `0` vulnerabilities after refreshing the Vite toolchain and transitive overrides
-- `server`: `npm audit` reports `0` vulnerabilities after moving `multer` to `2.x` and pinning `qs`
+Automation note: the user lifecycle engine starts in dry-run mode (`lifecycleDryRunOnly: true`) by default on fresh installs and upgrades. Review the dry-run preview in `Settings -> Automation` before enabling automated panel writes.
 
 ### Option 1.5: CI/CD Automated Build
 
@@ -293,27 +286,20 @@ pm2 save
 
 新的生产启动入口会先执行 preflight；如果 `.env` 不安全或 `client/dist/index.html` 缺失，会在真正启动前直接失败并输出修复提示。
 
-### 源码安装验证状态
+### 上线前本地验证
 
-已在 2026 年 5 月 6 日重新验证源码部署链路:
+源码构建部署前，可在仓库根目录执行完整检查：
 
 ```bash
-cd client
 npm ci
+npm run lint
+npm run typecheck
+npm run test:server
+npm run test:client
 npm run build
-npm test
-
-cd ../server
-npm ci
-npm test
 ```
 
-记录结果:
-
-- `client`: 依赖安装、生产构建和全量测试均通过（`232/232`）
-- `server`: 依赖安装和全量测试均通过（`313/313`）
-- `client`: 刷新 Vite 工具链及其传递依赖覆盖后，`npm audit` 为 `0` 告警
-- `server`: 升级 `multer` 到 `2.x` 并固定 `qs` 后，`npm audit` 为 `0` 告警
+自动化提示：全新部署或升级启动后，用户生命周期自动化默认处于观察/干跑模式（`lifecycleDryRunOnly: true`）。建议先在 `系统设置 -> 自动化与巡检` 中核对影响预览，再开启自动执行。
 
 ### 方式二: Docker 部署
 

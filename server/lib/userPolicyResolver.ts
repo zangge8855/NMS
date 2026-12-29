@@ -3,6 +3,7 @@ import { ALL_CLIENT_PROTOCOLS } from './clientProtocols.js';
 const ALLOWED_PROTOCOLS = ALL_CLIENT_PROTOCOLS;
 const POLICY_SCOPE_MODES = new Set<string>(['all', 'selected', 'none']);
 const TRAFFIC_RESET_CYCLES = new Set<string>(['none', 'hourly', 'daily', 'weekly', 'monthly']);
+const TRAFFIC_RESET_ANCHORS = new Set<string>(['calendar', 'rolling']);
 const IP_LIMIT_POLICIES = new Set<string>(['first-wins', 'last-wins']);
 
 function normalizeEmail(value: unknown): string {
@@ -49,6 +50,12 @@ function normalizeTrafficResetCycle(value: unknown, fallback: string = 'none'): 
     return TRAFFIC_RESET_CYCLES.has(fallback) ? fallback : 'none';
 }
 
+function normalizeTrafficResetAnchor(value: unknown, fallback: string = 'calendar'): string {
+    const text = String(value || '').trim().toLowerCase();
+    if (TRAFFIC_RESET_ANCHORS.has(text)) return text;
+    return TRAFFIC_RESET_ANCHORS.has(fallback) ? fallback : 'calendar';
+}
+
 function normalizeIpLimitPolicy(value: unknown, fallback: string = 'first-wins'): string {
     const text = String(value || '').trim().toLowerCase();
     if (IP_LIMIT_POLICIES.has(text)) return text;
@@ -69,6 +76,9 @@ export interface SanitizedPolicy {
     speedLimitUp: number;
     speedLimitDown: number;
     trafficResetCycle: string;
+    trafficResetAnchor: string;
+    trafficResetAnchorAt: number;
+    subscriptionRuleTemplateId: string;
     ipLimitPolicy: string;
     tgId: number;
     group: string;
@@ -134,6 +144,19 @@ function sanitizePolicy(input: any = {}, options: { defaults?: any } = {}): Sani
             input.trafficResetCycle,
             normalizeTrafficResetCycle(defaults.trafficResetCycle, 'none')
         ),
+        trafficResetAnchor: normalizeTrafficResetAnchor(
+            input.trafficResetAnchor,
+            normalizeTrafficResetAnchor(defaults.trafficResetAnchor, 'calendar')
+        ),
+        trafficResetAnchorAt: normalizeNonNegativeInt(
+            input.trafficResetAnchorAt,
+            normalizeNonNegativeInt(defaults.trafficResetAnchorAt, 0)
+        ),
+        subscriptionRuleTemplateId: normalizeText(
+            input.subscriptionRuleTemplateId !== undefined
+                ? input.subscriptionRuleTemplateId
+                : (defaults.subscriptionRuleTemplateId || '')
+        ).slice(0, 64),
         ipLimitPolicy: normalizeIpLimitPolicy(input.ipLimitPolicy, defaults.ipLimitPolicy || 'first-wins'),
         tgId: Number(input.tgId ?? defaults.tgId ?? 0) || 0,
         group: String(input.group ?? defaults.group ?? '').trim(),
@@ -278,6 +301,7 @@ export {
     ALLOWED_PROTOCOLS,
     IP_LIMIT_POLICIES,
     POLICY_SCOPE_MODES,
+    TRAFFIC_RESET_ANCHORS,
     TRAFFIC_RESET_CYCLES,
     getInboundScopeKey,
     isInboundAllowedByPolicy,
