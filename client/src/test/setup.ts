@@ -1,6 +1,10 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach, beforeAll, vi } from 'vitest';
+import { registerLocaleMessages } from '../i18n/messages';
+import enUSMessages from '../i18n/messages.en';
+
+registerLocaleMessages('en-US', enUSMessages);
 
 function createMemoryStorage(): Storage {
     const items = new Map<string, string>();

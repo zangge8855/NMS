@@ -193,6 +193,7 @@ function getSubscriptionCopy(locale = 'zh-CN', { userCount = 0, nodeCount = 0 } 
             userSubtitle: 'Select a config format and import it into your client.',
             adminSubtitle: 'Select a config format to copy the URL or scan the QR code.',
             available: 'Subscription Ready',
+            quotaExhausted: 'Quota Exhausted',
             unavailable: 'Subscription Unavailable',
             nodeCount: `${nodeCount} nodes`,
             currentProfileFallback: 'Choose a config',
@@ -267,6 +268,7 @@ function getSubscriptionCopy(locale = 'zh-CN', { userCount = 0, nodeCount = 0 } 
         userSubtitle: '选择配置格式并导入客户端',
         adminSubtitle: '选择配置格式，复制地址或扫码导入',
         available: '订阅可用',
+        quotaExhausted: '流量已耗尽',
         unavailable: '订阅不可用',
         nodeCount: `${nodeCount} 个节点`,
         currentProfileFallback: '请选择订阅类型',
@@ -287,7 +289,7 @@ function getSubscriptionCopy(locale = 'zh-CN', { userCount = 0, nodeCount = 0 } 
         userStepText: '选择客户端支持的格式。',
         copyOrScanTitle: '复制或导入',
         copyOrScanText: '复制地址、扫码或快捷导入。',
-        resetRiskTitle: '地址泄露再重置',
+        resetRiskTitle: '地址泄露时再重置',
         resetRiskText: '重置后旧地址立即失效。',
         heroTitle: '导入你的订阅',
         heroText: '选择配置格式后复制、扫码或快捷导入。',
@@ -541,6 +543,13 @@ export default function Subscriptions() {
     // Without a quota there is nothing to fill: unlimited meters show the
     // figure alone instead of an empty or misleadingly full bar.
     const hasTrafficLimit = trafficLimitBytes > 0;
+    const isQuotaExhausted = Boolean(hasTrafficLimit && remainingTrafficBytes <= 0);
+    const subscriptionStatusLabel = !result?.subscriptionActive
+        ? ui.unavailable
+        : (isQuotaExhausted ? ui.quotaExhausted : ui.available);
+    const subscriptionStatusToneClass = !result?.subscriptionActive
+        ? 'badge-warning'
+        : (isQuotaExhausted ? 'badge-danger' : 'badge-success');
     const usedTrafficProgress = hasTrafficLimit
         ? clampProgress((usedTrafficBytes / trafficLimitBytes) * 100)
         : 0;
@@ -882,9 +891,9 @@ export default function Subscriptions() {
                                 <p className="subscription-user-subtitle">{ui.heroText}</p>
                             </div>
                             <div className="subscription-user-status-pills">
-                                <span className={`badge ${result.subscriptionActive ? 'badge-success' : 'badge-warning'}`}>
+                                <span className={`badge ${subscriptionStatusToneClass}`}>
                                     <span className="subscription-status-pulse-dot" aria-hidden="true" />
-                                    {result.subscriptionActive ? ui.available : ui.unavailable}
+                                    {subscriptionStatusLabel}
                                 </span>
                                 <span className="badge badge-neutral">{ui.nodeCount}</span>
                             </div>
@@ -1062,8 +1071,8 @@ export default function Subscriptions() {
         <div className="subscription-user-panel subscription-user-panel--summary subscription-user-panel--side">
             <div className="subscription-user-panel-title">{ui.summaryTitle}</div>
             <div className="subscription-user-panel-meta" aria-label={ui.summaryTitle}>
-                <span className={`badge ${result.subscriptionActive ? 'badge-success' : 'badge-warning'}`}>
-                    {result.subscriptionActive ? ui.available : ui.unavailable}
+                <span className={`badge ${subscriptionStatusToneClass}`}>
+                    {subscriptionStatusLabel}
                 </span>
                 <span className="badge badge-neutral">
                     {activeProfileLabel || activeProfile?.label || ui.currentProfileFallback}

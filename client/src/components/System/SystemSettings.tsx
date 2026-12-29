@@ -7,6 +7,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useConfirm } from '../../contexts/ConfirmContext';
 import { useI18n } from '../../contexts/LanguageContext';
 import { copyToClipboard, formatBytes, formatDateTime as formatDateTimeValue, getErrorMessage } from '../../utils/format';
+import { handleRovingTabKeyDown } from '../../utils/rovingTabs';
 import {
     HiOutlineArrowDownTray,
     HiOutlineArrowUpTray,
@@ -3597,7 +3598,20 @@ export default function SystemSettings() {
             <div className="page-content page-content--wide page-enter settings-page">
                 <div className="settings-shell">
                     <div className="card settings-nav">
-                        <div className="settings-nav-list settings-nav-list--workspace">
+                        <div
+                            className="settings-nav-list settings-nav-list--workspace"
+                            role="tablist"
+                            aria-label={t('pages.settings.title')}
+                            onKeyDown={(e) => handleRovingTabKeyDown(
+                                e,
+                                workspaceNavItems.map((item) => ({ id: item.id })),
+                                activeWorkspaceSectionId,
+                                (id) => {
+                                    const target = workspaceNavItems.find((item) => item.id === id);
+                                    if (target) setRequestedView(target.routeTab);
+                                }
+                            )}
+                        >
                             {workspaceNavItems.map((item) => {
                                 const Icon = item.icon;
                                 const isActive = item.id === activeWorkspaceSectionId;
@@ -3613,8 +3627,11 @@ export default function SystemSettings() {
                                     <button
                                         key={item.id}
                                         type="button"
+                                        role="tab"
+                                        id={`settings-tab-${item.id}`}
                                         className={`settings-nav-item${isActive ? ' is-active' : ''}${isDirty ? ' is-dirty' : ''}`}
-                                        aria-pressed={isActive}
+                                        aria-selected={isActive}
+                                        tabIndex={isActive ? 0 : -1}
                                         aria-label={item.label}
                                         onClick={() => setRequestedView(item.routeTab)}
                                     >

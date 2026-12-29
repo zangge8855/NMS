@@ -8,6 +8,7 @@ import { isEnglishLocale, pickLocalizedText, resolveRequestLocale, type AppLocal
 
 const UI_ACTION_LABELS_EN: Record<string, string> = {
     '节点控制台': 'Node Console',
+    '节点详情': 'Node Detail',
     '日志中心': 'Logs',
     '官方文档': 'Docs',
     '登录页': 'Sign In',
@@ -21,10 +22,116 @@ const UI_ACTION_LABELS_EN: Record<string, string> = {
     's-ui 面板': 's-ui Panel',
 };
 
+const CAPABILITY_ZH_COPY: Record<string, { label?: string; description?: string; note?: string }> = {
+    // Tools & API capabilities (3x-ui & s-ui)
+    uuid: { label: 'UUID 生成', description: '由节点面板生成 VMess / VLESS UUID。' },
+    x25519: { label: 'X25519 密钥', description: '生成 REALITY 传输层所需的 X25519 密钥对。' },
+    mldsa65: { label: 'ML-DSA-65 密钥', description: '生成新版 3x-ui 抗量子签名材料（ML-DSA-65）。' },
+    mlkem768: { label: 'ML-KEM-768 密钥', description: '由节点面板生成 ML-KEM-768 密钥封装材料。' },
+    vlessEnc: { label: 'VLESS 加密', description: '生成节点面板支持的 VLESS 加密参数。' },
+    echCert: { label: 'ECH 证书', description: '在节点支持时生成 Encrypted Client Hello (ECH) 证书。' },
+    wireguardKeypair: { label: 'WireGuard 密钥对', description: '由节点面板生成 Curve25519 WireGuard 密钥对。' },
+    panelLogs: { label: '面板日志', description: '通过 3x-ui 日志接口读取面板运行日志。' },
+    panelUpdateInfo: { label: '面板更新检查', description: '维护前查询节点当前版本与上游最新版本。' },
+    xrayMetricsState: { label: 'Xray 指标状态', description: '查看新版 3x-ui 暴露的运行时指标采集状态。' },
+    xrayObservatory: { label: 'Xray 观测探针', description: '查看新版 3x-ui 暴露的出站连通性观测结果。' },
+    realityWatch: { label: 'REALITY 目标巡检', description: 'REALITY 入站备用目标自动切换与健康巡检（3x-ui v3.12+）。' },
+    openvpnStatus: { label: 'OpenVPN 出站', description: '查看 3x-ui v3.13+ 实验性 OpenVPN 出站状态。' },
+    remoteCertHash: { label: '远端证书固定', description: '抓取目标出站或订阅域名的实时 TLS SHA-256 指纹（3x-ui v3.13+）。' },
+    scanRealityTarget: { label: 'REALITY 目标探测', description: '探测候选 REALITY 握手目标并评估可行性与延迟（3x-ui v3.12+）。' },
+    sharedNodeRouting: { label: '多节点共享路由', description: '将主路由规则列表同步下发到选定子节点（3x-ui v3.13+）。' },
+    hwidBlock: { label: 'HWID 设备封禁', description: '按设备硬件标识封禁或解封订阅设备并保留历史记录（3x-ui v3.12+）。' },
+    clientUsageHistory: { label: '客户端用量历史', description: '查询单个客户端按节点维度的用量历史与变更记录（3x-ui v3.12+）。' },
+    customGeoResources: { label: '自定义 Geo 资源', description: '旧版 3x-ui（< 3.3.1）遗留的自定义 GeoIP / GeoSite 资源接口，上游已移除。' },
+    xrayLogs: { label: 'Xray 日志', description: '读取节点暴露的 Xray 内核运行日志。' },
+    apiLogin: { label: 'API 登录认证', description: '建立节点面板登录会话与 Cookie 凭证。' },
+    inboundList: { label: '入站列表', description: '获取节点面板全部已配置入站规则。' },
+    inboundGet: { label: '入站详情', description: '按入站 ID 查询单个入站完整配置。' },
+    inboundAdd: { label: '新增入站', description: '在节点面板创建新的入站协议配置。' },
+    inboundUpdate: { label: '更新入站', description: '修改已有入站规则的协议与传输参数。' },
+    inboundDel: { label: '删除入站', description: '从节点面板移除指定入站规则。' },
+    inboundOnlines: { label: '入站在线状态', description: '获取当前活跃入站下的在线客户端与会话信息。' },
+    inboundAddClient: { label: '新增客户端（旧版）', description: '通过传统表单向单个入站添加客户端。' },
+    inboundUpdateClient: { label: '更新客户端（旧版）', description: '更新绑定到单个入站的客户端配置。' },
+    inboundDelClient: { label: '删除客户端（旧版）', description: '从旧版入站中解绑或删除指定客户端。' },
+    inboundClientIps: { label: '客户端 IP（旧版）', description: '在旧版面板中按邮箱查询客户端连接 IP 记录。' },
+    inboundClearClientIps: { label: '清理客户端 IP（旧版）', description: '在旧版面板中清空指定邮箱的连接 IP 历史。' },
+    v3ClientAdd: { label: '新增客户端（V3）', description: '全局创建客户端并一次绑定到多个入站。' },
+    v3ClientUpdate: { label: '更新客户端（V3）', description: '跨全部关联入站统一更新客户端参数。' },
+    v3ClientDel: { label: '删除客户端（V3）', description: '从节点所有入站配置中彻底删除客户端。' },
+    v3ClientGet: { label: '客户端详情（V3）', description: '按邮箱查询全局客户端记录及其入站映射。' },
+    v3ClientOnlines: { label: '全局在线客户端（V3）', description: '列出节点面板当前全部在线客户端。' },
+    v3ClientOnlinesByGuid: { label: '按 GUID 查在线（V3）', description: '按子节点 GUID 分组查询在线连接。' },
+    v3ClientOnlinesByNode: { label: '按节点查在线（V3）', description: '按节点维度查询在线连接。' },
+    v3ClientLastOnline: { label: '最近在线时间（V3）', description: '获取全部客户端最近一次在线时间戳。' },
+    v3ClientIps: { label: '客户端 IP（V3）', description: '全局查询指定客户端邮箱的活跃连接 IP。' },
+    v3ClientClearIps: { label: '清理客户端 IP（V3）', description: '全局清空指定客户端邮箱的连接 IP 记录。' },
+    v3ClientAttach: { label: '挂载客户端（V3）', description: '将已有客户端邮箱追加绑定到其他入站。' },
+    v3ClientDetach: { label: '解绑客户端（V3）', description: '从指定入站移除客户端绑定而不删除主记录。' },
+    v3ClientBulkAdjust: { label: '批量调整客户端（V3）', description: '批量修改多个客户端的配额、到期时间或状态。' },
+    v3ClientResetTraffic: { label: '重置客户端流量（V3）', description: '清空指定客户端的已用流量计数。' },
+    serverStatus: { label: '节点运行状态', description: '获取节点 CPU、内存、磁盘、网络与内核状态。' },
+    xrayVersionGet: { label: '获取 Xray 版本', description: '查询节点可用与当前安装的 Xray 版本列表。' },
+    xrayInstall: { label: '切换 Xray 版本', description: '安装或切换节点运行的 Xray 内核版本。' },
+    xrayRestart: { label: '重启 Xray 服务', description: '重启节点上的 Xray 核心服务。' },
+    dbExport: { label: '导出面板数据库', description: '从单节点导出完整面板数据库备份文件。' },
+    dbImport: { label: '导入面板数据库', description: '上传并恢复单节点面板数据库。' },
+    geofileUpdate: { label: '更新 Geo 数据', description: '触发节点刷新 GeoIP / GeoSite 规则库。' },
+    telegramBackupTrigger: { label: '触发 Telegram 备份', description: '触发节点面板通过 Telegram 机器人发送备份。' },
+    // s-ui specific tools
+    clientList: { label: '客户端列表', description: '获取 s-ui 面板管理的全部客户端账户。' },
+    tlsProfiles: { label: 'TLS / REALITY 模板', description: '读取 s-ui 面板中保存的可复用 TLS / REALITY 模板。', note: 'NMS 支持查看并挂载现有模板；证书与 REALITY 密钥仍在 s-ui 中维护。' },
+    realityKeypair: { label: 'REALITY 密钥对', description: '通过 s-ui 面板生成 REALITY 公私钥对。' },
+    coreLogs: { label: 'sing-box 日志', description: '读取 s-ui 节点暴露的 sing-box 核心运行日志。' },
+    coreControl: { label: 'sing-box 核心控制', description: '控制 s-ui 节点的 sing-box 启动、停止与重启。' },
+    databaseExport: { label: '导出 s-ui 数据库', description: '导出 s-ui 面板数据库备份文件。' },
+    outbounds: { label: '出站配置', description: '读取 s-ui 节点的 sing-box 出站列表。' },
+    endpoints: { label: '端点配置', description: '读取 s-ui 节点的 sing-box Endpoints 列表。' },
+    routeRules: { label: '路由规则', description: '读取 s-ui 节点的 sing-box 路由规则列表。' },
+    dnsServers: { label: 'DNS 服务器', description: '读取 s-ui 节点的 DNS 服务器列表。' },
+    dnsRules: { label: 'DNS 规则', description: '读取 s-ui 节点的 DNS 路由规则列表。' },
+    // System modules (3x-ui & s-ui)
+    xrayVersion: { label: 'Xray 版本管理', note: '可在节点控制台中查看版本列表、安装切换并重启 Xray。' },
+    xrayConfig: { label: 'Xray 配置查看', note: 'NMS 支持查看节点当前生效配置，不会破坏私有模板结构。' },
+    xrayRouting: { label: 'Xray 路由 / 出站 / DNS', note: '可在 Xray 设置页可视化编辑路由规则、出站、DNS 与均衡器。' },
+    twoFactor: { label: '管理员双因素认证 (TOTP)', note: '在账户中心为每位管理员配置 TOTP 验证与备用恢复码。' },
+    databaseManagement: { label: '面板数据库管理', note: '仅在单节点维度支持数据库导出与恢复。' },
+    geofile: { label: 'Geo 规则库更新', note: '已集成 GeoIP 与 GeoSite 一键更新操作。' },
+    telegramBackup: { label: 'Telegram 面板备份', note: '可在节点控制台直接触发备份；机器人凭据仍保留在面板端。' },
+    panelSelfUpdate: { label: '面板版本检测', note: '通过节点工具查看当前与最新面板版本，辅助运维升级。' },
+    xrayRuntimeMetrics: { label: 'Xray 运行时指标', note: '可在节点工具中查看新版 3x-ui 指标采集与观测探针结果。' },
+    telegramBot: { label: 'Telegram 告警与机器人', note: '可在系统设置中配置 Telegram 告警推送与低风险值班指令。' },
+    panelWebBasePath: { label: '面板 Web 路径前缀', note: '高风险入口路径变更目前建议在 3x-ui 面板内直接调整。' },
+    panelCertificatePath: { label: '面板证书路径', note: '面板自身 SSL 证书路径目前保留在 3x-ui 面板侧管理。' },
+    cloudflareWarp: { label: 'Cloudflare WARP', note: '涉及底层网络栈的高风险变更保持文档引导模式。' },
+    fail2ban: { label: 'Fail2Ban 防护', note: '主机级安全加固建议由节点运维人员按官方文档配置。' },
+    singboxCore: { label: 'sing-box 核心控制', note: '支持通过 s-ui 接口执行 sing-box 重启、停止与维护模式切换。' },
+    suiInbounds: { label: 'sing-box 入站管理', note: '按原生 sing-box JSON 语义编辑入站，并复用 s-ui TLS 模板。' },
+    suiClients: { label: '客户端与分享链接', note: '单个 s-ui 客户端可挂载多条入站，订阅自动复用 s-ui 生成链接。' },
+    suiRouting: { label: '出站 / 端点 / 路由 / DNS', note: 'sing-box 高级路由、出站、端点与 DNS 目前保留在 s-ui 面板编辑。' },
+    suiApiTokens: { label: '面板 API 令牌', note: 'NMS 通过会话认证支持查看、签发与删除 s-ui API 令牌。' },
+    suiSettings: { label: '面板与原生订阅设置', note: 's-ui 面板端口、路径前缀与原生订阅服务由 s-ui 侧维护。' },
+};
+
 function localizeUiActionLabel(label: unknown, locale: AppLocale): string {
     const raw = String(label || '');
     if (!isEnglishLocale(locale)) return raw;
     return UI_ACTION_LABELS_EN[raw] || raw;
+}
+
+function localizeCapabilityEntry<T extends Record<string, any>>(item: T, locale: AppLocale, fallbackKey = ''): T {
+    const key = String(item?.key || fallbackKey || '').trim();
+    const localized: Record<string, any> = {
+        ...item,
+        uiActionLabel: localizeUiActionLabel(item.uiActionLabel, locale),
+    };
+    if (!isEnglishLocale(locale) && key && CAPABILITY_ZH_COPY[key]) {
+        const zh = CAPABILITY_ZH_COPY[key];
+        if (zh.label && 'label' in item) localized.label = zh.label;
+        if (zh.description && 'description' in item) localized.description = zh.description;
+        if (zh.note && 'note' in item) localized.note = zh.note;
+    }
+    return localized as T;
 }
 
 const router = Router();
@@ -1262,19 +1369,15 @@ function buildCapabilitiesPayload({
 
     const localizedTools = Object.entries(tools || {}).reduce((acc: any, [key, value]: [string, any]) => {
         if (value && typeof value === 'object') {
-            acc[key] = {
-                ...value,
-                uiActionLabel: localizeUiActionLabel(value.uiActionLabel, resolvedLocale),
-            };
+            acc[key] = localizeCapabilityEntry(value, resolvedLocale, key);
         } else {
             acc[key] = value;
         }
         return acc;
     }, {});
-    const systemModules = (isSui ? SUI_SYSTEM_MODULES : SYSTEM_MODULES).map((item) => ({
-        ...item,
-        uiActionLabel: localizeUiActionLabel(item.uiActionLabel, resolvedLocale),
-    }));
+    const systemModules = (isSui ? SUI_SYSTEM_MODULES : SYSTEM_MODULES).map((item) => (
+        localizeCapabilityEntry(item, resolvedLocale)
+    ));
 
     return {
         serverId,

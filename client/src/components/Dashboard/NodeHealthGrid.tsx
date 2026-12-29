@@ -229,7 +229,9 @@ function NodeTile({ server, serverData, trend = [], showSparkline = false, ping 
             : [];
     const extraRemarkCount = Math.max(0, Number(serverData?.nodeRemarkCount || 0) - remarkPreview.length);
     const remarksTitle = Array.isArray(serverData?.nodeRemarks) ? serverData.nodeRemarks.join(' / ') : '';
-    const statusLabel = `${server.name} — ${color.label}`;
+    const nodeDisplayName = String(server?.name || server?.url || server?.id || '').trim();
+    const resolvedToneLabel = String(color.label || '').trim() || (isOnline ? copy.healthy : copy.offline);
+    const statusLabel = nodeDisplayName ? `${nodeDisplayName} — ${resolvedToneLabel}` : resolvedToneLabel;
     const sparkline = buildSparkline(trend);
     const handleOpen = () => navigate(`/servers/${server.id}`);
     const handleKeyDown = (event: React.KeyboardEvent) => {

@@ -153,24 +153,6 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@font-face {
-  font-family: 'NMS Nav CJK';
-  font-style: normal;
-  font-display: block;
-  font-weight: 100 900;
-  src: url('@fontsource-variable/noto-sans-sc/files/noto-sans-sc-113-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+83DC;
-}
-
-@font-face {
-  font-family: 'NMS Nav CJK';
-  font-style: normal;
-  font-display: block;
-  font-weight: 100 900;
-  src: url('@fontsource-variable/noto-sans-sc/files/noto-sans-sc-117-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+5355;
-}
-
 /* --- Base --- */
 *,
 *::before,
@@ -190,8 +172,8 @@ html {
 html:lang(zh),
 html:lang(zh-CN),
 html:lang(zh-Hans) {
-  --font-family: 'Noto Sans SC Variable', 'Source Han Sans SC', 'Source Han Sans CN', 'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
-  --font-display: 'Noto Sans SC Variable', 'Source Han Sans SC', 'Source Han Sans CN', 'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  --font-family: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Source Han Sans CN', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Schibsted Grotesk Variable', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
 }
 
 body {

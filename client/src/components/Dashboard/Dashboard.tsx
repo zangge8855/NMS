@@ -981,11 +981,15 @@ export default function Dashboard({
 
     const toggleDashboardSection = useCallback((sectionKey: DashboardSectionKey) => {
         setVisibleSections((current) => {
+            const nextEnabled = !current[sectionKey];
             const next = {
                 ...current,
-                [sectionKey]: !current[sectionKey],
+                [sectionKey]: nextEnabled,
             };
             writeDashboardSections(sectionsStorageKey, next);
+            if (sectionKey === 'onlineSessions' && nextEnabled) {
+                setShowOnlineDetail(true);
+            }
             return next;
         });
     }, [sectionsStorageKey]);
@@ -1000,6 +1004,23 @@ export default function Dashboard({
         setCustomizeOpen(false);
         requestAnimationFrame(() => customizeBtnRef.current?.focus());
     }, []);
+
+    useEffect(() => {
+        if (!customizeOpen) return undefined;
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                closeCustomizePanel();
+            }
+        };
+        const handleClosePopovers = () => setCustomizeOpen(false);
+        document.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('nms:close-popovers', handleClosePopovers);
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('nms:close-popovers', handleClosePopovers);
+        };
+    }, [customizeOpen, closeCustomizePanel]);
 
     const clusterSystemTrends = useMemo(
         () => summarizeClusterSystemTrends(serverStatuses, serverTrendHistory),
@@ -1908,6 +1929,36 @@ export default function Dashboard({
                     {renderDashboardHeaderActions()}
                 </Header>
                 <div className="page-content page-content--wide page-enter dashboard-page">
+                    {isCompactLayout && (
+                        <div className="dashboard-mobile-actions" aria-label={locale === 'en-US' ? 'Dashboard actions' : '仪表盘快捷操作'}>
+                            <button
+                                type="button"
+                                className={`btn btn-sm btn-secondary${customizeOpen ? ' is-open' : ''}`}
+                                onClick={() => setCustomizeOpen((value) => !value)}
+                                aria-expanded={customizeOpen}
+                            >
+                                <HiOutlineAdjustmentsHorizontal aria-hidden="true" />
+                                <span>{opsCopy.dashboard.customizeButton}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-secondary"
+                                onClick={handleExportSnapshot}
+                            >
+                                <HiOutlineArrowDownTray aria-hidden="true" />
+                                <span>{opsCopy.dashboard.exportButton}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className={`btn btn-sm btn-secondary${autoRefresh ? ' is-on' : ''}`}
+                                onClick={toggleAutoRefresh}
+                                aria-pressed={autoRefresh}
+                            >
+                                <HiOutlineArrowPath aria-hidden="true" />
+                                <span>{autoRefresh ? t('pages.dashboardCommon.autoRefreshOn') : t('pages.dashboardCommon.autoRefreshOff')}</span>
+                            </button>
+                        </div>
+                    )}
                     {customizeOpen && (
                         <DashboardCustomizePanel
                             panelId={customizePanelId}

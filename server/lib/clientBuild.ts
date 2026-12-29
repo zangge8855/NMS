@@ -160,14 +160,53 @@ export interface ClientBuildFallbackHandlerOptions {
     readClientIndexFile?: (file: string) => string;
 }
 
+const defaultReadClientIndexFile = (file: string): string => fs.readFileSync(file, 'utf8');
+
 export function createClientBuildFallbackHandler({
     clientIndexFile,
     hasClientIndex,
     missingBuildMessage = DEFAULT_MISSING_CLIENT_BUILD_MESSAGE,
     getSiteAccessPath = () => '/',
     getSiteConfig = null,
-    readClientIndexFile = (file: string) => fs.readFileSync(file, 'utf8'),
+    readClientIndexFile = defaultReadClientIndexFile,
 }: ClientBuildFallbackHandlerOptions) {
+    const useDiskCache = readClientIndexFile === defaultReadClientIndexFile;
+    let cachedMtimeMs = -1;
+    let cachedSize = -1;
+    let cachedRawHtml = '';
+    const injectedCache = new Map<string, string>();
+
+    const readCachedHtml = (): string => {
+        if (!useDiskCache) {
+            return readClientIndexFile(clientIndexFile);
+        }
+        const stat = fs.statSync(clientIndexFile);
+        if (stat.mtimeMs !== cachedMtimeMs || stat.size !== cachedSize || !cachedRawHtml) {
+            cachedRawHtml = defaultReadClientIndexFile(clientIndexFile);
+            cachedMtimeMs = stat.mtimeMs;
+            cachedSize = stat.size;
+            injectedCache.clear();
+        }
+        return cachedRawHtml;
+    };
+
+    const getInjectedHtml = (siteAccessPath: string): string => {
+        if (!useDiskCache) {
+            return injectClientBasePath(readClientIndexFile(clientIndexFile), siteAccessPath);
+        }
+        const rawHtml = readCachedHtml();
+        const existing = injectedCache.get(siteAccessPath);
+        if (existing !== undefined) {
+            return existing;
+        }
+        const rendered = injectClientBasePath(rawHtml, siteAccessPath);
+        if (injectedCache.size > 16) {
+            injectedCache.clear();
+        }
+        injectedCache.set(siteAccessPath, rendered);
+        return rendered;
+    };
+
     return (req: Request, res: Response, next: NextFunction): void | Response => {
         const siteConfig = typeof getSiteConfig === 'function'
             ? (getSiteConfig() || {})
@@ -186,16 +225,19 @@ export function createClientBuildFallbackHandler({
             ? !!hasClientIndex()
             : !!hasClientIndex;
         if (!exists) {
+            cachedMtimeMs = -1;
+            cachedRawHtml = '';
+            injectedCache.clear();
             return res.status(503).type('text/plain').send(missingBuildMessage);
         }
         try {
-            const html = readClientIndexFile(clientIndexFile);
+            const html = getInjectedHtml(siteAccessPath);
             if (typeof res.setHeader === 'function') {
                 res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
                 res.setHeader('Pragma', 'no-cache');
                 res.setHeader('Expires', '0');
             }
-            return res.type('html').send(injectClientBasePath(html, siteAccessPath));
+            return res.type('html').send(html);
         } catch (error) {
             return next(error);
         }

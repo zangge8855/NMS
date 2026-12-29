@@ -1,14 +1,10 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { Suspense, useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../../api/client';
 import Header from '../Layout/Header';
 import SkeletonTable from '../UI/SkeletonTable';
 import EmptyState from '../UI/EmptyState';
 import ClientIpModal from '../UI/ClientIpModal';
-import Capabilities from '../Capabilities/Capabilities';
-import PanelApiTokens from './PanelApiTokens';
-import PanelCoreConsole from './PanelCoreConsole';
-import PanelFeatures from './panelFeatures/PanelFeatures';
 import ClientHwidSection from './panelFeatures/ClientHwidSection';
 import useAnimatedCounter from '../../hooks/useAnimatedCounter';
 import useMediaQuery from '../../hooks/useMediaQuery';
@@ -24,6 +20,12 @@ import { canMutateOperations, isAdminRole, resolveOptionalAuthActor } from '../.
 import { isSuiServer, normalizePanelType } from '../../utils/panelType';
 import { AUDIT_EVENT_LABELS } from '../../utils/auditEventLabels';
 import { handleRovingTabKeyDown } from '../../utils/rovingTabs';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const Capabilities = lazyWithRetry(() => import('../Capabilities/Capabilities'), 'Capabilities');
+const PanelApiTokens = lazyWithRetry(() => import('./PanelApiTokens'), 'PanelApiTokens');
+const PanelCoreConsole = lazyWithRetry(() => import('./PanelCoreConsole'), 'PanelCoreConsole');
+const PanelFeatures = lazyWithRetry(() => import('./panelFeatures/PanelFeatures'), 'PanelFeatures');
 import SectionHeader from '../UI/SectionHeader';
 import InboundRemarkPill from '../UI/InboundRemarkPill';
 import CountryFlag from '../UI/CountryFlag';
@@ -790,7 +792,14 @@ export default function ServerDetail() {
                                     <div className="card">
                                         <h2 className="card-title mb-3">{t(isSui ? 'pages.serverDetail.singboxStatus' : 'pages.serverDetail.xrayStatus')}</h2>
                                         <dl className="server-detail-kv">
-                                            <div><dt>{kvLabel(isSui ? 'pages.serverDetail.panelVersion' : 'pages.serverDetail.xrayLabels.version')}</dt><dd>{status.xray?.version || '—'}</dd></div>
+                                            {isSui ? (
+                                                <>
+                                                    <div><dt>{kvLabel('pages.serverDetail.panelVersion')}</dt><dd>{status.appVersion ? `s-ui ${status.appVersion}` : '—'}</dd></div>
+                                                    <div><dt>{locale === 'en-US' ? 'Core Version' : '内核版本'}</dt><dd>{status.coreVersion || status.core?.version ? `sing-box ${status.coreVersion || status.core?.version}` : (status.xray?.version || '—')}</dd></div>
+                                                </>
+                                            ) : (
+                                                <div><dt>{kvLabel('pages.serverDetail.xrayLabels.version')}</dt><dd>{status.xray?.version || '—'}</dd></div>
+                                            )}
                                             <div><dt>{kvLabel('pages.serverDetail.xrayLabels.uptime')}</dt><dd>{status.uptime ? formatUptime(status.uptime, locale) : '—'}</dd></div>
                                             <div><dt>{kvLabel('pages.serverDetail.xrayLabels.cpu')}</dt><dd>{cpuLabel}</dd></div>
                                             <div><dt>{kvLabel('pages.serverDetail.xrayLabels.memory')}</dt><dd>{status.mem && Number(status.mem.total) > 0 ? `${formatBytes(status.mem.current)} / ${formatBytes(status.mem.total)}` : '—'}</dd></div>
@@ -932,33 +941,41 @@ export default function ServerDetail() {
 
                         {/* Core Console Tab */}
                         {activeTab === 'console' && serverId && (
-                            <PanelCoreConsole
-                                serverId={serverId}
-                                serverName={server?.name || serverId}
-                                isSui={isSui}
-                                isAdmin={isAdmin}
-                                canMutate={canMutate}
-                                onCoreMutated={() => fetchSnapshot({ preserveCurrent: true, force: true })}
-                            />
+                            <Suspense fallback={<SkeletonTable rows={4} cols={4} />}>
+                                <PanelCoreConsole
+                                    serverId={serverId}
+                                    serverName={server?.name || serverId}
+                                    isSui={isSui}
+                                    isAdmin={isAdmin}
+                                    canMutate={canMutate}
+                                    onCoreMutated={() => fetchSnapshot({ preserveCurrent: true, force: true })}
+                                />
+                            </Suspense>
                         )}
 
                         {/* Capabilities Tab */}
                         {activeTab === 'capabilities' && (
-                            <Capabilities embedded serverId={serverId} />
+                            <Suspense fallback={<SkeletonTable rows={5} cols={4} />}>
+                                <Capabilities embedded serverId={serverId} />
+                            </Suspense>
                         )}
 
                         {activeTab === 'panelFeatures' && !isSui && serverId && (
-                            <PanelFeatures serverId={serverId} inbounds={inbounds} />
+                            <Suspense fallback={<SkeletonTable rows={5} cols={4} />}>
+                                <PanelFeatures serverId={serverId} inbounds={inbounds} />
+                            </Suspense>
                         )}
 
                         {/* Panel API Tokens Tab */}
                         {activeTab === 'apiTokens' && isAdmin && serverId && (
-                            <PanelApiTokens
-                                serverId={serverId}
-                                isSui={isSui}
-                                serverUrl={server?.url || ''}
-                                serverBasePath={server?.basePath || ''}
-                            />
+                            <Suspense fallback={<SkeletonTable rows={4} cols={4} />}>
+                                <PanelApiTokens
+                                    serverId={serverId}
+                                    isSui={isSui}
+                                    serverUrl={server?.url || ''}
+                                    serverBasePath={server?.basePath || ''}
+                                />
+                            </Suspense>
                         )}
 
                         {/* Audit Tab */}

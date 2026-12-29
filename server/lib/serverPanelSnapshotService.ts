@@ -2,12 +2,13 @@ import serverStore from '../store/serverStore.js';
 import systemSettingsStore from '../store/systemSettingsStore.js';
 import config from '../config.js';
 import { getAuthenticatedPanelClient } from '../services/panelGateway.js';
-import { fetchPanelLastOnlineClients, fetchPanelOnlineClients } from './panelApiCompat.js';
+import { fetchPanelLastOnlineClients, fetchPanelOnlineClients, isUnsupportedPanelEndpointError } from './panelApiCompat.js';
 import { normalizeOnlineEntries } from './panelOnlinePayload.js';
 
 const DEFAULT_WARM_INTERVAL_MS = Math.max(5_000, Number(config.performance?.panelSnapshotIntervalMs || 10_000));
 const DEFAULT_TTL_MS = DEFAULT_WARM_INTERVAL_MS;
 const DEFAULT_CONCURRENCY = 5;
+const UNSUPPORTED_ENDPOINT_BACKOFF_MS = 10 * 60_000;
 
 interface CacheRecord {
     value: any;
@@ -15,6 +16,8 @@ interface CacheRecord {
     checkedAtMs: number;
     promise: Promise<any> | null;
     promiseIncludesOnlines: boolean;
+    nodesUnsupportedUntilMs: number;
+    lastOnlineUnsupportedUntilMs: number;
 }
 
 const cache = new Map<string, CacheRecord>();
@@ -56,6 +59,8 @@ function getRecord(serverId: string): CacheRecord {
             checkedAtMs: 0,
             promise: null,
             promiseIncludesOnlines: false,
+            nodesUnsupportedUntilMs: 0,
+            lastOnlineUnsupportedUntilMs: 0,
         });
     }
     return cache.get(key)!;
@@ -74,10 +79,12 @@ async function runWithConcurrency<T, R>(items: T[], worker: (item: T, index: num
     return results;
 }
 
-async function fetchServerPanelSnapshot(server: any, options: any = {}): Promise<any> {
+async function fetchServerPanelSnapshot(server: any, options: any = {}, record?: CacheRecord): Promise<any> {
     const getPanelClient = options.getAuthenticatedPanelClient || getAuthenticatedPanelClient;
     const includeOnlines = options.includeOnlines !== false;
-    const checkedAt = new Date().toISOString();
+    const force = options.force === true;
+    const nowMs = Date.now();
+    const checkedAt = new Date(nowMs).toISOString();
     let client: any = null;
 
     try {
@@ -98,18 +105,38 @@ async function fetchServerPanelSnapshot(server: any, options: any = {}): Promise
         };
     }
 
+    const skipLastOnline = Boolean(!force && record && record.lastOnlineUnsupportedUntilMs > nowMs);
+    const skipNodes = Boolean(!force && record && record.nodesUnsupportedUntilMs > nowMs);
+
     const [inboundsResult, onlinesResult, lastOnlineResult, nodesResult] = await Promise.allSettled([
         client.get('/panel/api/inbounds/list'),
         includeOnlines
             ? fetchPanelOnlineClients(client)
             : Promise.resolve({ data: { obj: [] } }),
-        includeOnlines
+        includeOnlines && !skipLastOnline
             ? fetchPanelLastOnlineClients(client)
             : Promise.resolve({ data: { obj: {} } }),
-        includeOnlines
+        includeOnlines && !skipNodes
             ? client.get('/panel/api/nodes/list')
             : Promise.resolve({ data: { obj: [] } }),
     ]);
+
+    if (record && includeOnlines) {
+        if (!skipNodes) {
+            if (nodesResult.status === 'rejected' && isUnsupportedPanelEndpointError(nodesResult.reason)) {
+                record.nodesUnsupportedUntilMs = Date.now() + UNSUPPORTED_ENDPOINT_BACKOFF_MS;
+            } else if (nodesResult.status === 'fulfilled') {
+                record.nodesUnsupportedUntilMs = 0;
+            }
+        }
+        if (!skipLastOnline) {
+            if (lastOnlineResult.status === 'rejected' && isUnsupportedPanelEndpointError(lastOnlineResult.reason)) {
+                record.lastOnlineUnsupportedUntilMs = Date.now() + UNSUPPORTED_ENDPOINT_BACKOFF_MS;
+            } else if (lastOnlineResult.status === 'fulfilled') {
+                record.lastOnlineUnsupportedUntilMs = 0;
+            }
+        }
+    }
 
     let inbounds: any = null;
     let inboundsError: any = null;
@@ -192,7 +219,7 @@ export async function getServerPanelSnapshot(server: any, options: any = {}): Pr
     }
 
     const triggerFetch = () => {
-        const request = fetchServerPanelSnapshot(server, options)
+        const request = fetchServerPanelSnapshot(server, options, record)
             .then((snapshot) => {
                 // Keep previous valid inbounds when a background SWR refresh fails transiently.
                 if (

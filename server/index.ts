@@ -40,6 +40,7 @@ import { registerClientBuildRoutes } from './lib/clientBuild.js';
 import { createCamouflageAssetMiddleware } from './lib/siteCamouflage.js';
 import { createCamouflageNotFoundMiddleware } from './middleware/siteCamouflage.js';
 import { createSearchBotProtectionMiddleware } from './middleware/searchBotProtection.js';
+import { createCompressionMiddleware } from './middleware/compression.js';
 import { createSecurityHeadersMiddleware, redactRequestUrl } from './lib/httpSecurity.js';
 import serverHealthMonitor from './lib/serverHealthMonitor.js';
 import { startServerPanelSnapshotWarmLoop, stopServerPanelSnapshotWarmLoop } from './lib/serverPanelSnapshotService.js';
@@ -67,6 +68,7 @@ export function createApp(options: { serveClientBuild?: boolean } = {}): Express
         hstsEnabled: config.security.hstsEnabled,
         hstsMaxAgeSeconds: config.security.hstsMaxAgeSeconds,
     }));
+    app.use(createCompressionMiddleware());
     app.use(createSearchBotProtectionMiddleware());
     app.use(cors((req, callback) => {
         const requestOrigin = String(req.headers.origin || '').trim();

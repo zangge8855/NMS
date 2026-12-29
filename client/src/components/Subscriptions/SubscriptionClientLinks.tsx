@@ -1,6 +1,15 @@
 import React, { useMemo } from 'react';
 import { useI18n } from '../../contexts/LanguageContext';
 
+export const PLATFORM_TOOL_KEYS: Record<string, string[]> = {
+    windows: ['clash-verge', 'mihomo-party', 'flclash', 'v2rayn', 'hiddify', 'singbox'],
+    macos: ['clash-verge', 'mihomo-party', 'flclash', 'surge', 'stash', 'singbox'],
+    android: ['flclash', 'v2rayng', 'nekobox-android', 'cmfa', 'hiddify', 'singbox'],
+    ios: ['shadowrocket', 'stash', 'surge', 'loon', 'egern', 'singbox', 'karing'],
+    linux: ['clash-verge', 'flclash', 'nekobox-windows', 'hiddify', 'singbox'],
+    router: ['openclash', 'passwall', 'shellcrash', 'homeproxy'],
+};
+
 function buildToolLookup(items = []) {
     const map = new Map();
     items.forEach((item) => {

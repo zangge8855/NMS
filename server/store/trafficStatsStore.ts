@@ -49,11 +49,11 @@ function loadObject(file: string, fallback: any = {}): any {
 }
 
 function saveJson(file: string, data: any): void {
-    saveObjectAtomic(file, data);
+    saveObjectAtomic(file, data, { compact: true });
 }
 
 async function saveJsonAsync(file: string, data: any): Promise<void> {
-    await saveObjectAtomicAsync(file, data);
+    await saveObjectAtomicAsync(file, data, { compact: true });
 }
 
 function toPositiveInt(value: unknown, fallback: number): number {

@@ -153,7 +153,7 @@ class ServerTelemetryStore {
 
     persist(): void {
         ensureDataDir();
-        saveObjectAtomic(TELEMETRY_FILE, this.samplesByServerId);
+        saveObjectAtomic(TELEMETRY_FILE, this.samplesByServerId, { compact: true });
     }
 
     prune(): void {

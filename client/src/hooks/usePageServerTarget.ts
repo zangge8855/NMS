@@ -32,7 +32,18 @@ export interface UsePageServerTargetReturn<T extends { id: string } = any> {
     commitDraftServer: () => void;
 }
 
-export default function usePageServerTarget<T extends { id?: string | number } = any>({
+function pickPreferredServerId<T extends { id: string; health?: string }>(serverList: T[] = []): string {
+    if (!Array.isArray(serverList) || serverList.length === 0) return '';
+    const healthy = serverList.find((server) => String(server?.health || '').trim().toLowerCase() === 'healthy');
+    if (healthy?.id) return healthy.id;
+    const nonBroken = serverList.find((server) => {
+        const h = String(server?.health || '').trim().toLowerCase();
+        return h !== 'unreachable' && h !== 'auth_failed' && h !== 'offline';
+    });
+    return nonBroken?.id || serverList[0]?.id || '';
+}
+
+export default function usePageServerTarget<T extends { id?: string | number; health?: string } = any>({
     activeServerId,
     servers = [],
 }: UsePageServerTargetProps<T>): UsePageServerTargetReturn<T & { id: string }> {
@@ -40,15 +51,16 @@ export default function usePageServerTarget<T extends { id?: string | number } =
     const concreteActiveServerId = isConcreteServerId(activeServerId)
         ? String(activeServerId).trim()
         : '';
-    const [draftServerId, setDraftServerId] = useState<string>('');
-    const [pageServerId, setPageServerId] = useState<string>('');
+    const initialPreferredId = useMemo(() => pickPreferredServerId(serverList), [serverList]);
+    const [draftServerId, setDraftServerId] = useState<string>(initialPreferredId);
+    const [pageServerId, setPageServerId] = useState<string>(initialPreferredId);
 
     useEffect(() => {
-        const firstServerId = serverList[0]?.id || '';
+        const preferredId = pickPreferredServerId(serverList);
         const contains = (serverId: string) => serverList.some((server) => server.id === serverId);
 
-        setDraftServerId((current) => (current && contains(current) ? current : firstServerId));
-        setPageServerId((current) => (current && contains(current) ? current : ''));
+        setDraftServerId((current) => (current && contains(current) ? current : preferredId));
+        setPageServerId((current) => (current && contains(current) ? current : preferredId));
     }, [serverList]);
 
     const commitDraftServer = useCallback(() => {

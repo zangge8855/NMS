@@ -82,10 +82,16 @@ function formatServerEnvironment(value, locale = 'zh-CN') {
 }
 
 function resolveServerLiveStatus(server, telemetry) {
-    if (String(server?.health || '').trim().toLowerCase() === 'maintenance') {
+    const declaredHealth = String(server?.health || '').trim().toLowerCase();
+    if (declaredHealth === 'maintenance') {
         return 'maintenance';
     }
+    const reasonCode = String(telemetry?.current?.reasonCode || '').trim().toLowerCase();
+    if (reasonCode === 'auth_failed' || reasonCode === 'credentials_missing' || reasonCode === 'panel_login_failed') {
+        return 'auth_failed';
+    }
     if (!telemetry?.checkedAt) {
+        if (declaredHealth === 'auth_failed') return 'auth_failed';
         return 'unknown';
     }
     return telemetry?.current?.online === true ? 'online' : 'offline';
@@ -95,6 +101,8 @@ function getLiveStatusBadge(status: any, copy: any = {}) {
     switch (status) {
         case 'online':
             return { cls: 'badge-success', text: copy.statusOnline || 'Online' };
+        case 'auth_failed':
+            return { cls: 'badge-warning', text: copy.statusAuthFailed || 'Auth Failed' };
         case 'offline':
             return { cls: 'badge-danger', text: copy.statusOffline || 'Offline' };
         case 'maintenance':
@@ -854,6 +862,7 @@ export default function Servers() {
                 allGroups: '全部分组',
                 allStatus: '全部状态',
                 statusOnline: '在线',
+                statusAuthFailed: '认证失败',
                 statusOffline: '离线',
                 statusMaintenance: '维护',
                 statusUnknown: '未采样',
@@ -884,6 +893,7 @@ export default function Servers() {
                 allGroups: 'All groups',
                 allStatus: 'All status',
                 statusOnline: 'Online',
+                statusAuthFailed: 'Auth Failed',
                 statusOffline: 'Offline',
                 statusMaintenance: 'Maintenance',
                 statusUnknown: 'Unsampled',
@@ -1142,6 +1152,7 @@ export default function Servers() {
                             <select name="serversStatusFilter" className="form-select servers-filter-select" aria-label={uiText.allStatus} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                                 <option value="all">{uiText.allStatus}</option>
                                 <option value="online">{uiText.statusOnline}</option>
+                                <option value="auth_failed">{uiText.statusAuthFailed}</option>
                                 <option value="offline">{uiText.statusOffline}</option>
                                 <option value="maintenance">{uiText.statusMaintenance}</option>
                                 <option value="unknown">{uiText.statusUnknown}</option>

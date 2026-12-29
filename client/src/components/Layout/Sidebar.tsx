@@ -292,6 +292,8 @@ export default function Sidebar({ collapsed, open = false, isMobile = false, onC
                 <button
                     type="button"
                     className="nav-item nav-item-button sidebar-logout"
+                    aria-label={t('shell.logout')}
+                    title={collapsed ? t('shell.logout') : undefined}
                     onClick={() => {
                         closeNavFlyout('logout');
                         logout();

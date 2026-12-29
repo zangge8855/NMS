@@ -11,9 +11,6 @@ import { useI18n } from './contexts/LanguageContext';
 import { clearStoredToken } from './api/client';
 import { clearAppSessionState } from './utils/appBootstrap';
 import { HiOutlineExclamationTriangle } from 'react-icons/hi2';
-import MobileBottomNav from './components/Layout/MobileBottomNav';
-import SecurityBootstrapWizard from './components/System/SecurityBootstrapWizard';
-import CommandPalette from './components/UI/CommandPalette';
 import api from './api/client';
 import useWebSocket from './hooks/useWebSocket';
 import { applyAppBootstrapSnapshots } from './utils/appBootstrap';
@@ -33,6 +30,9 @@ import {
 
 const Login = lazyWithRetry(() => import('./components/Login/Login'), 'Login');
 const Sidebar = lazyWithRetry(() => import('./components/Layout/Sidebar'), 'Sidebar');
+const MobileBottomNav = lazyWithRetry(() => import('./components/Layout/MobileBottomNav'), 'MobileBottomNav');
+const SecurityBootstrapWizard = lazyWithRetry(() => import('./components/System/SecurityBootstrapWizard'), 'SecurityBootstrapWizard');
+const CommandPalette = lazyWithRetry(() => import('./components/UI/CommandPalette'), 'CommandPalette');
 const loadDashboardPage = () => import('./components/Dashboard/Dashboard');
 const loadInboundsPage = () => import('./components/Inbounds/Inbounds');
 const loadUsersHubPage = () => import('./components/Users/UsersHub');
@@ -565,10 +565,20 @@ function ProtectedLayout() {
                             <Route path="*" element={<Navigate to={isStaff ? '/' : '/subscriptions'} replace />} />
                         </Routes>
                     </div>
-                    {isMobile ? <MobileBottomNav onOpenMenu={() => setSidebarOpen(true)} /> : null}
+                    {isMobile ? (
+                        <Suspense fallback={null}>
+                            <MobileBottomNav onOpenMenu={() => setSidebarOpen(true)} />
+                        </Suspense>
+                    ) : null}
                 </main>
-                {isAdmin ? <SecurityBootstrapWizard /> : null}
-                <CommandPalette />
+                {isAdmin ? (
+                    <Suspense fallback={null}>
+                        <SecurityBootstrapWizard />
+                    </Suspense>
+                ) : null}
+                <Suspense fallback={null}>
+                    <CommandPalette />
+                </Suspense>
             </div>
         </NotificationProvider>
         </ServerProvider>

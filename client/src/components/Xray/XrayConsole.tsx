@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { HiOutlineArrowPath, HiOutlineCheck, HiOutlineCommandLine, HiOutlineExclamationTriangle } from 'react-icons/hi2';
 import Header from '../Layout/Header';
 import PageToolbar from '../UI/PageToolbar';
@@ -114,7 +114,29 @@ export default function XrayConsole() {
         commitDraftServer,
     } = usePageServerTarget({ activeServerId: activeSuiServer ? '' : activeServerId, servers: xrayServers });
 
-    const [activeTab, setActiveTab] = useState('routing');
+    const [searchParams, setSearchParams] = useSearchParams();
+    const resolveXrayTab = useCallback((value: unknown) => {
+        const raw = String(value || '').trim().toLowerCase();
+        return TABS.includes(raw) ? raw : 'routing';
+    }, []);
+    const [activeTab, setActiveTabState] = useState(() => resolveXrayTab(searchParams.get('tab')));
+    const setActiveTab = useCallback((nextTab: string) => {
+        const normalized = resolveXrayTab(nextTab);
+        setActiveTabState(normalized);
+        setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            if (normalized === 'routing') {
+                next.delete('tab');
+            } else {
+                next.set('tab', normalized);
+            }
+            return next;
+        }, { replace: true });
+    }, [resolveXrayTab, setSearchParams]);
+    useEffect(() => {
+        const fromUrl = resolveXrayTab(searchParams.get('tab'));
+        setActiveTabState((prev) => (prev === fromUrl ? prev : fromUrl));
+    }, [resolveXrayTab, searchParams]);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [snapshot, setSnapshot] = useState(null);

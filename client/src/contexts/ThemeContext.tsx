@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 
 export interface ThemeContextType {
     mode: 'auto' | 'light' | 'dark';
@@ -158,8 +158,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         document.body?.classList.remove(THEME_TRANSITION_CLASS);
     }, []);
 
+    const contextValue = useMemo(
+        () => ({ mode, resolvedTheme, setMode, cycleTheme }),
+        [mode, resolvedTheme, setMode, cycleTheme]
+    );
+
     return (
-        <ThemeContext.Provider value={{ mode, resolvedTheme, setMode, cycleTheme }}>
+        <ThemeContext.Provider value={contextValue}>
             {children}
         </ThemeContext.Provider>
     );

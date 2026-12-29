@@ -4,7 +4,7 @@ import { HiOutlineMagnifyingGlass, HiOutlineXMark } from 'react-icons/hi2';
 import Header from '../Layout/Header';
 import SectionHeader from '../UI/SectionHeader';
 import EmptyState from '../UI/EmptyState';
-import SubscriptionClientLinks from './SubscriptionClientLinks';
+import SubscriptionClientLinks, { PLATFORM_TOOL_KEYS } from './SubscriptionClientLinks';
 import { useI18n } from '../../contexts/LanguageContext';
 import { getOpsUiCopy } from '../../i18n/opsUiCopy';
 import { buildSubscriptionProfileBundle, type ToolSiteItem } from '../../utils/subscriptionProfiles';
@@ -133,20 +133,39 @@ export default function DownloadsCenter() {
             ))
             : [];
 
+        const allowedKeys = selectedPlatform !== 'all'
+            ? new Set(PLATFORM_TOOL_KEYS[selectedPlatform] || [])
+            : null;
+
+        const platformFilteredSites = allowedKeys
+            ? baseToolSites
+                .map((site) => {
+                    if (allowedKeys.has(site.key)) return site;
+                    if (Array.isArray(site.links)) {
+                        const matchedLinks = site.links.filter((link) => allowedKeys.has(link.key));
+                        if (matchedLinks.length > 0) {
+                            return { ...site, links: matchedLinks };
+                        }
+                    }
+                    return null;
+                })
+                .filter((site): site is ToolSiteItem => Boolean(site))
+            : baseToolSites;
+
         if (!normalizedQuery) {
             return {
                 ...bundle,
-                toolSites: baseToolSites,
+                toolSites: platformFilteredSites,
             };
         }
 
-        const filteredToolSites = baseToolSites.filter((site) => matchesToolQuery(site, normalizedQuery));
+        const filteredToolSites = platformFilteredSites.filter((site) => matchesToolQuery(site, normalizedQuery));
         return {
             ...bundle,
             toolSites: filteredToolSites,
             importActions: [],
         };
-    }, [bundle, normalizedQuery]);
+    }, [bundle, normalizedQuery, selectedPlatform]);
 
     const hasAnyToolSites = (Array.isArray(bundle?.toolSites) && bundle.toolSites.some((item) => (
         String(item?.url || '').trim()

@@ -611,11 +611,14 @@ function formatTimelineUserAgent(item, copy) {
     return '';
 }
 
-function buildTimelineFacts(item, copy, locale = 'zh-CN') {
+function buildTimelineFacts(item, copy, locale = 'zh-CN', serverNameById?: Map<string, string>) {
     const facts = [];
     const geoDisplay = resolveAccessGeoDisplayForLocale(item, locale);
     const userAgent = formatTimelineUserAgent(item, copy);
     const resource = [item.resourceType, item.resourceId].filter(Boolean).join(' / ');
+    const resolvedServerName = item.serverId
+        ? (serverNameById?.get(String(item.serverId).trim()) || item.serverId)
+        : '';
 
     facts.push({ label: copy.labels.ip, value: formatTimelineIp(item, copy) });
     if (geoDisplay.location && geoDisplay.location !== GEO_PLACEHOLDER) {
@@ -627,8 +630,8 @@ function buildTimelineFacts(item, copy, locale = 'zh-CN') {
     if (item.actor) {
         facts.push({ label: copy.labels.actor, value: item.actor });
     }
-    if (item.serverId) {
-        facts.push({ label: copy.labels.node, value: item.serverId });
+    if (resolvedServerName) {
+        facts.push({ label: copy.labels.node, value: resolvedServerName });
     }
     if (item.method) {
         facts.push({ label: copy.labels.requestMethod, value: item.method });
@@ -765,7 +768,10 @@ function readUserDetailSnapshot(userId) {
     };
 }
 
-function TimelineEntry({ item, index, copy, locale }) {
+function TimelineEntry({ item, index, copy, locale, serverNameById }: { item: any; index: number; copy: any; locale: string; serverNameById?: Map<string, string> }) {
+    const resolvedServerName = item.serverId
+        ? (serverNameById?.get(String(item.serverId).trim()) || item.serverId)
+        : '';
     return (
         <div key={item.id || index} className="timeline-item">
             <div className={`timeline-dot ${timelineOutcomeClass(item.outcome)}`} />
@@ -782,12 +788,12 @@ function TimelineEntry({ item, index, copy, locale }) {
                         {formatOutcomeLabel(item, copy)}
                     </span>
                     {item.actor && <span className="badge badge-neutral">{copy.labels.actor} {item.actor}</span>}
-                    {item.serverId && <span className="badge badge-info">{copy.labels.node} {item.serverId}</span>}
+                    {resolvedServerName && <span className="badge badge-info">{copy.labels.node} {resolvedServerName}</span>}
                     {item.tokenId && <span className="badge badge-neutral">Token {item.tokenId}</span>}
                 </div>
                 {formatSummaryText(item, copy, locale) && <div className="text-sm text-muted mt-2">{formatSummaryText(item, copy, locale)}</div>}
                 <div className="timeline-fact-grid mt-3">
-                    {buildTimelineFacts(item, copy, locale).map((fact) => (
+                    {buildTimelineFacts(item, copy, locale, serverNameById).map((fact) => (
                         <div key={`${item.id}-${fact.label}`} className="timeline-fact-card">
                             <div className="timeline-fact-label">{fact.label}</div>
                             <div className="timeline-fact-value">{fact.value}</div>
@@ -1546,6 +1552,19 @@ export default function UserDetail() {
             });
         }
 
+        // Resolve initial "Calculating" state promptly (~3.5s) instead of waiting a full 15s poll cycle.
+        const quickDeltaTimer = !liveTrafficSnapshotRef.current?.summary?.ready
+            ? window.setTimeout(() => {
+                if (document.visibilityState === 'visible' && !liveTrafficSnapshotRef.current?.summary?.ready) {
+                    fetchActionsRef.current.fetchClients({
+                        background: true,
+                        force: true,
+                        preserveCurrent: true,
+                    });
+                }
+            }, 3_500)
+            : null;
+
         const timer = window.setInterval(() => (
             document.visibilityState === 'visible'
                 ? fetchActionsRef.current.fetchClients({
@@ -1567,6 +1586,9 @@ export default function UserDetail() {
         document.addEventListener('visibilitychange', handleVisibilityChange);
 
         return () => {
+            if (quickDeltaTimer !== null) {
+                window.clearTimeout(quickDeltaTimer);
+            }
             window.clearInterval(timer);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
@@ -1651,6 +1673,15 @@ export default function UserDetail() {
         return items.sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime()).slice(0, 50);
     }, [detail, copy, locale, recentAudit, subscriptionAccess]);
     const shouldVirtualizeTimeline = timeline.length > 80;
+    const serverNameById = useMemo(() => {
+        const map = new Map<string, string>();
+        (Array.isArray(servers) ? servers : []).forEach((srv: any) => {
+            const id = String(srv?.id || '').trim();
+            const name = String(srv?.name || '').trim();
+            if (id && name) map.set(id, name);
+        });
+        return map;
+    }, [servers]);
 
     // Stats
     const totalTraffic = useMemo(() => {
@@ -2104,7 +2135,8 @@ export default function UserDetail() {
                                         text={user.id}
                                         successText={copy.labels.copiedUserId}
                                         className="btn btn-ghost btn-xs btn-icon"
-                                        title={copy.labels.userId}
+                                        title={locale === 'en-US' ? 'Copy User ID' : '复制用户 ID'}
+                                        ariaLabel={locale === 'en-US' ? 'Copy User ID' : '复制用户 ID'}
                                     />
                                 </div>
                                 <div className="user-profile-meta-item">
@@ -2595,13 +2627,13 @@ export default function UserDetail() {
                                                 overscan={4}
                                                 ariaLabel={locale === 'en-US' ? 'User activity timeline' : '用户活动时间线'}
                                                 renderItem={(item, index) => (
-                                                    <TimelineEntry item={item} index={index} copy={copy} locale={locale} />
+                                                    <TimelineEntry item={item} index={index} copy={copy} locale={locale} serverNameById={serverNameById} />
                                                 )}
                                                 getKey={(item, index) => item.id || `${item.ts}-${index}`}
                                             />
                                         ) : (
                                             timeline.map((item, i) => (
-                                                <TimelineEntry key={item.id || i} item={item} index={i} copy={copy} locale={locale} />
+                                                <TimelineEntry key={item.id || i} item={item} index={i} copy={copy} locale={locale} serverNameById={serverNameById} />
                                             ))
                                         )}
                                     </div>

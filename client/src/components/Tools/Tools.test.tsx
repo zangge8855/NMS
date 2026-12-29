@@ -66,11 +66,10 @@ describe('Tools', () => {
         expect(api.get).not.toHaveBeenCalled();
     });
 
-    it('can open a node tool catalog from global view by choosing a server', async () => {
-        const user = userEvent.setup();
+    it('automatically opens the default node tool catalog from global view without a manual gate', async () => {
         (useServer as any).mockReturnValue({
             activeServerId: 'global',
-            servers: [{ id: 'server-a', name: '节点 A' }],
+            servers: [{ id: 'server-a', name: '节点 A', health: 'healthy' }],
             panelApi: vi.fn(),
         });
         (api.get as any).mockResolvedValue({
@@ -93,10 +92,6 @@ describe('Tools', () => {
         });
 
         renderWithRouter(<Tools />);
-
-        const openButton = screen.getByRole('button', { name: '打开节点' });
-        await waitFor(() => expect(openButton).not.toBeDisabled());
-        await user.click(openButton);
 
         expect(await screen.findByText('诊断工具')).toBeInTheDocument();
         expect(api.get).toHaveBeenCalledWith('/capabilities/server-a');
@@ -331,7 +326,7 @@ describe('Tools', () => {
 
         renderWithRouter(<Tools />);
 
-        await user.click(screen.getByRole('button', { name: /SSL & ACME/i }));
+        await user.click(screen.getByRole('tab', { name: /SSL & ACME/i }));
 
         expect(await screen.findByText('edge.example.com')).toBeInTheDocument();
         expect(screen.getByText(/2001:db8::1/)).toBeInTheDocument();
@@ -396,7 +391,7 @@ describe('Tools', () => {
         try {
             renderWithRouter(<Tools />);
 
-            await user.click(screen.getByRole('button', { name: /IP 归属地与网络诊断/ }));
+            await user.click(screen.getByRole('tab', { name: /IP 归属地与网络诊断/ }));
             const ipInput = screen.getByPlaceholderText(/输入 IP 地址或主机名/);
             fireEvent.change(ipInput, { target: { value: '[::1]:443' } });
             await user.click(screen.getByRole('button', { name: /诊断查询/ }));

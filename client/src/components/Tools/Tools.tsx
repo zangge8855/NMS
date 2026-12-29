@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useServer } from '../../contexts/ServerContext';
 import { useOptionalAuth } from '../../contexts/AuthContext';
 import { useI18n } from '../../contexts/LanguageContext';
@@ -31,8 +31,16 @@ import { resolveServerFlag } from '../../utils/accessGeo';
 import { isSuiServer, normalizePanelType } from '../../utils/panelType';
 import usePageServerTarget from '../../hooks/usePageServerTarget';
 import { readSessionSnapshot, writeSessionSnapshot } from '../../utils/sessionSnapshot';
+import { handleRovingTabKeyDown } from '../../utils/rovingTabs';
 
 const TOOLS_SNAPSHOT_TTL_MS = 2 * 60_000;
+const TOOLS_TABS = ['node', 'ssl', 'ip'] as const;
+type ToolsTabId = typeof TOOLS_TABS[number];
+const TOOLS_ROVING_TABS = TOOLS_TABS.map((id) => ({ id }));
+function normalizeToolsTab(value: unknown): ToolsTabId {
+    const raw = String(value || '').trim().toLowerCase();
+    return (TOOLS_TABS as readonly string[]).includes(raw) ? (raw as ToolsTabId) : 'node';
+}
 
 function buildToolsSnapshotKey(serverId: string | number) {
     return `tools_view_v1:${String(serverId || '').trim()}`;
@@ -144,7 +152,25 @@ export default function Tools() {
     const auth = useOptionalAuth();
     const { locale, t } = useI18n();
     const navigate = useNavigate();
-    const [activeTab, setActiveTab] = useState<'node' | 'ssl' | 'ip'>('node');
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [activeTab, setActiveTabState] = useState<ToolsTabId>(() => normalizeToolsTab(searchParams.get('tab')));
+    const setActiveTab = useCallback((nextTab: ToolsTabId) => {
+        const normalized = normalizeToolsTab(nextTab);
+        setActiveTabState(normalized);
+        setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            if (normalized === 'node') {
+                next.delete('tab');
+            } else {
+                next.set('tab', normalized);
+            }
+            return next;
+        }, { replace: true });
+    }, [setSearchParams]);
+    useEffect(() => {
+        const fromUrl = normalizeToolsTab(searchParams.get('tab'));
+        setActiveTabState((prev) => (prev === fromUrl ? prev : fromUrl));
+    }, [searchParams]);
     const canManageCertificates = !auth?.user || auth.user.role === 'admin' || auth.user.role === 'operator';
 
     // Page Server Selection Target
@@ -866,27 +892,41 @@ export default function Tools() {
             <Header title={t('pages.tools.title')} />
             <div className="page-content page-content--wide page-enter tools-page">
                 {/* Sub-nav Tabs */}
-                <div className="tools-mode-tabs">
+                <div
+                    className="tools-mode-tabs"
+                    role="tablist"
+                    aria-label={t('pages.tools.title')}
+                    onKeyDown={(e) => handleRovingTabKeyDown(e, TOOLS_ROVING_TABS, activeTab, (id) => setActiveTab(id as ToolsTabId))}
+                >
                     <button
                         type="button"
+                        role="tab"
+                        id="tools-tab-node"
                         className={`tools-mode-tab${activeTab === 'node' ? ' is-active' : ''}`}
-                        aria-pressed={activeTab === 'node'}
+                        aria-selected={activeTab === 'node'}
+                        tabIndex={activeTab === 'node' ? 0 : -1}
                         onClick={() => setActiveTab('node')}
                     >
                         <HiOutlineWrench /> {copy.tabs.nodeTools}
                     </button>
                     <button
                         type="button"
+                        role="tab"
+                        id="tools-tab-ssl"
                         className={`tools-mode-tab${activeTab === 'ssl' ? ' is-active' : ''}`}
-                        aria-pressed={activeTab === 'ssl'}
+                        aria-selected={activeTab === 'ssl'}
+                        tabIndex={activeTab === 'ssl' ? 0 : -1}
                         onClick={() => setActiveTab('ssl')}
                     >
                         <HiOutlineLockClosed /> {copy.tabs.sslAssistant}
                     </button>
                     <button
                         type="button"
+                        role="tab"
+                        id="tools-tab-ip"
                         className={`tools-mode-tab${activeTab === 'ip' ? ' is-active' : ''}`}
-                        aria-pressed={activeTab === 'ip'}
+                        aria-selected={activeTab === 'ip'}
+                        tabIndex={activeTab === 'ip' ? 0 : -1}
                         onClick={() => setActiveTab('ip')}
                     >
                         <HiOutlineGlobeAlt /> {copy.tabs.ipDiagnostics}
@@ -1034,23 +1074,8 @@ export default function Tools() {
                                                         {loading[tool.key] ? <span className="spinner" /> : <HiOutlineArrowPath />}
                                                         {copy.generate}
                                                     </button>
-                                                    {tool.key === 'echCert' && (
-                                                    <div className="form-group mb-3">
-                                                        <label htmlFor="tools-ech-public-name" className="form-label text-xs">
-                                                            {locale === 'en-US' ? 'ECH Public Name / SNI (Optional)' : 'ECH 公共域名 / SNI（可选）'}
-                                                        </label>
-                                                        <input
-                                                            id="tools-ech-public-name"
-                                                            name="toolsEchPublicName"
-                                                            className="form-input form-input-sm font-mono"
-                                                            value={echPublicName}
-                                                            placeholder="cloudflare-ech.com"
-                                                            onChange={(e) => setEchPublicName(e.target.value)}
-                                                        />
-                                                    </div>
-                                                )}
 
-                                                {results[tool.key] && (
+                                                    {results[tool.key] && (
                                                         <button
                                                             type="button"
                                                             className="btn btn-primary btn-sm"

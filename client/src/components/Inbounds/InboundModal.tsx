@@ -878,7 +878,7 @@ function fromLocalDateTimeInput(input) {
     return Number.isFinite(ts) ? ts : 0;
 }
 
-export default function InboundModal({ isOpen, onClose, editingInbound = null, onSuccess, servers = [], onBatchResult }) {
+export default function InboundModal({ isOpen, onClose, editingInbound = null, onSuccess, servers = [], unhealthyServerIds = [], onBatchResult }) {
     const { t, locale } = useI18n();
     const deepCopy = useMemo(() => locale === 'en-US' ? {
         vlessParams: 'VLESS protocol settings', defaultX25519: 'Default (X25519)', authKey: 'Authentication key', noFallback: 'No fallback configured',
@@ -1050,6 +1050,8 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
 
     const latestServersRef = useRef(servers);
     latestServersRef.current = servers;
+    const latestUnhealthyServerIdsRef = useRef(unhealthyServerIds);
+    latestUnhealthyServerIdsRef.current = unhealthyServerIds;
     const latestSchemasRef = useRef(schemaProtocols);
     latestSchemasRef.current = schemaProtocols;
     const latestEditingInboundRef = useRef(editingInbound);
@@ -1352,16 +1354,40 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
             skipSyncForSimpleObjRef.current = defaultSimple;
             setSimpleStream(defaultSimple);
             const currentServers = latestServersRef.current;
-            setSelectedServerIds(currentServers.length > 0 ? currentServers.map(s => s.id) : []);
+            const unhealthySet = new Set(
+                (Array.isArray(latestUnhealthyServerIdsRef.current) ? latestUnhealthyServerIdsRef.current : [])
+                    .map((id) => String(id || '').trim())
+                    .filter(Boolean)
+            );
+            const pickDefaultIds = (list: any[]) => {
+                if (!Array.isArray(list) || list.length === 0) return [];
+                const healthyCandidates = list.filter((s) => {
+                    const id = String(s?.id || '').trim();
+                    const h = String(s?.health || '').trim().toLowerCase();
+                    return h !== 'unreachable' && h !== 'auth_failed' && h !== 'offline' && !unhealthySet.has(id);
+                });
+                return (healthyCandidates.length > 0 ? healthyCandidates : list).map((s) => s.id);
+            };
+            setSelectedServerIds(pickDefaultIds(currentServers));
         }
     }, [defaultProtocol, editingSessionKey, isOpen]);
 
     useEffect(() => {
         if (!isOpen || editingInbound || hasUserTouchedServersRef.current) return;
         if (servers.length > 0 && selectedServerIds.length === 0) {
-            setSelectedServerIds(servers.map((s) => s.id));
+            const unhealthySet = new Set(
+                (Array.isArray(unhealthyServerIds) ? unhealthyServerIds : [])
+                    .map((id) => String(id || '').trim())
+                    .filter(Boolean)
+            );
+            const healthyCandidates = servers.filter((s) => {
+                const id = String(s?.id || '').trim();
+                const h = String(s?.health || '').trim().toLowerCase();
+                return h !== 'unreachable' && h !== 'auth_failed' && h !== 'offline' && !unhealthySet.has(id);
+            });
+            setSelectedServerIds((healthyCandidates.length > 0 ? healthyCandidates : servers).map((s) => s.id));
         }
-    }, [editingInbound, isOpen, selectedServerIds.length, servers]);
+    }, [editingInbound, isOpen, selectedServerIds.length, servers, unhealthyServerIds]);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -2326,7 +2352,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                         <div className="grid grid-cols-2 gap-4 mb-4">
                             <div className="form-group">
                                 <label htmlFor="inbound-modal-name" className="form-label">{t('comp.inbounds.labelRemark')}</label>
-                                <input id="inbound-modal-name" name="inboundModalName" className="form-input" value={remark} onChange={e => setRemark(e.target.value)} placeholder="Name" maxLength={120} />
+                                <input id="inbound-modal-name" name="inboundModalName" className="form-input" value={remark} onChange={e => setRemark(e.target.value)} placeholder={t('comp.inbounds.remarkPlaceholder')} maxLength={120} />
                                 {editingInbound && (
                                     <div className="inbound-modal-remark-meta">
                                         <span className="text-xs text-muted">{t('comp.inbounds.remarkLocalOnlyHint')}</span>
@@ -2427,7 +2453,14 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                     />
                                 )}
                                 {expiryMode === 'never' && (
-                                    <input name="inboundModalInboundsExpiryNever" className="form-input" value={t('comp.inbounds.expiryNever')} readOnly />
+                                    <input
+                                        name="inboundModalInboundsExpiryNever"
+                                        className="form-input"
+                                        value={t('comp.inbounds.expiryNever')}
+                                        readOnly
+                                        disabled
+                                        aria-disabled="true"
+                                    />
                                 )}
                             </div>
                             <div className="form-group inbound-inline-checkbox-group">
@@ -3100,7 +3133,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                             </div>
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-optional" className="form-label">WS Host</label>
-                                                <input id="inbound-modal-optional" name="inboundModalOptional" className="form-input" value={simpleStream.wsHost} onChange={e => setSimpleStream({ ...simpleStream, wsHost: e.target.value })} placeholder="Optional" />
+                                                <input id="inbound-modal-optional" name="inboundModalOptional" className="form-input" value={simpleStream.wsHost} onChange={e => setSimpleStream({ ...simpleStream, wsHost: e.target.value })} placeholder={deepCopy.optionalBlank} />
                                             </div>
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-ws-advanced" className="form-label">{deepCopy.wsAdvanced}</label>
@@ -3172,7 +3205,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                 className="form-input"
                                                 value={simpleStream.grpcAuthority}
                                                 onChange={e => setSimpleStream({ ...simpleStream, grpcAuthority: e.target.value })}
-                                                placeholder="Optional"
+                                                placeholder={deepCopy.optionalBlank}
                                             />
                                         </div>
                                         <div className="form-group">
@@ -3210,7 +3243,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                             </div>
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-optional-3" className="form-label">HTTPUpgrade Host</label>
-                                                <input id="inbound-modal-optional-3" name="inboundModalOptional3" className="form-input" value={simpleStream.httpupgradeHost} onChange={e => setSimpleStream({ ...simpleStream, httpupgradeHost: e.target.value })} placeholder="Optional" />
+                                                <input id="inbound-modal-optional-3" name="inboundModalOptional3" className="form-input" value={simpleStream.httpupgradeHost} onChange={e => setSimpleStream({ ...simpleStream, httpupgradeHost: e.target.value })} placeholder={deepCopy.optionalBlank} />
                                             </div>
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-http-upgrade-advanced" className="form-label">{deepCopy.httpUpgradeAdvanced}</label>
@@ -3259,7 +3292,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                             </div>
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-optional-4" className="form-label">XHTTP Host</label>
-                                                <input id="inbound-modal-optional-4" name="inboundModalOptional4" className="form-input" value={simpleStream.xhttpHost} onChange={e => setSimpleStream({ ...simpleStream, xhttpHost: e.target.value })} placeholder="Optional" />
+                                                <input id="inbound-modal-optional-4" name="inboundModalOptional4" className="form-input" value={simpleStream.xhttpHost} onChange={e => setSimpleStream({ ...simpleStream, xhttpHost: e.target.value })} placeholder={deepCopy.optionalBlank} />
                                             </div>
                                             <div className="form-group">
                                                 <label htmlFor="inbound-modal-xhttp-mode" className="form-label">XHTTP Mode</label>
@@ -3964,7 +3997,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                     className="form-input"
                                                     value={simpleStream.realityMinClientVer}
                                                     onChange={e => setSimpleStream({ ...simpleStream, realityMinClientVer: e.target.value })}
-                                                    placeholder="Optional"
+                                                    placeholder={deepCopy.optionalBlank}
                                                 />
                                             </div>
                                             <div className="form-group">
@@ -3973,7 +4006,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                     className="form-input"
                                                     value={simpleStream.realityMaxClientVer}
                                                     onChange={e => setSimpleStream({ ...simpleStream, realityMaxClientVer: e.target.value })}
-                                                    placeholder="Optional"
+                                                    placeholder={deepCopy.optionalBlank}
                                                 />
                                             </div>
                                             <div className="form-group">
@@ -4012,7 +4045,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                     className="form-input"
                                                     value={simpleStream.realityMldsa65Seed}
                                                     onChange={e => setSimpleStream({ ...simpleStream, realityMldsa65Seed: e.target.value })}
-                                                    placeholder="Optional"
+                                                    placeholder={deepCopy.optionalBlank}
                                                 />
                                             </div>
                                             <div className="form-group">
@@ -4021,7 +4054,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                     className="form-input"
                                                     value={simpleStream.realityMldsa65Verify}
                                                     onChange={e => setSimpleStream({ ...simpleStream, realityMldsa65Verify: e.target.value })}
-                                                    placeholder="Optional"
+                                                    placeholder={deepCopy.optionalBlank}
                                                 />
                                             </div>
                                         </div>
@@ -4087,7 +4120,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                         draft.externalProxy[index] = draft.externalProxy[index] || {};
                                                         draft.externalProxy[index].dest = e.target.value;
                                                     })}
-                                                    placeholder="dest"
+                                                    placeholder={locale === 'en-US' ? 'Destination host' : '目标地址'}
                                                 />
                                                 <input name={`inboundModalPort-${index}`}
                                                     className="form-input"
@@ -4109,7 +4142,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                             });
                                                         }
                                                     }}
-                                                    placeholder="port"
+                                                    placeholder={locale === 'en-US' ? 'Port' : '端口'}
                                                 />
                                                 <input name={`inboundModalRemark-${index}`}
                                                     className="form-input"
@@ -4119,7 +4152,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                         draft.externalProxy[index] = draft.externalProxy[index] || {};
                                                         draft.externalProxy[index].remark = e.target.value;
                                                     })}
-                                                    placeholder="remark"
+                                                    placeholder={locale === 'en-US' ? 'Remark' : '备注'}
                                                 />
                                                 <button
                                                     type="button"
@@ -4305,7 +4338,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                         draft.finalmask.udp[index] = draft.finalmask.udp[index] || {};
                                                         draft.finalmask.udp[index].type = e.target.value;
                                                     })}
-                                                    placeholder="type"
+                                                    placeholder={locale === 'en-US' ? 'Mask type' : '伪装类型'}
                                                 />
                                                 <input name={`inboundModalSettings-${index}`}
                                                     className="form-input"
@@ -4320,7 +4353,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                                         else current.settings.domain = e.target.value;
                                                         draft.finalmask.udp[index] = current;
                                                     })}
-                                                    placeholder="settings"
+                                                    placeholder={locale === 'en-US' ? 'Password / domain / IP' : '密码 / 域名 / IP'}
                                                 />
                                                 <input name={`inboundModalSettingsId-${index}`}
                                                     className="form-input"

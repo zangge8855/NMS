@@ -227,13 +227,16 @@ describe('public/sw.js cache hygiene', () => {
 
         const { listeners, store } = bootSw(async () => fetchResponse);
 
-        // 1. Activate deletes legacy nms-shell-v5 cache and keeps nms-shell-v6
+        // 1. Activate deletes legacy nms-shell-v5/v6 caches and keeps nms-shell-v7 & nms-fonts-v1
         store.set('nms-shell-v5', new Map([[assetUrl, fetchResponse]]));
+        store.set('nms-shell-v6', new Map([[assetUrl, fetchResponse]]));
         const activateWaits: Promise<any>[] = [];
         listeners.activate[0]({ waitUntil: (p: Promise<any>) => activateWaits.push(p) });
         await Promise.all(activateWaits);
         expect(store.has('nms-shell-v5')).toBe(false);
-        expect(store.has('nms-shell-v6')).toBe(true);
+        expect(store.has('nms-shell-v6')).toBe(false);
+        expect(store.has('nms-shell-v7')).toBe(true);
+        expect(store.has('nms-fonts-v1')).toBe(true);
 
         // 2. Network returns 200 text/html for Login-D_dhDcAv.js -> must NOT be stored in cache
         let responsePromise: Promise<any> | null = null;
@@ -243,10 +246,10 @@ describe('public/sw.js cache hygiene', () => {
         });
         await responsePromise;
         await new Promise((r) => setTimeout(r, 10));
-        expect(store.get('nms-shell-v6')?.has(assetUrl)).toBe(false);
+        expect(store.get('nms-shell-v7')?.has(assetUrl)).toBe(false);
 
         // 3. Even if cache somehow contains a poisoned text/html entry, SW evicts it and fetches real JS
-        store.get('nms-shell-v6')!.set(assetUrl, fetchResponse);
+        store.get('nms-shell-v7')!.set(assetUrl, fetchResponse);
         fetchResponse = createMockResponse('export default function Login() {}', {
             status: 200,
             contentType: 'application/javascript; charset=UTF-8',
@@ -258,6 +261,21 @@ describe('public/sw.js cache hygiene', () => {
         const resolved = await responsePromise;
         await new Promise((r) => setTimeout(r, 10));
         expect(resolved.headers.get('content-type')).toContain('application/javascript');
-        expect(store.get('nms-shell-v6')?.get(assetUrl)?.headers.get('content-type')).toContain('application/javascript');
+        expect(store.get('nms-shell-v7')?.get(assetUrl)?.headers.get('content-type')).toContain('application/javascript');
+
+        // 4. Font assets are stored in the dedicated nms-fonts-v1 bucket, isolated from code chunks
+        const fontUrl = 'https://localhost/core-vault/25377125b0/assets/ibm-plex-mono-400.woff2';
+        fetchResponse = createMockResponse('woff2-bytes', {
+            status: 200,
+            contentType: 'font/woff2',
+        });
+        listeners.fetch[0]({
+            request: { url: fontUrl, method: 'GET', mode: 'cors' },
+            respondWith: (p: Promise<any>) => { responsePromise = p; },
+        });
+        await responsePromise;
+        await new Promise((r) => setTimeout(r, 10));
+        expect(store.get('nms-fonts-v1')?.has(fontUrl)).toBe(true);
+        expect(store.get('nms-shell-v7')?.has(fontUrl)).toBe(false);
     });
 });

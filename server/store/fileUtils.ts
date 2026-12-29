@@ -17,6 +17,10 @@ function makeTempFile(file: string): string {
     return `${file}.${process.pid}.${Date.now()}.${tempCounter}.${rand}.tmp`;
 }
 
+export interface SaveAtomicOptions {
+    compact?: boolean;
+}
+
 /**
  * Saves a JSON object to a file atomically by writing to a temporary file
  * first and then renaming it. This prevents file corruption during crashes.
@@ -24,13 +28,13 @@ function makeTempFile(file: string): string {
  * @param file The path to the file to write.
  * @param data The JSON serializable data to save.
  */
-export function saveObjectAtomic(file: string, data: any): void {
+export function saveObjectAtomic(file: string, data: any, options: SaveAtomicOptions = {}): void {
     if (!shouldWriteFile()) return;
 
     if (data === undefined || data === null) {
         throw new Error('Serialization aborted: input data is null or undefined');
     }
-    const content = JSON.stringify(data, null, 2);
+    const content = options.compact ? JSON.stringify(data) : JSON.stringify(data, null, 2);
     if (typeof content !== 'string' || content === 'undefined' || content.trim() === '' || content === 'null') {
         throw new Error('Serialization aborted: stringify returned empty or invalid string');
     }
@@ -74,13 +78,13 @@ export function saveObjectAtomic(file: string, data: any): void {
  * @param data The JSON serializable data to save.
  * @returns Promise<void>
  */
-export async function saveObjectAtomicAsync(file: string, data: any): Promise<void> {
+export async function saveObjectAtomicAsync(file: string, data: any, options: SaveAtomicOptions = {}): Promise<void> {
     if (!shouldWriteFile()) return;
 
     if (data === undefined || data === null) {
         throw new Error('Serialization aborted: input data is null or undefined');
     }
-    const content = JSON.stringify(data, null, 2);
+    const content = options.compact ? JSON.stringify(data) : JSON.stringify(data, null, 2);
     if (typeof content !== 'string' || content === 'undefined' || content.trim() === '' || content === 'null') {
         throw new Error('Serialization aborted: stringify returned empty or invalid string');
     }

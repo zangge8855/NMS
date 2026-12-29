@@ -1,7 +1,11 @@
 const CACHE_PREFIX = 'nms-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v6`;
+const FONT_CACHE_PREFIX = 'nms-fonts-';
+const CACHE_NAME = `${CACHE_PREFIX}v7`;
+const FONT_CACHE_NAME = `${FONT_CACHE_PREFIX}v1`;
 // Hashed build assets accumulate across deployments; keep only the newest ones.
-const MAX_RUNTIME_ENTRIES = 80;
+const MAX_RUNTIME_ENTRIES = 120;
+const MAX_FONT_ENTRIES = 160;
+const FONT_FILE_PATTERN = /\.woff2?$/i;
 // The app can be served below a custom access path, so every cached URL is
 // resolved against this worker's registration scope instead of the origin root.
 const SCOPE_URL = new URL(self.registration.scope);
@@ -60,11 +64,16 @@ self.addEventListener('activate', (event) => {
         caches.keys()
             .then((keys) => Promise.all(
                 keys
-                    .filter((key) => key !== CACHE_NAME && key.startsWith(CACHE_PREFIX))
+                    .filter((key) => (
+                        (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+                        || (key.startsWith(FONT_CACHE_PREFIX) && key !== FONT_CACHE_NAME)
+                    ))
                     .map((key) => caches.delete(key))
             ))
-            .then(() => caches.open(CACHE_NAME))
-            .then((cache) => trimCache(cache))
+            .then(() => Promise.all([
+                caches.open(CACHE_NAME).then((cache) => trimCache(cache, MAX_RUNTIME_ENTRIES)),
+                caches.open(FONT_CACHE_NAME).then((cache) => trimCache(cache, MAX_FONT_ENTRIES)),
+            ]))
             .then(() => self.clients.claim())
     );
 });
@@ -77,7 +86,7 @@ self.addEventListener('message', (event) => {
             caches.keys()
                 .then((keys) => Promise.all(
                     keys
-                        .filter((key) => key.startsWith(CACHE_PREFIX))
+                        .filter((key) => key.startsWith(CACHE_PREFIX) || key.startsWith(FONT_CACHE_PREFIX))
                         .map((key) => caches.delete(key))
                 ))
                 .catch(() => {})
@@ -86,21 +95,29 @@ self.addEventListener('message', (event) => {
 });
 
 // Cache keys come back in insertion order, so the first removable entries are the oldest.
-async function trimCache(cache) {
+async function trimCache(cache, maxEntries = MAX_RUNTIME_ENTRIES) {
     const keys = await cache.keys();
     const removable = keys.filter((request) => !PROTECTED_URLS.has(request.url));
-    const excess = removable.length - MAX_RUNTIME_ENTRIES;
+    const excess = removable.length - maxEntries;
     for (let index = 0; index < excess; index += 1) {
         await cache.delete(removable[index]);
     }
 }
 
+function resolveCacheBucket(pathname) {
+    if (FONT_FILE_PATTERN.test(String(pathname || ''))) {
+        return { cacheName: FONT_CACHE_NAME, maxEntries: MAX_FONT_ENTRIES };
+    }
+    return { cacheName: CACHE_NAME, maxEntries: MAX_RUNTIME_ENTRIES };
+}
+
 function storeResponse(request, response, pathname) {
     if (!response || response.status !== 200 || response.type !== 'basic') return;
     if (pathname && !matchesExpectedContentType(pathname, response)) return;
+    const { cacheName, maxEntries } = resolveCacheBucket(pathname);
     const clone = response.clone();
-    caches.open(CACHE_NAME)
-        .then((cache) => cache.put(request, clone).then(() => trimCache(cache)))
+    caches.open(cacheName)
+        .then((cache) => cache.put(request, clone).then(() => trimCache(cache, maxEntries)))
         .catch(() => {});
 }
 
@@ -145,8 +162,9 @@ self.addEventListener('fetch', (event) => {
     // Content-Type on both cached and network responses so an HTML fallback
     // or transient proxy page can never poison a JS/CSS module entry.
     if (url.pathname.startsWith(`${SCOPE_PATH}assets/`)) {
+        const { cacheName } = resolveCacheBucket(url.pathname);
         event.respondWith(
-            caches.open(CACHE_NAME).then((cache) => {
+            caches.open(cacheName).then((cache) => {
                 return cache.match(request).then((cached) => {
                     if (cached && matchesExpectedContentType(url.pathname, cached)) {
                         return cached;

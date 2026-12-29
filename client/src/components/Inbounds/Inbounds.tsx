@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useOptionalAuth } from '../../contexts/AuthContext';
 import { useServer } from '../../contexts/ServerContext';
@@ -53,11 +53,13 @@ import {
     resolveUsageTone,
 } from '../../utils/inboundClients';
 
-import InboundModal from './InboundModal';
-import ClientModal from '../Clients/ClientModal';
-import BatchResultModal from '../Batch/BatchResultModal';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import ModalShell from '../UI/ModalShell';
 import ActionsDropdown from '../UI/ActionsDropdown';
+
+const InboundModal = lazyWithRetry(() => import('./InboundModal'), 'InboundModal');
+const ClientModal = lazyWithRetry(() => import('../Clients/ClientModal'), 'ClientModal');
+const BatchResultModal = lazyWithRetry(() => import('../Batch/BatchResultModal'), 'BatchResultModal');
 import EmptyState from '../UI/EmptyState';
 import ListToolbar from '../UI/ListToolbar';
 import SkeletonTable from '../UI/SkeletonTable';
@@ -222,6 +224,7 @@ export default function Inbounds() {
     const [remarkDraft, setRemarkDraft] = useState('');
     const [savingRemarkKey, setSavingRemarkKey] = useState('');
     const [savingVisibilityKey, setSavingVisibilityKey] = useState('');
+    const [unhealthyServerIds, setUnhealthyServerIds] = useState<string[]>([]);
 
     // Batch Selection State
     const [selectedKeys, setSelectedKeys] = useState(new Set());
@@ -285,6 +288,7 @@ export default function Inbounds() {
         }
         const allResults = [];
         const failedInboundServerNames = [];
+        const failedInboundServerIds: string[] = [];
         if (!preserveCurrent) {
             setSelectedKeys(new Set());
             setSelectedClientKeys(new Set());
@@ -390,6 +394,7 @@ export default function Inbounds() {
                     }
                     if (result?.inboundsError && serverInbounds.length === 0) {
                         failedInboundServerNames.push(server.name || server.id);
+                        failedInboundServerIds.push(String(server.id || '').trim());
                     }
                 } catch (err) {
                     console.error(`Failed to normalize inbounds from ${server.name}`, err);
@@ -410,6 +415,10 @@ export default function Inbounds() {
             } else {
                 toast.error(t('comp.common.loadFailed'));
             }
+        }
+
+        if (requestId === inboundsRequestIdRef.current) {
+            setUnhealthyServerIds(failedInboundServerIds.filter(Boolean));
         }
 
         if (failedInboundServerNames.length > 0) {
@@ -2439,33 +2448,38 @@ export default function Inbounds() {
                     </div>
                 )}
 
-                {canMutate && (
-                    <InboundModal
-                        isOpen={isModalOpen}
-                        onClose={() => setIsModalOpen(false)}
-                        editingInbound={editingInbound}
-                        onSuccess={() => fetchAllInbounds({ force: true })}
-                        servers={servers}
-                        onBatchResult={(title, data) => {
-                            if (!data) return;
-                            setBatchResultTitle(title);
-                            setBatchResultData(data);
-                        }}
-                    />
+                {canMutate && isModalOpen && (
+                    <Suspense fallback={null}>
+                        <InboundModal
+                            isOpen={isModalOpen}
+                            onClose={() => setIsModalOpen(false)}
+                            editingInbound={editingInbound}
+                            onSuccess={() => fetchAllInbounds({ force: true })}
+                            servers={servers}
+                            unhealthyServerIds={unhealthyServerIds}
+                            onBatchResult={(title, data) => {
+                                if (!data) return;
+                                setBatchResultTitle(title);
+                                setBatchResultData(data);
+                            }}
+                        />
+                    </Suspense>
                 )}
 
-                {canMutate && (
-                    <ClientModal
-                        isOpen={isClientModalOpen}
-                        onClose={() => setIsClientModalOpen(false)}
-                        targets={clientTargets}
-                        onSuccess={() => fetchAllInbounds({ force: true })}
-                        onBatchResult={(title, data) => {
-                            if (!data) return;
-                            setBatchResultTitle(title || t('comp.inbounds.batchUserResult'));
-                            setBatchResultData(data);
-                        }}
-                    />
+                {canMutate && isClientModalOpen && (
+                    <Suspense fallback={null}>
+                        <ClientModal
+                            isOpen={isClientModalOpen}
+                            onClose={() => setIsClientModalOpen(false)}
+                            targets={clientTargets}
+                            onSuccess={() => fetchAllInbounds({ force: true })}
+                            onBatchResult={(title, data) => {
+                                if (!data) return;
+                                setBatchResultTitle(title || t('comp.inbounds.batchUserResult'));
+                                setBatchResultData(data);
+                            }}
+                        />
+                    </Suspense>
                 )}
 
                 {canMutate && selectedVisibleCount > 0 && (
@@ -2481,12 +2495,16 @@ export default function Inbounds() {
                     </div>
                 )}
 
-                <BatchResultModal
-                    isOpen={!!batchResultData}
-                    onClose={() => setBatchResultData(null)}
-                    title={batchResultTitle}
-                    data={batchResultData}
-                />
+                {batchResultData && (
+                    <Suspense fallback={null}>
+                        <BatchResultModal
+                            isOpen={!!batchResultData}
+                            onClose={() => setBatchResultData(null)}
+                            title={batchResultTitle}
+                            data={batchResultData}
+                        />
+                    </Suspense>
+                )}
 
                 {canMutate && clientAdjustOpen && clientAdjustTarget && (
                     <ModalShell isOpen={clientAdjustOpen} onClose={closeClientAdjustModal}>

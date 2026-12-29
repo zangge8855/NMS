@@ -67,7 +67,7 @@ function saveArray(file: string, data: any): Promise<void> {
     const prev = saveChains.get(file) || Promise.resolve();
     const next = prev
         .catch(() => {})
-        .then(() => saveObjectAtomicAsync(file, content))
+        .then(() => saveObjectAtomicAsync(file, content, { compact: true }))
         .catch((err: any) => {
             saveStatus.failureCount += 1;
             saveStatus.lastError = String(err?.message || err || 'save failed');

@@ -587,8 +587,8 @@ describe('SystemSettings', () => {
         renderWithRouter(<SystemSettings />);
 
         await screen.findByText('通知与巡检状态');
-        expect(screen.getByRole('button', { name: '系统状态' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: '入口与订阅' })).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: '系统状态' })).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: '入口与订阅' })).toBeInTheDocument();
         expect(screen.queryByText('Overview')).not.toBeInTheDocument();
         expect(document.querySelector('.settings-tab-hero')).toBeNull();
         expect(document.querySelector('[data-workspace="status"] .settings-workspace-highlight-card')).toBeNull();

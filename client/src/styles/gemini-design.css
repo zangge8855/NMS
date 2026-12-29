@@ -3150,6 +3150,115 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
   }
 }
 
+/* ==========================================================================
+   Audit Refinement Pass: Precision Alignment, Vertical Nav, & Mobile Clarity
+   ========================================================================== */
+
+/* 1. Node Health filter strip: hug the 4 buttons tightly with zero trailing gap */
+:root[data-theme] .node-health-summary-strip {
+  width: fit-content !important;
+  max-width: 100%;
+  justify-self: start;
+  flex: 0 0 auto;
+}
+
+/* 2. 3x-ui Panel Features vertical sub-nav: keep left accent bar, drop horizontal tab underline */
+:root[data-theme] .pf-nav .pf-nav-item[aria-current="page"]::after {
+  display: none !important;
+  content: none !important;
+}
+
+:root[data-theme] .pf-nav .pf-nav-item.is-active,
+:root[data-theme] .pf-nav .pf-nav-item[aria-current="page"] {
+  border-inline-start: 2px solid var(--signal);
+  background: color-mix(in srgb, var(--signal) 10%, transparent);
+}
+
+/* 3. Audit Center target column: stack email and source IP cleanly with breathing room */
+:root[data-theme] .audit-event-target {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+
+:root[data-theme] .audit-event-target-label {
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+:root[data-theme] .audit-event-target-meta {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.25;
+  word-break: break-all;
+}
+
+/* 4. System Backup long filesystem paths: prevent awkward mid-word single-letter breaks */
+:root[data-theme] .settings-storage-path,
+:root[data-theme] [data-workspace="backup"] code,
+:root[data-theme] [data-workspace="backup"] .font-mono {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+/* 5. Action column header alignment across Servers and Inbounds tables */
+:root[data-theme] .table thead th.table-cell-actions {
+  text-align: end;
+  padding-inline-end: 16px;
+}
+
+:root[data-theme] .table tbody td.table-cell-actions .table-row-actions {
+  justify-content: flex-end;
+}
+
+/* 6. Comfortable modal vertical framing so modal footers stay clear of viewport corners */
+:root[data-theme] .modal-overlay .modal {
+  max-height: min(86vh, 800px);
+}
+
+/* 7. Mobile Dashboard action strip */
+:root[data-theme] .dashboard-mobile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+:root[data-theme] .dashboard-mobile-actions .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 36px;
+}
+
+/* 8. Mobile pill strips: wrap cleanly so labels never clip mid-word */
+@media (max-width: 640px) {
+  :root[data-theme] .subscription-profile-switches--user-stage,
+  :root[data-theme] .downloads-platform-tabs,
+  :root[data-theme] .settings-nav-list--workspace {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    gap: 6px !important;
+    padding-bottom: 2px;
+  }
+
+  :root[data-theme] .subscription-profile-switches--user-stage > .btn,
+  :root[data-theme] .downloads-platform-tabs > .downloads-platform-tab,
+  :root[data-theme] .settings-nav-list--workspace > .settings-nav-item {
+    flex: 0 1 auto !important;
+    white-space: nowrap;
+  }
+
+  :root[data-theme] .downloads-filter-toolbar {
+    padding-inline: 2px;
+  }
+}
+
 /* Purposeful reduced motion: disable decorative movement while preserving state feedback */
 @media (prefers-reduced-motion: reduce) {
   html {

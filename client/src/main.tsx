@@ -5,7 +5,6 @@ import App from './App';
 import { AuthProvider } from './contexts/AuthContext';
 import { ConfirmProvider } from './contexts/ConfirmContext';
 import { LanguageProvider } from './contexts/LanguageContext';
-import '@fontsource-variable/noto-sans-sc';
 import '@fontsource-variable/schibsted-grotesk';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
@@ -25,6 +24,7 @@ import './styles/panel-features.css';
 import './styles/gemini-design.css';
 import { buildSiteAssetPath, resolveSiteBasePath } from './utils/sitePath';
 import { reloadAfterChunkError } from './utils/lazyWithRetry';
+import { ensureLocaleLoaded } from './i18n/messages';
 
 // Gracefully handle dynamic import chunk failures after new deployments
 if (typeof window !== 'undefined') {
@@ -51,19 +51,28 @@ if (typeof window !== 'undefined') {
 
 const siteBasePath = resolveSiteBasePath();
 
-const rootElement = document.getElementById('root');
-if (rootElement) {
-    ReactDOM.createRoot(rootElement).render(
-        <React.StrictMode>
-            <BrowserRouter basename={siteBasePath}>
-                <LanguageProvider>
-                    <AuthProvider>
-                        <ConfirmProvider>
-                            <App />
-                        </ConfirmProvider>
-                    </AuthProvider>
-                </LanguageProvider>
-            </BrowserRouter>
-        </React.StrictMode>
-    );
+function mountApp() {
+    const rootElement = document.getElementById('root');
+    if (rootElement) {
+        ReactDOM.createRoot(rootElement).render(
+            <React.StrictMode>
+                <BrowserRouter basename={siteBasePath}>
+                    <LanguageProvider>
+                        <AuthProvider>
+                            <ConfirmProvider>
+                                <App />
+                            </ConfirmProvider>
+                        </AuthProvider>
+                    </LanguageProvider>
+                </BrowserRouter>
+            </React.StrictMode>
+        );
+    }
+}
+
+const storedLocale = typeof window !== 'undefined' ? window.localStorage.getItem('nms_locale') : null;
+if (storedLocale === 'en-US') {
+    void ensureLocaleLoaded('en-US').catch(() => {}).finally(mountApp);
+} else {
+    mountApp();
 }

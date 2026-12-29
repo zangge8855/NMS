@@ -62,7 +62,7 @@ function buildCapabilitiesSnapshotKey(serverId: string | number): string {
     return `capabilities_view_v1:${String(serverId || '').trim()}`;
 }
 
-function readCapabilitiesSnapshot(serverId: string | number): any {
+function readCapabilitiesSnapshot(serverId: string | number, locale = 'zh-CN'): any {
     const normalizedServerId = String(serverId || '').trim();
     if (!normalizedServerId) return null;
 
@@ -71,6 +71,7 @@ function readCapabilitiesSnapshot(serverId: string | number): any {
         fallback: null,
     });
     if (!snapshot || typeof snapshot !== 'object') return null;
+    if (snapshot?.locale && snapshot.locale !== locale) return null;
     return snapshot?.data || null;
 }
 
@@ -432,7 +433,7 @@ export default function Capabilities({ serverId = '', embedded = false }: Capabi
     const hasTargetServer = Boolean(targetServerId);
     const hasDraftServer = hasServers && Boolean(draftServerId);
     const copy = useMemo(() => getCapabilitiesCopy(locale), [locale]);
-    const cachedData = hasTargetServer ? readCapabilitiesSnapshot(targetServerId) : null;
+    const cachedData = hasTargetServer ? readCapabilitiesSnapshot(targetServerId, locale) : null;
     const capabilitiesRequestIdRef = useRef(0);
     const hydratedCapabilitiesServerIdRef = useRef('');
     const [loading, setLoading] = useState(() => hasTargetServer && !cachedData);
@@ -482,11 +483,11 @@ export default function Capabilities({ serverId = '', embedded = false }: Capabi
             return;
         }
         hydratedCapabilitiesServerIdRef.current = '';
-        const snapshot = readCapabilitiesSnapshot(targetServerId);
+        const snapshot = readCapabilitiesSnapshot(targetServerId, locale);
         setData(snapshot);
         setLoading(snapshot == null);
         fetchCapabilitiesRef.current({ preserveCurrent: snapshot != null });
-    }, [targetServerId, hasTargetServer]);
+    }, [targetServerId, hasTargetServer, locale]);
 
     useEffect(() => {
         const handlePageRefresh = (event: Event) => {
@@ -503,8 +504,9 @@ export default function Capabilities({ serverId = '', embedded = false }: Capabi
         if (!hasTargetServer || !data || hydratedCapabilitiesServerIdRef.current !== targetServerId) return;
         writeSessionSnapshot(buildCapabilitiesSnapshotKey(targetServerId), {
             data,
+            locale,
         });
-    }, [data, hasTargetServer, targetServerId]);
+    }, [data, hasTargetServer, locale, targetServerId]);
 
     const protocolList: any[] = useMemo(
         () => (Array.isArray(data?.protocolDetails) ? data.protocolDetails : []),

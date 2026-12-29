@@ -581,7 +581,7 @@ export default function Login() {
                                 <div
                                     className="auth-tabs"
                                     role="tablist"
-                                    aria-label={t('pages.login.title')}
+                                    aria-label={locale === 'en-US' ? 'Account authentication' : '账号认证方式'}
                                     onKeyDown={(e) => handleRovingTabKeyDown(e, AUTH_TABS, mode, switchMode)}
                                 >
                                     <button
