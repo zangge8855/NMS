@@ -1,12 +1,13 @@
 /* ==========================================================================
-   Phase 1 Modular Styles — Automation, Port Failover & Subscription Rule Templates
-   Strictly uses verified tokens from tokens.css.
+   Automation, Port Failover & Subscription Rule Templates
+   Harmonized with Meridian Control Plane tokens (theme.css & identity.css).
    ========================================================================== */
 
 .auto-panel-stack {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
 }
 
 .auto-kpi-grid {
@@ -16,25 +17,30 @@
 }
 
 .auto-kpi-card {
-  background: var(--bg-surface);
+  background: var(--bg-card);
   border: 1px solid var(--border-color);
-  border-radius: 10px;
+  border-radius: var(--radius-panel, 12px);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .auto-kpi-label {
   font-size: 12px;
+  font-weight: 500;
   color: var(--text-muted);
 }
 
 .auto-kpi-value {
-  font-size: 20px;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-variant-numeric: proportional-nums;
+  font-size: 1.25rem;
+  font-weight: 650;
   color: var(--text-primary);
   line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .auto-kpi-sub {
@@ -48,10 +54,11 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-panel, 12px);
   border: 1px solid var(--border-color);
-  background: var(--bg-surface);
+  background: var(--bg-card);
   font-size: 13px;
+  line-height: 1.5;
   color: var(--text-secondary);
 }
 
@@ -73,6 +80,20 @@
   color: var(--text-primary);
 }
 
+.auto-section-divider {
+  height: 1px;
+  width: 100%;
+  background: var(--border-color);
+  margin: 4px 0;
+}
+
+.auto-loading-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
 .auto-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -89,16 +110,43 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  min-height: 44px;
   padding: 10px 12px;
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: var(--radius-control, 8px);
   background: var(--bg-surface-soft);
   cursor: pointer;
+  transition: border-color var(--gd-fast, 150ms) var(--gd-ease, ease), background-color var(--gd-fast, 150ms) var(--gd-ease, ease);
+}
+
+.auto-toggle-item:hover:not(:has(input:disabled)) {
+  border-color: var(--border-color-hover);
+  background: var(--surface-hover);
+}
+
+.auto-toggle-item:has(input:focus-visible) {
+  border-color: var(--border-focus);
+  box-shadow: var(--focus-ring-shadow);
+}
+
+.auto-toggle-item:has(input:disabled) {
+  background: transparent;
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.auto-toggle-item:has(input:disabled) .auto-toggle-title {
+  color: var(--text-secondary);
+}
+
+.auto-toggle-item:has(input:disabled) .auto-toggle-desc {
+  color: var(--text-muted);
 }
 
 .auto-toggle-item input[type="checkbox"] {
   margin-top: 3px;
   flex-shrink: 0;
+  accent-color: var(--signal);
 }
 
 .auto-toggle-copy {
@@ -110,63 +158,103 @@
 
 .auto-toggle-title {
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 560;
   color: var(--text-primary);
 }
 
 .auto-toggle-desc {
   font-size: 12px;
   color: var(--text-muted);
+  line-height: 1.45;
 }
 
 .auto-actions-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.auto-actions-row .form-select {
+  width: auto;
+  min-width: 156px;
+  flex: 0 0 auto;
 }
 
 .auto-table-wrap {
   width: 100%;
   overflow-x: auto;
+  border-radius: var(--radius-control, 8px);
 }
 
-/* Subscription Workspace Sub-Tabs */
-.sub-workspace-tabs {
-  display: inline-flex;
+.auto-table-wrap:focus-visible {
+  outline: 2px solid var(--focus-ring-border, var(--signal));
+  outline-offset: 2px;
+}
+
+.auto-panel-stack .card-header {
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface);
-  margin-bottom: 16px;
+  gap: 12px;
+}
+
+/* Subscription Workspace Sub-Tabs (Meridian Underline Tab Bar) */
+.sub-workspace-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  border-bottom: 1px solid var(--border-color);
+  border-radius: 0;
+  background: transparent;
+  margin-bottom: 18px;
 }
 
 .sub-workspace-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 14px;
-  border-radius: 7px;
-  border: 1px solid transparent;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: var(--radius-control, 8px) var(--radius-control, 8px) 0 0;
+  border: none;
   background: transparent;
   color: var(--text-secondary);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 560;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+  transition: background-color var(--gd-fast, 150ms) var(--gd-ease, ease), color var(--gd-fast, 150ms) var(--gd-ease, ease);
 }
 
 .sub-workspace-tab:hover {
   color: var(--text-primary);
-  background: var(--bg-surface-hover);
+  background: var(--surface-hover);
 }
 
 .sub-workspace-tab.is-active {
-  background: var(--bg-card);
+  background: transparent;
   color: var(--text-primary);
-  border-color: var(--border-color-hover);
+  font-weight: 620;
+  box-shadow: none;
+}
+
+.sub-workspace-tab.is-active svg {
+  color: var(--signal);
+}
+
+.sub-preview-user-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sub-preview-user-toggle input[type="checkbox"] {
+  accent-color: var(--signal);
+  margin: 0;
 }
 
 /* Rule Templates Split Studio */
@@ -187,24 +275,28 @@
   width: 100%;
   text-align: left;
   padding: 11px 12px;
-  border-radius: 9px;
+  border-radius: var(--radius-control, 8px);
   border: 1px solid var(--border-color);
   background: var(--bg-surface-soft);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color var(--gd-fast, 150ms) var(--gd-ease, ease), background-color var(--gd-fast, 150ms) var(--gd-ease, ease);
 }
 
 .rule-template-item:hover {
   border-color: var(--border-color-hover);
-  background: var(--bg-surface-hover);
+  background: var(--surface-hover);
 }
 
 .rule-template-item.is-selected {
-  border-color: var(--accent-primary);
-  background: var(--accent-primary-soft);
+  border-color: var(--signal);
+  background: var(--accent-primary-bg);
+}
+
+.rule-template-item.is-selected .rule-template-item-desc {
+  color: var(--text-secondary);
 }
 
 .rule-template-item-head {
@@ -224,7 +316,7 @@
 .rule-template-item-desc {
   font-size: 12px;
   color: var(--text-muted);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .rule-region-row {
@@ -237,12 +329,13 @@
 .rule-preview-code {
   margin: 0;
   padding: 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-control, 8px);
   border: 1px solid var(--border-color);
   background: var(--log-bg);
   color: var(--log-text);
+  font-family: var(--font-mono);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
   max-height: 380px;
   overflow: auto;
   white-space: pre;
@@ -250,7 +343,7 @@
 
 .rule-expert-details {
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: var(--radius-control, 8px);
   padding: 10px 14px;
   background: var(--bg-surface-soft);
 }
@@ -258,7 +351,7 @@
 .rule-expert-details summary {
   cursor: pointer;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 560;
   color: var(--text-primary);
 }
 
@@ -269,8 +362,466 @@
   font-size: 12px;
 }
 
-html:root[data-theme] .subscription-user-workbench .subscription-user-status-pills .badge.sub-availability-pill::before {
-  display: none;
+.rule-template-item-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.rule-template-card--readonly :is(.form-input:disabled, .form-select:disabled) {
+  background: transparent;
+  border-style: dashed;
+  color: var(--text-secondary);
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   Modal Dirty-Form Protection & Taste Craft Polish
+   ========================================================================== */
+
+.modal-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.modal-dirty-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 580;
+  line-height: 1.4;
+  color: var(--text-primary);
+  background: var(--accent-warning-soft);
+  border: 1px solid var(--accent-warning-border);
+  white-space: nowrap;
+}
+
+.modal-dirty-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-warning);
+  flex: none;
+}
+
+@keyframes modal-dirty-nudge {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+.modal-overlay.is-dirty-nudge .modal {
+  border-color: var(--accent-warning-border) !important;
+  animation: modal-dirty-nudge 260ms ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-overlay.is-dirty-nudge .modal {
+    animation: none;
+  }
+}
+
+/* 1. Accessibility & Craft Floor: WCAG AA contrast, 11px nav floor, calm status dot */
+html:root[data-theme] .sidebar .sidebar-user-badge,
+html:root[data-theme] .sidebar-user .sidebar-user-badge,
+html:root[data-theme] .sidebar-user-item.active .sidebar-user-badge {
+  color: var(--text-secondary) !important;
+  opacity: 1 !important;
+  font-size: 11.5px;
+}
+
+html:root[data-theme] .mobile-bottom-nav-label {
+  font-size: 11px !important;
+  line-height: 1.25;
+}
+
+html:root[data-theme] .subscription-status-pulse-dot {
+  animation: none !important;
+}
+
+/* 2. Flatten nested cards on UserDetail, AccountCenter, and User Subscription Pass */
+html:root[data-theme] .user-detail-page .detail-hero-panel {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+html:root[data-theme] .user-detail-page .user-detail-tab-content {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 18px 0 0 !important;
+}
+
+html:root[data-theme] .user-detail-page .user-detail-policy-card {
+  background: transparent !important;
+  border: 0 !important;
+  border-top: 1px solid var(--border-subtle) !important;
+  border-radius: 0 !important;
+  padding: 16px 0 0 !important;
+  box-shadow: none !important;
+}
+
+html:root[data-theme] .card .empty-state.empty-state--compact {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 18px 8px;
+}
+
+html:root[data-theme] .subscription-user-workbench .subscription-profile-switches.subscription-profile-switches--compact {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  gap: 6px !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+
+html:root[data-theme] .subscription-user-workbench .subscription-profile-switches--compact > .btn {
+  background: var(--surface-panel-soft) !important;
+  border: 1px solid var(--border-color) !important;
+  color: var(--text-secondary) !important;
+  border-radius: var(--radius-control, 8px) !important;
+  min-height: 34px;
+  padding-inline: 12px;
+}
+
+html:root[data-theme] .subscription-user-workbench .subscription-profile-switches--compact > .btn:hover {
+  color: var(--text-primary) !important;
+  border-color: var(--border-color-hover) !important;
+}
+
+html:root[data-theme] .subscription-user-workbench .subscription-profile-switches--compact > .btn[aria-pressed="true"] {
+  background: var(--accent-primary-bg) !important;
+  border-color: var(--signal) !important;
+  color: var(--text-primary) !important;
+  font-weight: 600;
+}
+
+/* 3. Interactive hit-target floor (>= 24px across tables & links) */
+html:root[data-theme] .table-sort-button {
+  min-height: 28px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: 6px;
+}
+
+html:root[data-theme] .server-card-name-trigger,
+html:root[data-theme] .servers-mobile-title,
+html:root[data-theme] .subscription-email-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding-block: 2px;
+}
+
+html:root[data-theme] .inbounds-table .inbounds-expand-col,
+html:root[data-theme] .inbounds-table .inbounds-expand-cell {
+  width: 78px !important;
+  min-width: 78px !important;
+}
+
+html:root[data-theme] .inbounds-table .inbounds-sequence-actions.is-vertical {
+  flex-direction: row !important;
+  gap: 2px !important;
+}
+
+html:root[data-theme] .inbounds-table .inbounds-sequence-actions.is-vertical .inbounds-sequence-btn {
+  width: 24px !important;
+  min-width: 24px !important;
+  height: 24px !important;
+  min-height: 24px !important;
+}
+
+/* 4. Users table: search icon inside input + crisp traffic split */
+html:root[data-theme] .account-search-shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+html:root[data-theme] .account-search-icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+html:root[data-theme] .account-search-input {
+  width: 100%;
+  padding-left: 34px !important;
+}
+
+.users-traffic-split {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.users-traffic-split-sep {
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+/* 5. Servers table & mobile cards: clean group/tag stack, side-by-side reorder, calm statuses */
+.servers-group-tags-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.servers-group-primary {
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.servers-tags-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.servers-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--surface-panel-soft);
+  border: 1px solid var(--border-subtle);
+  line-height: 1.4;
+}
+
+.servers-tag-chip--muted {
+  color: var(--text-muted);
+}
+
+html:root[data-theme] .servers-order-actions {
+  display: inline-flex;
+  flex-direction: row !important;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+html:root[data-theme] .table .servers-status-cell .badge.badge-warning {
+  background: transparent !important;
+  border-color: transparent !important;
+  padding-inline: 0 !important;
+  box-shadow: none !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-warning) !important;
+  font-weight: 560;
+}
+
+html:root[data-theme] .table .servers-status-cell .badge.badge-warning::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-warning);
+  flex: none;
+}
+
+html:root[data-theme] .servers-mobile-order-actions .btn-icon {
+  border: 1px solid var(--border-color) !important;
+  background: var(--surface-panel-soft) !important;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+html:root[data-theme] .servers-mobile-order-actions .btn-icon:disabled {
+  opacity: 0.42;
+}
+
+.servers-mobile-meta-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+/* 6. Inbounds: quiet hover-reveal remark pencil on pointer devices */
+@media (hover: hover) {
+  html:root[data-theme] .inbounds-remark-edit-btn {
+    opacity: 0;
+  }
+
+  html:root[data-theme] tr.inbounds-row:hover .inbounds-remark-edit-btn,
+  html:root[data-theme] tr.inbounds-row:focus-within .inbounds-remark-edit-btn,
+  html:root[data-theme] .inbounds-remark-edit-btn:focus-visible {
+    opacity: 1;
+  }
+}
+
+/* 7. Mobile 390px ergonomics: Inbounds cards, Subscription Pass above-the-fold, and 2x2 KPI grids */
+@media (max-width: 768px) {
+  /* Keep mobile header search in-place without shifting sibling icons on focus */
+  html:root[data-theme] .header-actions {
+    position: relative;
+  }
+
+  html:root[data-theme] .header-search {
+    transition: none;
+  }
+
+  html:root[data-theme] .header-search:focus-within,
+  html:root[data-theme] .header-search[data-open="true"] {
+    position: fixed;
+    top: 10px;
+    left: 12px;
+    right: 12px;
+    width: auto !important;
+    height: 44px;
+    z-index: var(--z-popover, 1100);
+    background: var(--surface-panel) !important;
+    border: 1px solid var(--signal) !important;
+    box-shadow: var(--shadow-lg) !important;
+  }
+
+  /* Clean mobile Inbound card: remark is the title (no inline '备注' prefix), crisp metadata alignment */
+  html:root[data-theme] .inbounds-page .inbounds-table tr.inbounds-row > td.inbounds-remark-cell::before,
+  html:root[data-theme] .inbounds-page .inbounds-table tr.inbounds-row > td.inbounds-sequence-cell-td::before {
+    display: none !important;
+  }
+
+  html:root[data-theme] .inbounds-page .inbounds-table tr.inbounds-row > td.inbounds-remark-cell {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    font-weight: 620;
+  }
+
+  html:root[data-theme] .inbounds-page .inbounds-table tr.inbounds-row > td.inbounds-sequence-cell-td .inbounds-sequence-number::before {
+    content: "#";
+    color: var(--text-muted);
+    margin-right: 1px;
+  }
+
+  html:root[data-theme] .inbounds-page .inbounds-table tr.inbounds-row > td.inbounds-node-cell {
+    justify-content: flex-end !important;
+  }
+
+  html:root[data-theme] .inbounds-page .inbounds-table tr.inbounds-row > td.inbounds-node-cell::before {
+    display: none !important;
+  }
+
+  /* Compact 3-column quota strip on mobile User Subscription Pass so Copy URL is reachable above the fold */
+  html:root[data-theme] .subscription-user-workbench .subscription-user-hero-strip {
+    padding-block-end: 12px;
+    gap: 6px;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-status-pills {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-status-pills .badge + .badge::before {
+    display: none !important;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-title {
+    font-size: 1.25rem;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-meter-strip {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    padding: 0 !important;
+    gap: 4px !important;
+    min-width: 0;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill + .subscription-user-meter-pill {
+    border-block-start: 0 !important;
+    border-inline-start: 1px solid var(--border-subtle) !important;
+    padding-block-start: 0 !important;
+    padding-inline-start: 10px !important;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-meter-header {
+    display: flex !important;
+    align-items: baseline !important;
+    justify-content: space-between !important;
+    gap: 4px !important;
+    min-width: 0;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-meter-value {
+    font-size: 0.9375rem !important;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    line-height: 1.2;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-meter-label {
+    font-size: 11px !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-meter-meta {
+    font-size: 11px !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-import-stage {
+    padding-block-start: 14px;
+  }
+
+  html:root[data-theme] .subscription-user-workbench .subscription-user-import-main {
+    gap: 14px;
+  }
+
+  /* Compact Dashboard mobile action bar */
+  html:root[data-theme] .dashboard-mobile-actions {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  html:root[data-theme] .dashboard-mobile-actions .btn {
+    padding-inline: 8px;
+    font-size: 12px;
+    min-height: 34px;
+  }
 }
 
 @media (max-width: 960px) {
@@ -284,7 +835,19 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-status-pil
 }
 
 @media (max-width: 640px) {
-  .auto-kpi-grid,
+  .auto-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .auto-kpi-card {
+    padding: 11px 12px;
+  }
+
+  .auto-kpi-value {
+    font-size: 1.05rem;
+  }
+
   .auto-form-grid,
   .auto-toggle-grid {
     grid-template-columns: 1fr;
@@ -297,14 +860,20 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-status-pil
   .sub-workspace-tabs {
     display: flex;
     width: 100%;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
   }
 
   .sub-workspace-tab {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     justify-content: center;
-    padding: 7px 10px;
+    padding: 8px 12px;
     font-size: 12.5px;
     white-space: nowrap;
+  }
+
+  .auto-actions-row .form-select {
+    width: 100%;
+    min-width: 0;
   }
 }

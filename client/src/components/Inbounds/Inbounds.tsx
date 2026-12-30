@@ -2127,19 +2127,7 @@ export default function Inbounds() {
                                                 </td>
                                                 <td data-label={t('pages.inbounds.cols.status')} className="table-cell-center inbounds-status-cell-wrap">
                                                     <div className="inbounds-status-cell">
-                                                        <span className={`badge ${ib.enable ? 'badge-success' : 'badge-danger'}`}>
-                                                            {ib.enable ? t('comp.common.enabled') : t('comp.common.disabled')}
-                                                        </span>
-                                                        {isHiddenFromUsers && (
-                                                            <span
-                                                                className="badge badge-warning inbounds-hidden-badge"
-                                                                title={t('comp.inbounds.hiddenFromUsersTitle')}
-                                                            >
-                                                                <HiOutlineEyeSlash size={11} aria-hidden="true" />
-                                                                {t('comp.inbounds.hiddenFromUsers')}
-                                                            </span>
-                                                        )}
-                                                        {ib.hasOnlineUsers && (
+                                                        {ib.enable && ib.hasOnlineUsers ? (
                                                             <span
                                                                 className="inbounds-online-indicator"
                                                                 title={t('comp.inbounds.onlineUsersTitle', { users: ib.onlineUserCount || 0, sessions: ib.onlineSessionCount || 0 })}
@@ -2149,6 +2137,19 @@ export default function Inbounds() {
                                                                     <span className="inbounds-online-dot" />
                                                                 </span>
                                                                 {t('comp.users.online')}
+                                                            </span>
+                                                        ) : (
+                                                            <span className={`badge ${ib.enable ? 'badge-success' : 'badge-danger'}`}>
+                                                                {ib.enable ? t('comp.common.enabled') : t('comp.common.disabled')}
+                                                            </span>
+                                                        )}
+                                                        {isHiddenFromUsers && (
+                                                            <span
+                                                                className="badge badge-warning inbounds-hidden-badge"
+                                                                title={t('comp.inbounds.hiddenFromUsersTitle')}
+                                                            >
+                                                                <HiOutlineEyeSlash size={11} aria-hidden="true" />
+                                                                {t('comp.inbounds.hiddenFromUsers')}
                                                             </span>
                                                         )}
                                                     </div>

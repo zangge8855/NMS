@@ -449,8 +449,25 @@ function buildSelectedImportActions(bundle, profileKey, locale = 'zh-CN', routin
     return [];
 }
 
+const BUILTIN_RULE_TEMPLATE_NAMES_EN: Record<string, string> = {
+    'smart-routing': 'Smart Split (Regions + AI/Media)',
+    global: 'Global Proxy',
+    'direct-nodes': 'Direct Nodes (Auto-Select)',
+};
+
+function localizeRuleTemplateName(tpl: any, locale = 'zh-CN'): string {
+    const id = String(tpl?.id || '').trim();
+    const rawName = String(tpl?.name || id).trim();
+    if (locale === 'en-US' && id && BUILTIN_RULE_TEMPLATE_NAMES_EN[id]) {
+        return BUILTIN_RULE_TEMPLATE_NAMES_EN[id];
+    }
+    return rawName;
+}
+
 function buildSubscriptionResult(payload, { locale = 'zh-CN', resolvedEmail = '', selectedServerId = 'all' } = {}) {
     const bundle = buildSubscriptionProfileBundle(payload, locale);
+    const circuitBreakerOpen = payload?.availability?.circuitBreakerOpen === true
+        || payload?.availability?.circuitBreakerActive === true;
     const availability = payload?.availability && typeof payload.availability === 'object'
         ? {
             totalNodes: Number(payload.availability.totalNodes || 0),
@@ -458,7 +475,8 @@ function buildSubscriptionResult(payload, { locale = 'zh-CN', resolvedEmail = ''
             excludedByMaintenance: Number(payload.availability.excludedByMaintenance || 0),
             excludedByHealth: Number(payload.availability.excludedByHealth || 0),
             excludedByPortProbe: Number(payload.availability.excludedByPortProbe || 0),
-            circuitBreakerActive: payload.availability.circuitBreakerActive === true,
+            circuitBreakerOpen,
+            circuitBreakerActive: circuitBreakerOpen,
         }
         : null;
     const availableRuleTemplates = Array.isArray(payload?.availableRuleTemplates)
@@ -577,11 +595,12 @@ export default function Subscriptions() {
         const activeTpl = availableRuleTemplates.find((tpl: any) => tpl.id === result?.activeRuleTemplateId)
             || availableRuleTemplates.find((tpl: any) => tpl.isDefault)
             || availableRuleTemplates[0];
+        const activeTplName = activeTpl ? localizeRuleTemplateName(activeTpl, locale) : '';
         const options = [
             {
                 value: 'rules',
-                label: activeTpl
-                    ? (locale === 'en-US' ? `${activeTpl.name} (Default)` : `${activeTpl.name}（默认）`)
+                label: activeTplName
+                    ? (locale === 'en-US' ? `${activeTplName} · Default` : `${activeTplName} · 默认`)
                     : (locale === 'en-US' ? 'Default Rules' : '默认规则模板'),
             },
         ];
@@ -589,28 +608,49 @@ export default function Subscriptions() {
             if (activeTpl && tpl.id === activeTpl.id) return;
             options.push({
                 value: `template:${tpl.id}`,
-                label: tpl.name || tpl.id,
+                label: localizeRuleTemplateName(tpl, locale),
             });
         });
-        options.push({
-            value: 'auto',
-            label: locale === 'en-US' ? 'Auto Select (URL-Test)' : '自动优选（延迟测速）',
-        });
+        const hasDirectNodesOption = availableRuleTemplates.some(
+            (tpl: any) => tpl.id === 'direct-nodes' || tpl.basePreset === 'direct-nodes'
+        );
+        if (!hasDirectNodesOption) {
+            options.push({
+                value: 'auto',
+                label: locale === 'en-US' ? 'Auto Select (URL-Test)' : '自动优选（延迟测速）',
+            });
+        }
         return options;
     }, [availableRuleTemplates, locale, result?.activeRuleTemplateId]);
+
+    useEffect(() => {
+        if (routingSelectOptions.length === 0) return;
+        if (!routingSelectOptions.some((opt) => opt.value === routingPolicy)) {
+            setRoutingPolicy('rules');
+        }
+    }, [routingPolicy, routingSelectOptions]);
+
     const availabilitySummary = result?.availability || null;
-    const excludedAvailabilityCount = availabilitySummary
-        ? Number(availabilitySummary.excludedByMaintenance || 0)
-            + Number(availabilitySummary.excludedByHealth || 0)
-            + Number(availabilitySummary.excludedByPortProbe || 0)
+    const excludedNodeCount = availabilitySummary
+        ? Number(availabilitySummary.excludedByMaintenance || 0) + Number(availabilitySummary.excludedByHealth || 0)
         : 0;
+    const excludedPortCount = availabilitySummary
+        ? Number(availabilitySummary.excludedByPortProbe || 0)
+        : 0;
+    const excludedAvailabilityCount = excludedNodeCount + excludedPortCount;
     const availabilityPillText = useMemo(() => {
         if (!availabilitySummary || excludedAvailabilityCount <= 0) return '';
         if (locale === 'en-US') {
-            return `${availabilitySummary.availableNodes}/${availabilitySummary.totalNodes} nodes ready · ${excludedAvailabilityCount} hidden`;
+            const parts: string[] = [];
+            if (excludedNodeCount > 0) parts.push(`${excludedNodeCount} node${excludedNodeCount > 1 ? 's' : ''} hidden`);
+            if (excludedPortCount > 0) parts.push(`${excludedPortCount} port${excludedPortCount > 1 ? 's' : ''} excluded`);
+            return `${availabilitySummary.availableNodes}/${availabilitySummary.totalNodes} nodes ready · ${parts.join(', ')}`;
         }
-        return `可用 ${availabilitySummary.availableNodes}/${availabilitySummary.totalNodes} 节点 · ${excludedAvailabilityCount} 个维护/异常已自动屏蔽`;
-    }, [availabilitySummary, excludedAvailabilityCount, locale]);
+        const parts: string[] = [];
+        if (excludedNodeCount > 0) parts.push(`${excludedNodeCount} 节点维护/离线`);
+        if (excludedPortCount > 0) parts.push(`${excludedPortCount} 端口容灾摘除`);
+        return `${availabilitySummary.availableNodes}/${availabilitySummary.totalNodes} 节点在线 · 已屏蔽 ${parts.join(' / ')}`;
+    }, [availabilitySummary, excludedAvailabilityCount, excludedNodeCount, excludedPortCount, locale]);
     const activeProfileSupportedClients = useMemo(
         () => (Array.isArray(activeProfile?.supportedClients) ? activeProfile.supportedClients : []),
         [activeProfile]
@@ -1001,6 +1041,7 @@ export default function Subscriptions() {
             toast.success(t('comp.subscriptions.subResetDone'));
             await loadSubscription(normalizedEmail, {
                 serverId: selectedServerId,
+                previewAsUser: previewAsUserRef.current,
             });
         } catch (error) {
             toast.error(getErrorMessage(error, t('comp.subscriptions.resetSubFailed'), locale));
@@ -1061,6 +1102,11 @@ export default function Subscriptions() {
                                 ) : (
                                     <span className="badge badge-neutral">{ui.nodeCount}</span>
                                 )}
+                                {availabilitySummary?.circuitBreakerOpen ? (
+                                    <span className="badge badge-warning sub-availability-pill">
+                                        {locale === 'en-US' ? 'Failover circuit open' : '容灾熔断保护中'}
+                                    </span>
+                                ) : null}
                             </div>
                         </div>
 
@@ -1073,7 +1119,6 @@ export default function Subscriptions() {
                                     <div className="subscription-user-step-body">
                                         <div className="subscription-user-section-head">
                                             <h3 className="subscription-user-section-label">{ui.userStepTitle}</h3>
-                                            <p className="subscription-user-section-text">{ui.userStepText}</p>
                                         </div>
 
                                         <div className="subscription-user-config-controls">
@@ -1121,7 +1166,6 @@ export default function Subscriptions() {
                                     <div className={`subscription-link-card subscription-link-card--user-focus subscription-user-address-card subscription-user-step-body${result.subscriptionActive ? '' : ' is-unavailable'}`}>
                                         <div className="subscription-user-address-head">
                                             <h3 className="subscription-user-address-label">{ui.copyOrScanTitle}</h3>
-                                            <p className="subscription-user-address-helper">{ui.copyOrScanText}</p>
                                         </div>
                                         {shouldShowProfileContext && (
                                             <div className="subscription-link-card-meta">
@@ -1199,9 +1243,11 @@ export default function Subscriptions() {
                                                     </div>
                                                 </details>
                                             )}
-                                            <div className="subscription-user-address-note">
-                                                {selectedImportActions.length > 0 ? ui.quickImportHint : ui.noQuickImport}
-                                            </div>
+                                            {selectedImportActions.length === 0 ? (
+                                                <div className="subscription-user-address-note">
+                                                    {ui.noQuickImport}
+                                                </div>
+                                            ) : null}
                                         </div>
                                     </div>
                                 </div>
@@ -1373,7 +1419,7 @@ export default function Subscriptions() {
                         actions={(
                             <>
                                 <div className="subscriptions-toolbar-secondary">
-                                    <label className="btn btn-secondary btn-sm flex items-center gap-2 cursor-pointer" title={locale === 'en-US' ? 'Apply maintenance & failover node filtering just like end users see' : '启用后将与普通用户视角一致，自动屏蔽维护与异常端口节点'}>
+                                    <label className="btn btn-secondary sub-preview-user-toggle" title={locale === 'en-US' ? 'Apply maintenance & failover node filtering just like end users see' : '启用后将与普通用户视角一致，自动屏蔽维护与异常端口节点'}>
                                         <input
                                             type="checkbox"
                                             checked={previewAsUser}
@@ -1393,7 +1439,7 @@ export default function Subscriptions() {
                                     )}
                                 </div>
                                 <div className="subscriptions-toolbar-primary">
-                                    <button type="button" className="btn btn-primary" onClick={() => loadSubscription()} disabled={subscriptionBusy || !normalizedEmail}>
+                                    <button type="button" className="btn btn-secondary" onClick={() => loadSubscription()} disabled={subscriptionBusy || !normalizedEmail}>
                                         {subscriptionBusy ? <span className="spinner" /> : <><HiOutlineArrowPath /> {ui.reload}</>}
                                     </button>
                                 </div>
@@ -1526,9 +1572,8 @@ export default function Subscriptions() {
                                                 </select>
                                             </div>
 
-                                            <div className="subscription-profile-notes">
-                                                <div className="text-xs text-muted">{ui.manualImportHint}</div>
-                                                {isAdmin && result?.bundle?.externalConverterConfigured && (
+                                            {isAdmin && result?.bundle?.externalConverterConfigured && (
+                                                <div className="subscription-profile-notes">
                                                     <div className="text-xs text-muted">
                                                         {ui.adminConverterHint}
                                                         {' '}
@@ -1544,8 +1589,8 @@ export default function Subscriptions() {
                                                         {' '}
                                                         <Link to="/settings">{ui.goSettings}</Link>
                                                     </div>
-                                                )}
-                                            </div>
+                                                </div>
+                                            )}
                                                 <div className="subscription-link-with-qr">
                                                     <div className="subscription-link-card subscription-link-card--import-focus">
                                                         <div className="subscription-user-address-head">
@@ -1608,7 +1653,6 @@ export default function Subscriptions() {
                                                                     ariaLabel={ui.qrAriaLabel.replace('{label}', activeProfile.label)}
                                                                 />
                                                                 </div>
-                                                                <div className="subscription-inline-qr-text">{ui.adminQuickImportHint}</div>
                                                                 {primaryImportActions.length > 0 ? (
                                                                     <div className="subscription-inline-quick-actions">
                                                                         <div className="subscription-inline-quick-list">
@@ -1704,7 +1748,9 @@ export default function Subscriptions() {
                                         <div className="subscription-summary-item">
                                             <div className="subscription-summary-label">{ui.summaryStatus}</div>
                                             <div className="subscription-summary-value">{result.subscriptionActive ? ui.summaryStatusReady : ui.summaryStatusBlocked}</div>
-                                            <div className="subscription-summary-meta">{result.inactiveReason || '—'}</div>
+                                            {!result.subscriptionActive && result.inactiveReason ? (
+                                                <div className="subscription-summary-meta">{result.inactiveReason}</div>
+                                            ) : null}
                                         </div>
                                         <div className="subscription-summary-item">
                                             <div className="subscription-summary-label">{ui.summaryNodes}</div>
@@ -1715,11 +1761,11 @@ export default function Subscriptions() {
                                                     <>
                                                         {' · '}
                                                         {locale === 'en-US'
-                                                            ? `Failover hidden ${excludedAvailabilityCount}`
-                                                            : `容灾/维护屏蔽 ${excludedAvailabilityCount}`}
+                                                            ? `Filtered ${excludedNodeCount > 0 ? `${excludedNodeCount} node(s)` : ''}${excludedNodeCount > 0 && excludedPortCount > 0 ? ', ' : ''}${excludedPortCount > 0 ? `${excludedPortCount} port(s)` : ''}`
+                                                            : `已屏蔽 ${excludedNodeCount > 0 ? `${excludedNodeCount} 节点` : ''}${excludedNodeCount > 0 && excludedPortCount > 0 ? ' / ' : ''}${excludedPortCount > 0 ? `${excludedPortCount} 端口` : ''}`}
                                                     </>
                                                 ) : null}
-                                                {availabilitySummary?.circuitBreakerActive ? (
+                                                {availabilitySummary?.circuitBreakerOpen ? (
                                                     <>
                                                         {' · '}
                                                         <span className="badge badge-warning">
@@ -1733,10 +1779,12 @@ export default function Subscriptions() {
                                                 <div className="subscription-summary-label">{ui.summaryScope}</div>
                                                 <div className="subscription-summary-value">{summaryScopeLabel}</div>
                                                 <div className="subscription-summary-meta">
-                                                    {ui.summaryFilters
-                                                        .replace('{expired}', String(result.filteredExpired))
-                                                        .replace('{disabled}', String(result.filteredDisabled))
-                                                        .replace('{policy}', String(result.filteredByPolicy))}
+                                                    {(result.filteredExpired + result.filteredDisabled + result.filteredByPolicy) > 0
+                                                        ? ui.summaryFilters
+                                                            .replace('{expired}', String(result.filteredExpired))
+                                                            .replace('{disabled}', String(result.filteredDisabled))
+                                                            .replace('{policy}', String(result.filteredByPolicy))
+                                                        : (locale === 'en-US' ? 'All nodes active' : '全部节点有效')}
                                                 </div>
                                             </div>
                                         </div>

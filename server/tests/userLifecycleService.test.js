@@ -348,3 +348,56 @@ test('aggregateUserTrafficFromSnapshots includes cloned extraClients keyed by cl
     assert.equal(agg.enabledOnAnyServer, true);
 });
 
+test('userLifecycleService reports evaluation.dryRun accurately on manual live run and rejects concurrent manual runs with 409', async () => {
+    const nowMs = Date.parse('2026-05-10T12:00:00Z');
+    let releaseSlowToggle;
+    const toggleStarted = new Promise((resolve) => {
+        releaseSlowToggle = resolve;
+    });
+    let finishSlowToggle;
+    const slowToggleGate = new Promise((resolve) => {
+        finishSlowToggle = resolve;
+    });
+
+    const ctx = createMemoryDeps({
+        now: () => nowMs,
+        automationConfig: { lifecycleDryRunOnly: true },
+        users: [
+            { id: 'u-exp', username: 'expiredUser', email: 'exp@example.com', role: 'user', enabled: true },
+        ],
+        policies: {
+            'exp@example.com': { expiryTime: nowMs - 1000, trafficLimitBytes: 0, updatedAt: '2026-04-01T00:00:00Z' },
+        },
+        snapshots: [
+            {
+                server: { id: 'srv-1' },
+                inbounds: [{
+                    id: 1,
+                    settings: JSON.stringify({ clients: [{ email: 'exp@example.com', enable: true }] }),
+                    clientStats: [{ id: 1, email: 'exp@example.com', up: 10, down: 10, enable: true }],
+                }],
+            },
+        ],
+    });
+    ctx.deps.setClientEnabledOnServer = async (server, email, enabled) => {
+        releaseSlowToggle();
+        await slowToggleGate;
+        ctx.toggleCalls.push({ serverId: server.id, email, enabled });
+    };
+
+    const svc = new UserLifecycleService(ctx.deps);
+    const firstRunPromise = svc.run({ dryRun: false, trigger: 'manual' });
+    await toggleStarted;
+
+    await assert.rejects(
+        () => svc.run({ dryRun: false, trigger: 'manual' }),
+        (err) => err?.status === 409 && /already in progress/i.test(err?.message || '')
+    );
+
+    finishSlowToggle();
+    const firstResult = await firstRunPromise;
+    assert.equal(firstResult.summary.dryRun, false);
+    assert.equal(firstResult.evaluation.dryRun, false);
+    assert.equal(firstResult.summary.disabledExpired, 1);
+});
+

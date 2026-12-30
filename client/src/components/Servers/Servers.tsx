@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useOptionalAuth } from '../../contexts/AuthContext';
 import { useServer } from '../../contexts/ServerContext';
@@ -6,6 +6,7 @@ import { useI18n } from '../../contexts/LanguageContext';
 import { canMutateOperations, resolveOptionalAuthActor } from '../../utils/permissions';
 import Header from '../Layout/Header';
 import ModalShell from '../UI/ModalShell';
+import ModalDirtyBadge from '../UI/ModalDirtyBadge';
 import EmptyState from '../UI/EmptyState';
 import ListToolbar from '../UI/ListToolbar';
 import ActionsDropdown from '../UI/ActionsDropdown';
@@ -144,6 +145,12 @@ export default function Servers() {
 
     const [showForm, setShowForm] = useState(false);
     const [showBatchForm, setShowBatchForm] = useState(false);
+    const [formDirty, setFormDirty] = useState(false);
+    const [batchFormDirty, setBatchFormDirty] = useState(false);
+    const [repairDirty, setRepairDirty] = useState(false);
+    const formCloseRef = useRef<(() => void) | null>(null);
+    const batchCloseRef = useRef<(() => void) | null>(null);
+    const repairCloseRef = useRef<(() => void) | null>(null);
     const [editingId, setEditingId] = useState(null);
     const [form, setForm] = useState({
         name: '',
@@ -238,6 +245,7 @@ export default function Servers() {
         });
         setDetectingCountry(false);
         setEditingId(null);
+        setFormDirty(false);
         setShowForm(false);
     };
 
@@ -257,6 +265,7 @@ export default function Servers() {
         });
         setDetectingCountry(false);
         setEditingId(null);
+        setFormDirty(false);
         setShowForm(true);
     };
 
@@ -273,10 +282,12 @@ export default function Servers() {
             testConnection: true,
         });
         setBatchResult(null);
+        setBatchFormDirty(false);
         setShowBatchForm(false);
     };
 
     const closeCredentialRepair = () => {
+        setRepairDirty(false);
         setCredentialRepair({
             open: false,
             serverId: '',
@@ -340,6 +351,7 @@ export default function Servers() {
 
     const openCredentialRepair = (serverId, reason = '') => {
         const target = servers.find((item) => item.id === serverId);
+        setRepairDirty(false);
         setCredentialRepair({
             open: true,
             serverId,
@@ -525,6 +537,7 @@ export default function Servers() {
             panelType: normalizePanelType(server.panelType),
         });
         setEditingId(server.id);
+        setFormDirty(false);
         setShowForm(true);
     };
 
@@ -1055,7 +1068,7 @@ export default function Servers() {
                 </div>
 
                 <div className="servers-mobile-badges">
-                    <span className="badge badge-neutral">{t('comp.servers.groupPrefix')}: {serverGroup}</span>
+                    <span className="badge badge-neutral">{serverGroup}</span>
                     {serverEnvironment ? <span className="badge badge-info">{serverEnvironment}</span> : null}
                     <span className={`badge ${liveStatusBadge.cls}`}>{liveStatusBadge.text}</span>
                     {pingResults[server.id] && (
@@ -1076,11 +1089,9 @@ export default function Servers() {
                     )}
                 </div>
 
-                <div className="servers-mobile-meta">
-                    <div className="servers-mobile-meta-item">
-                        <span className="servers-mobile-meta-label">{t('comp.servers.account')}</span>
-                        <span className="servers-mobile-meta-value">{authLabel}</span>
-                    </div>
+                <div className="servers-mobile-meta-inline">
+                    <span className="servers-mobile-meta-label">{t('comp.servers.account')}</span>
+                    <span className="servers-mobile-meta-value">{authLabel}</span>
                 </div>
 
                 <ServerTelemetryCell
@@ -1443,35 +1454,47 @@ export default function Servers() {
                                         />
                                     </td>
                                     <td className="servers-tags-cell" data-label={t('pages.servers.cols.group')}>
-                                        <div className="flex flex-wrap gap-2 text-xs server-card-tags">
-                                        <span className="badge badge-neutral">{t('comp.servers.groupPrefix')}: {serverGroup}</span>
-                                        {serverTags.slice(0, 1).map((tag) => (
-                                            <span key={`${server.id}-${tag}`} className="badge badge-info">{tag}</span>
-                                        ))}
-                                        {serverTags.length > 1 ? (
-                                            <span
-                                                className="badge badge-neutral"
-                                                title={serverTags.slice(1).join(', ')}
-                                                aria-label={serverTags.slice(1).join(', ')}
-                                            >
-                                                +{serverTags.length - 1}
-                                            </span>
-                                        ) : null}
+                                        <div className="servers-group-tags-stack">
+                                            <span className="servers-group-primary" title={serverGroup}>{serverGroup}</span>
+                                            {serverTags.length > 0 ? (
+                                                <div className="servers-tags-inline">
+                                                    {serverTags.slice(0, 2).map((tag) => (
+                                                        <span key={`${server.id}-${tag}`} className="servers-tag-chip">{tag}</span>
+                                                    ))}
+                                                    {serverTags.length > 2 ? (
+                                                        <span
+                                                            className="servers-tag-chip servers-tag-chip--muted"
+                                                            title={serverTags.slice(2).join(', ')}
+                                                            aria-label={serverTags.slice(2).join(', ')}
+                                                        >
+                                                            +{serverTags.length - 2}
+                                                        </span>
+                                                    ) : null}
+                                                </div>
+                                            ) : null}
                                         </div>
                                     </td>
                                     <td className="servers-account-cell" data-label={t('pages.servers.cols.account')}>
                                         <div className="servers-account-stack">
                                             <span className="font-medium text-primary servers-account-name" title={authLabel}>{authLabel}</span>
-                                            <span className={`badge ${credentialBadge.cls}`}>{credentialBadge.text}</span>
-                                            {serverEnvironment ? <span className="text-xs text-muted">{t('comp.servers.environmentLabel', { value: serverEnvironment })}</span> : null}
+                                            {credentialStatus !== 'configured' ? (
+                                                <span className={`badge ${credentialBadge.cls}`}>{credentialBadge.text}</span>
+                                            ) : null}
+                                            {serverEnvironment ? (
+                                                <span className="text-xs text-muted">{t('comp.servers.environmentLabel', { value: serverEnvironment })}</span>
+                                            ) : credentialStatus === 'configured' ? (
+                                                <span className="text-xs text-muted">{t('comp.servers.credSaved')}</span>
+                                            ) : null}
                                         </div>
                                     </td>
                                     <td className="servers-status-cell" data-label={t('pages.servers.cols.status')}>
                                         <div className="servers-status-stack">
                                             <span className={`badge ${liveStatusBadge.cls}`}>{liveStatusBadge.text}</span>
-                                            <span className="text-xs text-muted servers-status-meta" data-test={testState || 'none'}>
-                                                {testStateText}
-                                            </span>
+                                            {testState ? (
+                                                <span className="text-xs text-muted servers-status-meta" data-test={testState}>
+                                                    {testStateText}
+                                                </span>
+                                            ) : null}
                                         </div>
                                     </td>
                                     <td className="table-cell-actions servers-actions-cell" data-label={t('pages.servers.cols.actions')} onClick={(e) => e.stopPropagation()}>
@@ -1521,13 +1544,16 @@ export default function Servers() {
 
                 {/* Add/Edit Modal */}
                 {canMutate && showForm && (
-                    <ModalShell isOpen={showForm} onClose={resetForm}>
+                    <ModalShell isOpen={showForm} onClose={resetForm} isDirty={formDirty} closeRef={formCloseRef}>
                         <div className="modal modal-lg glass-panel" onClick={(e) => e.stopPropagation()}>
                             <div className="modal-header">
-                                <h3 className="modal-title text-glow">{editingId ? t('comp.servers.editServer') : t('comp.servers.addServer')}</h3>
-                                <button type="button" className="modal-close" onClick={resetForm} aria-label={t('comp.common.close')} title={t('comp.common.close')}><HiOutlineXMark /></button>
+                                <div className="modal-title-group">
+                                    <h3 className="modal-title text-glow">{editingId ? t('comp.servers.editServer') : t('comp.servers.addServer')}</h3>
+                                    <ModalDirtyBadge show={formDirty} />
+                                </div>
+                                <button type="button" className="modal-close" onClick={() => (formCloseRef.current ? formCloseRef.current() : resetForm())} aria-label={t('comp.common.close')} title={t('comp.common.close')}><HiOutlineXMark /></button>
                             </div>
-                            <form onSubmit={handleSubmit}>
+                            <form onSubmit={handleSubmit} onChange={() => setFormDirty(true)}>
                                 <div className="modal-body">
                                     <PanelTypeField
                                         name="server-panel-type"
@@ -1667,7 +1693,7 @@ export default function Servers() {
                                     </div>
                                 </div>
                                 <div className="modal-footer">
-                                    <button type="button" className="btn btn-secondary" onClick={resetForm}>{t('comp.common.cancel')}</button>
+                                    <button type="button" className="btn btn-secondary" onClick={() => (formCloseRef.current ? formCloseRef.current() : resetForm())}>{t('comp.common.cancel')}</button>
                                     <button type="submit" className="btn btn-primary" disabled={loading.submit}>
                                         {loading.submit ? <span className="spinner" /> : editingId ? t('comp.servers.saveBtn') : t('comp.servers.addBtn')}
                                     </button>
@@ -1679,13 +1705,16 @@ export default function Servers() {
 
                 {/* Batch Add Modal */}
                 {canMutate && showBatchForm && (
-                    <ModalShell isOpen={showBatchForm} onClose={resetBatchForm}>
+                    <ModalShell isOpen={showBatchForm} onClose={resetBatchForm} isDirty={batchFormDirty} closeRef={batchCloseRef}>
                         <div className="modal modal-lg glass-panel servers-batch-modal" onClick={(e) => e.stopPropagation()}>
                             <div className="modal-header">
-                                <h3 className="modal-title text-glow">{t('comp.servers.batchAddTitle')}</h3>
-                                <button type="button" className="modal-close" onClick={resetBatchForm} aria-label={t('comp.common.close')} title={t('comp.common.close')}><HiOutlineXMark /></button>
+                                <div className="modal-title-group">
+                                    <h3 className="modal-title text-glow">{t('comp.servers.batchAddTitle')}</h3>
+                                    <ModalDirtyBadge show={batchFormDirty} />
+                                </div>
+                                <button type="button" className="modal-close" onClick={() => (batchCloseRef.current ? batchCloseRef.current() : resetBatchForm())} aria-label={t('comp.common.close')} title={t('comp.common.close')}><HiOutlineXMark /></button>
                             </div>
-                            <form onSubmit={handleBatchSubmit}>
+                            <form onSubmit={handleBatchSubmit} onChange={() => setBatchFormDirty(true)}>
                                 <div className="modal-body">
                                     <div className="server-batch-form-shell">
                                         <PanelTypeField
@@ -1830,7 +1859,7 @@ export default function Servers() {
                                     )}
                                 </div>
                                 <div className="modal-footer">
-                                    <button type="button" className="btn btn-secondary" onClick={resetBatchForm}>{t('comp.common.cancel')}</button>
+                                    <button type="button" className="btn btn-secondary" onClick={() => (batchCloseRef.current ? batchCloseRef.current() : resetBatchForm())}>{t('comp.common.cancel')}</button>
                                     <button type="submit" className="btn btn-primary" disabled={loading.batchSubmit}>
                                         {loading.batchSubmit ? <span className="spinner" /> : t('comp.servers.startBatchAdd')}
                                     </button>
@@ -1841,13 +1870,16 @@ export default function Servers() {
                 )}
 
                 {canMutate && credentialRepair.open && (
-                    <ModalShell isOpen={credentialRepair.open} onClose={closeCredentialRepair}>
+                    <ModalShell isOpen={credentialRepair.open} onClose={closeCredentialRepair} isDirty={repairDirty} closeRef={repairCloseRef}>
                         <div className="modal glass-panel" onClick={(e) => e.stopPropagation()}>
                             <div className="modal-header">
-                                <h3 className="modal-title text-glow">{t('comp.servers.repairCredentialsTitle')}</h3>
-                                <button type="button" className="modal-close" onClick={closeCredentialRepair} aria-label={t('comp.common.close')} title={t('comp.common.close')}><HiOutlineXMark /></button>
+                                <div className="modal-title-group">
+                                    <h3 className="modal-title text-glow">{t('comp.servers.repairCredentialsTitle')}</h3>
+                                    <ModalDirtyBadge show={repairDirty} />
+                                </div>
+                                <button type="button" className="modal-close" onClick={() => (repairCloseRef.current ? repairCloseRef.current() : closeCredentialRepair())} aria-label={t('comp.common.close')} title={t('comp.common.close')}><HiOutlineXMark /></button>
                             </div>
-                            <form onSubmit={handleCredentialRepairSubmit}>
+                            <form onSubmit={handleCredentialRepairSubmit} onChange={() => setRepairDirty(true)}>
                                 <div className="modal-body">
                                     <div className="text-sm text-muted mb-3">
                                         {t('comp.servers.nodePrefix')}{repairTargetServer?.name || credentialRepair.serverId || '—'}
@@ -1923,7 +1955,7 @@ export default function Servers() {
                                     )}
                                 </div>
                                 <div className="modal-footer">
-                                    <button type="button" className="btn btn-secondary" onClick={closeCredentialRepair}>{t('comp.common.cancel')}</button>
+                                    <button type="button" className="btn btn-secondary" onClick={() => (repairCloseRef.current ? repairCloseRef.current() : closeCredentialRepair())}>{t('comp.common.cancel')}</button>
                                     <button type="submit" className="btn btn-primary" disabled={loading.repairCredentials}>
                                         {loading.repairCredentials ? <span className="spinner" /> : t('comp.servers.saveAndTest')}
                                     </button>

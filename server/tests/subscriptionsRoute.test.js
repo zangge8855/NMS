@@ -28,6 +28,7 @@ const {
     buildSurgeConfigFromLinks,
     buildSingboxConfigFromLinks,
     buildSubscriptionUrls,
+    buildRequestScopedSubscriptionUrls,
     buildXhttpExtra,
     getPublicSubCacheEntry,
     getPublicSubCacheSize,
@@ -1260,5 +1261,29 @@ describe('ipv6 subscription link conversion and forwarded public base resolution
         assert.equal(resolveFormatForUserAgent('SFI/1.12.0'), 'singbox');
         assert.equal(resolveFormatForUserAgent('Surge iOS/3000'), 'surge');
         assert.equal(resolveFormatForUserAgent('Mozilla/5.0'), 'encoded');
+    });
+
+    it('preserves requested template and policy query parameters in managed subscription URLs', () => {
+        const fakeReq = {
+            protocol: 'https',
+            headers: { host: 'sub.example.com' },
+            get: (name) => (String(name || '').toLowerCase() === 'host' ? 'sub.example.com' : ''),
+            baseUrl: '/api/subscriptions',
+            path: '/public/t/tok-123/secret-456',
+            query: { template: 'tpl-office' },
+        };
+        const scopedWithTemplate = buildRequestScopedSubscriptionUrls(fakeReq, 'auto', '');
+        assert.match(scopedWithTemplate.subscriptionUrlClash, /format=clash/);
+        assert.match(scopedWithTemplate.subscriptionUrlClash, /template=tpl-office/);
+        assert.match(scopedWithTemplate.subscriptionUrlSurge, /format=surge/);
+        assert.match(scopedWithTemplate.subscriptionUrlSurge, /template=tpl-office/);
+
+        const scopedWithPolicy = buildRequestScopedSubscriptionUrls({ ...fakeReq, query: { policy: 'global' } }, 'auto', '');
+        assert.match(scopedWithPolicy.subscriptionUrlClash, /policy=global/);
+        assert.match(scopedWithPolicy.subscriptionUrlSurge, /policy=global/);
+
+        const scopedDefault = buildRequestScopedSubscriptionUrls({ ...fakeReq, query: { policy: 'rules' } }, 'auto', '');
+        assert.doesNotMatch(scopedDefault.subscriptionUrlClash, /policy=/);
+        assert.doesNotMatch(scopedDefault.subscriptionUrlClash, /template=/);
     });
 });

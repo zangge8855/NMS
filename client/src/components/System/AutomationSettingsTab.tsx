@@ -60,6 +60,13 @@ const TIMEZONE_PRESETS = [
     'Europe/Berlin',
 ];
 
+function clampNumber(value: unknown, fallback: number, min: number, max: number, integer = true): number {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return fallback;
+    const bounded = Math.max(min, Math.min(max, parsed));
+    return integer ? Math.round(bounded) : Number(bounded.toFixed(2));
+}
+
 export default function AutomationSettingsTab() {
     const { locale } = useI18n();
     const isEn = locale === 'en-US';
@@ -71,8 +78,10 @@ export default function AutomationSettingsTab() {
     const [running, setRunning] = useState(false);
     const [replaying, setReplaying] = useState(false);
     const [form, setForm] = useState<AutomationSettingsForm>(DEFAULT_FORM);
+    const [savedFormJson, setSavedFormJson] = useState<string>('');
     const [status, setStatus] = useState<any>(null);
     const [previewData, setPreviewData] = useState<any>(null);
+    const isDirty = savedFormJson !== '' && JSON.stringify(form) !== savedFormJson;
 
     const loadStatus = useCallback(async () => {
         setLoading(true);
@@ -83,10 +92,14 @@ export default function AutomationSettingsTab() {
             ]);
             const automation = settingsRes.data?.obj?.automation;
             if (automation && typeof automation === 'object') {
-                setForm({
+                const hydrated = {
                     ...DEFAULT_FORM,
                     ...automation,
-                });
+                };
+                setForm(hydrated);
+                setSavedFormJson(JSON.stringify(hydrated));
+            } else {
+                setSavedFormJson(JSON.stringify(DEFAULT_FORM));
             }
             setStatus(statusRes.data?.obj || null);
         } catch (err) {
@@ -106,11 +119,11 @@ export default function AutomationSettingsTab() {
             await api.put('/system/settings', {
                 automation: {
                     ...form,
-                    lifecycleIntervalMinutes: Math.max(1, Number(form.lifecycleIntervalMinutes || 15)),
-                    failoverProbeIntervalSeconds: Math.max(15, Number(form.failoverProbeIntervalSeconds || 120)),
-                    failoverProbeTimeoutMs: Math.max(500, Number(form.failoverProbeTimeoutMs || 3000)),
-                    failoverFailureThreshold: Math.max(1, Number(form.failoverFailureThreshold || 2)),
-                    failoverCircuitBreakerRatio: Math.max(0.3, Math.min(1, Number(form.failoverCircuitBreakerRatio || 0.7))),
+                    lifecycleIntervalMinutes: clampNumber(form.lifecycleIntervalMinutes, 15, 1, 1440),
+                    failoverProbeIntervalSeconds: clampNumber(form.failoverProbeIntervalSeconds, 120, 15, 3600),
+                    failoverProbeTimeoutMs: clampNumber(form.failoverProbeTimeoutMs, 3000, 500, 15000),
+                    failoverFailureThreshold: clampNumber(form.failoverFailureThreshold, 2, 1, 10),
+                    failoverCircuitBreakerRatio: clampNumber(form.failoverCircuitBreakerRatio, 0.7, 0.3, 1, false),
                 },
             });
             toast.success(isEn ? 'Automation policy saved' : '自动化与容灾策略已保存');
@@ -184,6 +197,7 @@ export default function AutomationSettingsTab() {
     const failover = status?.failover || {};
     const pendingActions: any[] = Array.isArray(lifecycle.pendingActions) ? lifecycle.pendingActions : [];
     const lastRun = lifecycle.lastRunSummary || null;
+    const isInitialLoading = loading && !status;
 
     const actionBadge = (action: string, reason: string) => {
         if (action === 'reset_traffic') {
@@ -208,7 +222,7 @@ export default function AutomationSettingsTab() {
                         {!form.lifecycleEnabled
                             ? (isEn ? 'Paused' : '已暂停')
                             : form.lifecycleDryRunOnly
-                                ? (isEn ? 'Observe (Dry-Run)' : '观察 / 干跑模式')
+                                ? (isEn ? 'Observe Only' : '观察模式（仅预览）')
                                 : (isEn ? 'Active' : '自动执行中')}
                     </span>
                     <span className="auto-kpi-sub">
@@ -220,7 +234,7 @@ export default function AutomationSettingsTab() {
 
                 <div className="auto-kpi-card">
                     <span className="auto-kpi-label">{isEn ? 'Auto-Suspended Accounts' : '系统自动暂停账号'}</span>
-                    <span className="auto-kpi-value">{lifecycle.autoSuspendedCount ?? 0}</span>
+                    <span className="auto-kpi-value">{isInitialLoading ? '—' : (lifecycle.autoSuspendedCount ?? 0)}</span>
                     <span className="auto-kpi-sub">
                         {isEn ? 'Separate from manual bans' : '与人工禁用严格隔离'}
                     </span>
@@ -228,7 +242,7 @@ export default function AutomationSettingsTab() {
 
                 <div className="auto-kpi-card">
                     <span className="auto-kpi-label">{isEn ? 'Offline Compensation Queue' : '离线节点待补偿'}</span>
-                    <span className="auto-kpi-value">{pendingActions.length}</span>
+                    <span className="auto-kpi-value">{isInitialLoading ? '—' : pendingActions.length}</span>
                     <span className="auto-kpi-sub">
                         {isEn ? 'Auto-replays on node recovery' : '节点恢复上线后自动补齐'}
                     </span>
@@ -257,8 +271,8 @@ export default function AutomationSettingsTab() {
                         <HiOutlineExclamationTriangle style={{ marginTop: 2, flexShrink: 0 }} />
                         <span>
                             {isEn
-                                ? 'Safe cold-start mode is active: scheduled checks only evaluate and record dry-run previews without modifying panel clients. Review the preview below, then switch off Dry-Run Only to enable live execution.'
-                                : '当前处于安全冷启动（观察/干跑）模式：后台定时巡检只评估影响清单，不会向任何节点面板发起写操作。请先点击下方「生成本次影响预览」确认无误后，关闭干跑开关即可正式自动执行。'}
+                                ? 'Observe mode active: scheduled checks only preview impacts without changing panel clients. Review the preview below, then turn off Observe Mode to go live.'
+                                : '当前处于安全冷启动观察模式：后台巡检仅生成影响预览，不修改节点状态。确认下方预览无误后关闭观察开关即可正式生效。'}
                         </span>
                     </div>
                 </div>
@@ -268,11 +282,18 @@ export default function AutomationSettingsTab() {
             <div className="card">
                 <div className="card-header">
                     <div>
-                        <h3 className="card-title">{isEn ? 'Lifecycle & Quota Automation Policy' : '用户生命周期与配额自动化策略'}</h3>
+                        <div className="modal-title-group">
+                            <h2 className="card-title">{isEn ? 'Lifecycle & Quota Automation Policy' : '用户生命周期与配额自动化策略'}</h2>
+                            {isDirty && (
+                                <span className="modal-dirty-badge" role="status">
+                                    {isEn ? 'Unsaved changes' : '未保存更改'}
+                                </span>
+                            )}
+                        </div>
                         <p className="text-xs text-muted mt-1">
                             {isEn
-                                ? 'Automates calendar/rolling traffic resets, cross-node quota enforcement, expiry auto-disable, and safe auto-restore.'
-                                : '自动执行自然/滚动周期流量重置、跨节点聚合超额停用、到期自动停用与续期/重置后自动恢复。'}
+                                ? 'Automates traffic resets, quota and expiry suspension, and safe auto-restore.'
+                                : '自动执行周期重置、到期/超额停用与续期恢复。'}
                         </p>
                     </div>
                     <div className="auto-actions-row">
@@ -306,8 +327,8 @@ export default function AutomationSettingsTab() {
                                 onChange={(e) => setForm({ ...form, lifecycleDryRunOnly: e.target.checked })}
                             />
                             <span className="auto-toggle-copy">
-                                <span className="auto-toggle-title">{isEn ? 'Safe Cold-Start (Dry-Run Only)' : '仅观察 / 干跑模式（安全冷启动）'}</span>
-                                <span className="auto-toggle-desc">{isEn ? 'Scheduled ticks never write to panels while checked.' : '勾选时后台定时巡检只产出预览，不修改节点客户端状态。'}</span>
+                                <span className="auto-toggle-title">{isEn ? 'Observe Mode (Preview Only)' : '观察模式（仅预览，安全冷启动）'}</span>
+                                <span className="auto-toggle-desc">{isEn ? 'Scheduled checks preview impacts only and never write to panels.' : '勾选时后台巡检仅生成预览，不修改节点客户端状态。'}</span>
                             </span>
                         </label>
 
@@ -392,10 +413,10 @@ export default function AutomationSettingsTab() {
                         </div>
                     </div>
 
-                    <hr style={{ borderColor: 'var(--border-color)', opacity: 0.5 }} />
+                    <div className="auto-section-divider" role="separator" />
 
                     <div>
-                        <h4 className="text-sm font-semibold mb-3">{isEn ? 'Active Port-Level Failover Policy' : '订阅入站端口探测与熔断策略'}</h4>
+                        <h3 className="text-sm font-semibold mb-3">{isEn ? 'Active Port-Level Failover Policy' : '订阅入站端口探测与熔断策略'}</h3>
                         <div className="auto-toggle-grid mb-3">
                             <label className="auto-toggle-item">
                                 <input
@@ -489,7 +510,7 @@ export default function AutomationSettingsTab() {
             <div className="card">
                 <div className="card-header">
                     <div>
-                        <h3 className="card-title">{isEn ? 'Dry-Run Impact Preview & Manual Execution' : '干跑影响预览与手动执行'}</h3>
+                        <h2 className="card-title">{isEn ? 'Dry-Run Impact Preview & Manual Execution' : '干跑影响预览与手动执行'}</h2>
                         <p className="text-xs text-muted mt-1">
                             {isEn
                                 ? 'Preview every planned action safely before applying changes to live nodes.'
@@ -522,7 +543,12 @@ export default function AutomationSettingsTab() {
                                 <span>{isEn ? `Planned actions: ${previewData.actions?.length || 0}` : `待执行动作：${previewData.actions?.length || 0}`}</span>
                             </div>
                             {Array.isArray(previewData.actions) && previewData.actions.length > 0 ? (
-                                <div className="auto-table-wrap">
+                                <div
+                                    className="auto-table-wrap"
+                                    tabIndex={0}
+                                    role="region"
+                                    aria-label={isEn ? 'Dry-run planned actions' : '干跑影响清单'}
+                                >
                                     <table className="table">
                                         <thead>
                                             <tr>
@@ -565,7 +591,7 @@ export default function AutomationSettingsTab() {
             <div className="card">
                 <div className="card-header">
                     <div>
-                        <h3 className="card-title">{isEn ? 'Offline Node Compensation Queue' : '离线节点补偿队列'}</h3>
+                        <h2 className="card-title">{isEn ? 'Offline Node Compensation Queue' : '离线节点补偿队列'}</h2>
                         <p className="text-xs text-muted mt-1">
                             {isEn
                                 ? 'Failed actions on temporarily offline nodes are queued here and replayed automatically once the node recovers.'
@@ -587,7 +613,12 @@ export default function AutomationSettingsTab() {
                             {isEn ? 'No pending offline node actions.' : '当前无待补偿的离线节点任务。'}
                         </p>
                     ) : (
-                        <div className="auto-table-wrap">
+                        <div
+                            className="auto-table-wrap"
+                            tabIndex={0}
+                            role="region"
+                            aria-label={isEn ? 'Offline node compensation queue' : '离线节点补偿队列'}
+                        >
                             <table className="table">
                                 <thead>
                                     <tr>
@@ -605,7 +636,7 @@ export default function AutomationSettingsTab() {
                                             <td className="font-medium text-sm">{item.serverName || item.serverId}</td>
                                             <td className="text-xs font-mono">{item.email}</td>
                                             <td>{actionBadge(item.action, item.reason)}</td>
-                                            <td className="text-xs font-mono">{item.attempts}/{item.maxAttempts}</td>
+                                            <td className="text-xs font-mono">{item.attempts ?? 0}/{item.maxAttempts ?? 24}</td>
                                             <td className="text-xs text-muted">{item.lastError || '—'}</td>
                                             <td className="table-cell-actions">
                                                 <button

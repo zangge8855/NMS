@@ -132,6 +132,10 @@ export default function SubscriptionClientLinks({
     );
 
     const isEn = locale === 'en-US';
+    const universalProfileLabel = isEn ? 'Universal (Base64)' : '通用订阅 (Base64)';
+    const clashProfileLabel = 'Clash / Mihomo';
+    const surgeProfileLabel = isEn ? 'Surge Profile' : 'Surge 配置';
+    const singboxProfileLabel = 'sing-box JSON';
     const deviceGuides = useMemo(() => ([
         {
             key: 'windows',
@@ -140,9 +144,9 @@ export default function SubscriptionClientLinks({
             badge: isEn ? 'PC / Desktop' : 'PC / 桌面端',
             appLinks: buildLinks(toolLookup, ['clash-verge', 'mihomo-party', 'flclash', 'v2rayn', 'hiddify', 'singbox']),
             profileRules: [
-                buildRule(toolLookup, profileLookup, ['clash-verge', 'mihomo-party', 'flclash'], 'clash'),
-                buildRule(toolLookup, profileLookup, ['v2rayn'], 'v2rayn', 'v2rayN'),
-                buildRule(toolLookup, profileLookup, ['hiddify', 'singbox'], 'singbox'),
+                buildRule(toolLookup, profileLookup, ['clash-verge', 'mihomo-party', 'flclash'], 'clash', clashProfileLabel),
+                buildRule(toolLookup, profileLookup, ['v2rayn'], 'v2rayn', universalProfileLabel),
+                buildRule(toolLookup, profileLookup, ['hiddify', 'singbox'], 'singbox', singboxProfileLabel),
             ].filter(Boolean),
             quickKeys: [],
         },
@@ -153,9 +157,9 @@ export default function SubscriptionClientLinks({
             badge: isEn ? 'Mac / Desktop' : 'Mac / 桌面端',
             appLinks: buildLinks(toolLookup, ['clash-verge', 'mihomo-party', 'flclash', 'surge', 'stash', 'singbox']),
             profileRules: [
-                buildRule(toolLookup, profileLookup, ['clash-verge', 'mihomo-party', 'flclash', 'stash'], 'clash'),
-                buildRule(toolLookup, profileLookup, ['surge'], 'surge'),
-                buildRule(toolLookup, profileLookup, ['singbox'], 'singbox'),
+                buildRule(toolLookup, profileLookup, ['clash-verge', 'mihomo-party', 'flclash', 'stash'], 'clash', clashProfileLabel),
+                buildRule(toolLookup, profileLookup, ['surge'], 'surge', surgeProfileLabel),
+                buildRule(toolLookup, profileLookup, ['singbox'], 'singbox', singboxProfileLabel),
             ].filter(Boolean),
             quickKeys: [],
         },
@@ -166,9 +170,9 @@ export default function SubscriptionClientLinks({
             badge: isEn ? 'Android / Mobile' : '安卓 / 移动端',
             appLinks: buildLinks(toolLookup, ['flclash', 'v2rayng', 'nekobox-android', 'cmfa', 'hiddify', 'singbox']),
             profileRules: [
-                buildRule(toolLookup, profileLookup, ['flclash', 'cmfa'], 'clash'),
-                buildRule(toolLookup, profileLookup, ['v2rayng', 'nekobox-android'], 'v2rayn', 'v2rayNG / NekoBox'),
-                buildRule(toolLookup, profileLookup, ['hiddify', 'singbox'], 'singbox'),
+                buildRule(toolLookup, profileLookup, ['flclash', 'cmfa'], 'clash', clashProfileLabel),
+                buildRule(toolLookup, profileLookup, ['v2rayng', 'nekobox-android'], 'v2rayn', universalProfileLabel),
+                buildRule(toolLookup, profileLookup, ['hiddify', 'singbox'], 'singbox', singboxProfileLabel),
             ].filter(Boolean),
             quickKeys: [],
         },
@@ -179,10 +183,10 @@ export default function SubscriptionClientLinks({
             badge: isEn ? 'iOS / Mobile' : 'iOS / 移动端',
             appLinks: buildLinks(toolLookup, ['shadowrocket', 'stash', 'surge', 'loon', 'egern', 'singbox', 'karing']),
             profileRules: [
-                buildRule(toolLookup, profileLookup, ['stash'], 'clash'),
-                buildRule(toolLookup, profileLookup, ['shadowrocket'], 'v2rayn', 'Shadowrocket'),
-                buildRule(toolLookup, profileLookup, ['surge', 'loon', 'egern'], 'surge'),
-                buildRule(toolLookup, profileLookup, ['singbox', 'karing'], 'singbox'),
+                buildRule(toolLookup, profileLookup, ['stash'], 'clash', clashProfileLabel),
+                buildRule(toolLookup, profileLookup, ['shadowrocket'], 'v2rayn', universalProfileLabel),
+                buildRule(toolLookup, profileLookup, ['surge', 'loon', 'egern'], 'surge', surgeProfileLabel),
+                buildRule(toolLookup, profileLookup, ['singbox', 'karing'], 'singbox', singboxProfileLabel),
             ].filter(Boolean),
             quickKeys: ['shadowrocket', 'clash-family', 'surge', 'singbox'],
         },
@@ -193,26 +197,26 @@ export default function SubscriptionClientLinks({
             badge: isEn ? 'Linux / Server' : 'Linux / 服务器',
             appLinks: buildLinks(toolLookup, ['clash-verge', 'flclash', 'nekobox-windows', 'hiddify', 'singbox']),
             profileRules: [
-                buildRule(toolLookup, profileLookup, ['clash-verge', 'flclash'], 'clash'),
-                buildRule(toolLookup, profileLookup, ['nekobox-windows'], 'v2rayn', 'NekoRai'),
-                buildRule(toolLookup, profileLookup, ['hiddify', 'singbox'], 'singbox'),
+                buildRule(toolLookup, profileLookup, ['clash-verge', 'flclash'], 'clash', clashProfileLabel),
+                buildRule(toolLookup, profileLookup, ['nekobox-windows'], 'v2rayn', universalProfileLabel),
+                buildRule(toolLookup, profileLookup, ['hiddify', 'singbox'], 'singbox', singboxProfileLabel),
             ].filter(Boolean),
             quickKeys: [],
         },
         {
             key: 'router',
             title: isEn ? 'Routers & OpenWrt' : '路由器 / 软路由',
-            summary: isEn ? 'OpenWrt, Asus, Xiaomi, Merlin routers.' : '适合 OpenWrt、华硕、小米及软路由网关。',
+            summary: '',
             badge: isEn ? 'Gateway / Router' : '网关 / 路由器',
             appLinks: buildLinks(toolLookup, ['openclash', 'passwall', 'shellcrash', 'homeproxy']),
             profileRules: [
-                buildRule(toolLookup, profileLookup, ['openclash', 'shellcrash'], 'clash'),
-                buildRule(toolLookup, profileLookup, ['passwall'], 'v2rayn', 'PassWall'),
-                buildRule(toolLookup, profileLookup, ['homeproxy'], 'singbox'),
+                buildRule(toolLookup, profileLookup, ['openclash', 'shellcrash'], 'clash', clashProfileLabel),
+                buildRule(toolLookup, profileLookup, ['passwall'], 'v2rayn', universalProfileLabel),
+                buildRule(toolLookup, profileLookup, ['homeproxy'], 'singbox', singboxProfileLabel),
             ].filter(Boolean),
             quickKeys: [],
         },
-    ]), [isEn, profileLookup, toolLookup]);
+    ]), [clashProfileLabel, isEn, profileLookup, singboxProfileLabel, surgeProfileLabel, toolLookup, universalProfileLabel]);
 
     const visibleDeviceGuides = useMemo(() => {
         const filtered = deviceGuides.filter((guide) => {

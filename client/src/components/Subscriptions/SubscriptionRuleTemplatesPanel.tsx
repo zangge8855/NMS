@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     HiOutlineArrowPath,
     HiOutlineCheck,
@@ -92,10 +92,38 @@ export default function SubscriptionRuleTemplatesPanel({
     const [saving, setSaving] = useState(false);
     const [templates, setTemplates] = useState<RuleTemplate[]>([]);
     const [selectedId, setSelectedId] = useState<string>('smart-routing');
+    const selectedIdRef = useRef<string>('smart-routing');
+    selectedIdRef.current = selectedId;
     const [isCreating, setIsCreating] = useState(false);
     const [draft, setDraft] = useState<any>(createEmptyDraft());
     const [directRulesText, setDirectRulesText] = useState('');
     const [proxyRulesText, setProxyRulesText] = useState('');
+    const [savedSnapshot, setSavedSnapshot] = useState<string>('');
+
+    const serializeEditorState = useCallback((nextDraft: any, directText: string, proxyText: string) => JSON.stringify({
+        name: String(nextDraft?.name || ''),
+        description: String(nextDraft?.description || ''),
+        basePreset: String(nextDraft?.basePreset || 'smart-routing'),
+        allowEndUserSelect: nextDraft?.allowEndUserSelect !== false,
+        regionAutoGroup: Boolean(nextDraft?.regionAutoGroup),
+        regionGroups: Array.isArray(nextDraft?.regionGroups) ? nextDraft.regionGroups : [],
+        featureGroups: {
+            ai: Boolean(nextDraft?.featureGroups?.ai),
+            streaming: Boolean(nextDraft?.featureGroups?.streaming),
+            telegram: Boolean(nextDraft?.featureGroups?.telegram),
+        },
+        dnsMode: String(nextDraft?.dnsMode || 'fake-ip'),
+        enableTun: Boolean(nextDraft?.enableTun),
+        enableIpv6: nextDraft?.enableIpv6 !== false,
+        mihomoOverrideYaml: String(nextDraft?.mihomoOverrideYaml || ''),
+        singboxOverrideJson: String(nextDraft?.singboxOverrideJson || ''),
+        surgeOverrideConf: String(nextDraft?.surgeOverrideConf || ''),
+        directRulesText: directText,
+        proxyRulesText: proxyText,
+    }), []);
+
+    const currentSnapshot = serializeEditorState(draft, directRulesText, proxyRulesText);
+    const isDirty = savedSnapshot !== '' && currentSnapshot !== savedSnapshot;
 
     // Live Preview State
     const [previewFormat, setPreviewFormat] = useState<'clash' | 'singbox' | 'surge'>('clash');
@@ -107,7 +135,7 @@ export default function SubscriptionRuleTemplatesPanel({
     } | null>(null);
 
     const hydrateEditor = useCallback((tpl: RuleTemplate) => {
-        setDraft({
+        const nextDraft = {
             ...tpl,
             regionGroups: Array.isArray(tpl.regionGroups) ? tpl.regionGroups.map((g) => ({ ...g })) : [],
             featureGroups: {
@@ -115,11 +143,15 @@ export default function SubscriptionRuleTemplatesPanel({
                 streaming: Boolean(tpl.featureGroups?.streaming),
                 telegram: Boolean(tpl.featureGroups?.telegram),
             },
-        });
-        setDirectRulesText((tpl.customDirectRules || []).join('\n'));
-        setProxyRulesText((tpl.customProxyRules || []).join('\n'));
+        };
+        const nextDirect = (tpl.customDirectRules || []).join('\n');
+        const nextProxy = (tpl.customProxyRules || []).join('\n');
+        setDraft(nextDraft);
+        setDirectRulesText(nextDirect);
+        setProxyRulesText(nextProxy);
+        setSavedSnapshot(serializeEditorState(nextDraft, nextDirect, nextProxy));
         setPreviewResult(null);
-    }, []);
+    }, [serializeEditorState]);
 
     const loadTemplates = useCallback(async (preferredId?: string) => {
         setLoading(true);
@@ -127,7 +159,7 @@ export default function SubscriptionRuleTemplatesPanel({
             const res = await api.get('/subscriptions/rule-templates');
             const items: RuleTemplate[] = Array.isArray(res.data?.obj?.items) ? res.data.obj.items : [];
             setTemplates(items);
-            const targetId = preferredId || selectedId || res.data?.obj?.defaultTemplateId || 'smart-routing';
+            const targetId = preferredId || selectedIdRef.current || res.data?.obj?.defaultTemplateId || 'smart-routing';
             const found = items.find((item) => item.id === targetId) || items[0];
             if (found) {
                 setSelectedId(found.id);
@@ -139,20 +171,35 @@ export default function SubscriptionRuleTemplatesPanel({
         } finally {
             setLoading(false);
         }
-    }, [hydrateEditor, isEn, locale, selectedId]);
+    }, [hydrateEditor, isEn, locale]);
 
     useEffect(() => {
-        loadTemplates();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+        void loadTemplates();
+    }, [loadTemplates]);
 
-    const handleSelect = (tpl: RuleTemplate) => {
+    const confirmDiscardIfDirty = async () => {
+        if (!isDirty) return true;
+        return confirmAction({
+            title: isEn ? 'Discard unsaved changes?' : '放弃未保存的更改？',
+            message: isEn
+                ? 'You have unsaved edits in this rule template. Switching now will discard them.'
+                : '当前规则模板有未保存的修改，切换后将丢失这些修改。',
+            confirmText: isEn ? 'Discard changes' : '放弃更改',
+            cancelText: isEn ? 'Keep editing' : '继续编辑',
+            tone: 'danger',
+        });
+    };
+
+    const handleSelect = async (tpl: RuleTemplate) => {
+        if (!isCreating && selectedId === tpl.id) return;
+        if (!(await confirmDiscardIfDirty())) return;
         setSelectedId(tpl.id);
         setIsCreating(false);
         hydrateEditor(tpl);
     };
 
-    const handleStartCreate = (cloneFrom?: RuleTemplate) => {
+    const handleStartCreate = async (cloneFrom?: RuleTemplate) => {
+        if (!(await confirmDiscardIfDirty())) return;
         const base = cloneFrom
             ? {
                 ...cloneFrom,
@@ -164,11 +211,14 @@ export default function SubscriptionRuleTemplatesPanel({
                 featureGroups: { ...(cloneFrom.featureGroups || { ai: true, streaming: true, telegram: true }) },
             }
             : createEmptyDraft();
+        const nextDirect = (base.customDirectRules || []).join('\n');
+        const nextProxy = (base.customProxyRules || []).join('\n');
         setIsCreating(true);
         setSelectedId('');
         setDraft(base);
-        setDirectRulesText((base.customDirectRules || []).join('\n'));
-        setProxyRulesText((base.customProxyRules || []).join('\n'));
+        setDirectRulesText(nextDirect);
+        setProxyRulesText(nextProxy);
+        setSavedSnapshot(serializeEditorState(base, nextDirect, nextProxy));
         setPreviewResult(null);
     };
 
@@ -185,9 +235,14 @@ export default function SubscriptionRuleTemplatesPanel({
     });
 
     const handleSave = async () => {
+        const trimmedName = String(draft?.name || '').trim();
+        if (!isBuiltinEditing && !trimmedName) {
+            toast.error(isEn ? 'Template name is required' : '请先填写规则模板名称');
+            return;
+        }
         setSaving(true);
         try {
-            const payload = buildPayload();
+            const payload = { ...buildPayload(), name: trimmedName || draft.name };
             if (isCreating) {
                 const res = await api.post('/subscriptions/rule-templates', payload);
                 const createdId = res.data?.obj?.id;
@@ -262,7 +317,7 @@ export default function SubscriptionRuleTemplatesPanel({
             {/* Left Template Selector Column */}
             <div className="card">
                 <div className="card-header">
-                    <h3 className="card-title">{isEn ? 'Rule Templates' : '规则模板列表'}</h3>
+                    <h2 className="card-title">{isEn ? 'Rule Templates' : '规则模板列表'}</h2>
                     {canEdit && (
                         <button type="button" className="btn btn-primary btn-sm" onClick={() => handleStartCreate()}>
                             <HiOutlinePlus /> {isEn ? 'New' : '新建'}
@@ -271,26 +326,33 @@ export default function SubscriptionRuleTemplatesPanel({
                 </div>
                 <div className="card-body">
                     {loading ? (
-                        <div className="text-sm text-muted">{isEn ? 'Loading templates...' : '正在加载模板...'}</div>
+                        <div className="auto-loading-row text-sm text-muted">
+                            <span className="spinner spinner-sm" aria-hidden="true" />
+                            <span>{isEn ? 'Loading templates...' : '正在加载模板...'}</span>
+                        </div>
                     ) : (
                         <div className="rule-template-list">
-                            {templates.map((tpl) => (
-                                <button
-                                    key={tpl.id}
-                                    type="button"
-                                    className={`rule-template-item${!isCreating && selectedId === tpl.id ? ' is-selected' : ''}`}
-                                    onClick={() => handleSelect(tpl)}
-                                >
-                                    <div className="rule-template-item-head">
-                                        <span className="rule-template-item-name">{tpl.name}</span>
-                                        <div className="flex items-center gap-1">
-                                            {tpl.isDefault && <span className="badge badge-success">{isEn ? 'Default' : '默认'}</span>}
-                                            {tpl.builtin && <span className="badge badge-neutral">{isEn ? 'Built-in' : '内置'}</span>}
+                            {templates.map((tpl) => {
+                                const isSelected = !isCreating && selectedId === tpl.id;
+                                return (
+                                    <button
+                                        key={tpl.id}
+                                        type="button"
+                                        aria-current={isSelected ? 'true' : undefined}
+                                        className={`rule-template-item${isSelected ? ' is-selected' : ''}`}
+                                        onClick={() => void handleSelect(tpl)}
+                                    >
+                                        <div className="rule-template-item-head">
+                                            <span className="rule-template-item-name">{tpl.name}</span>
+                                            <div className="rule-template-item-badges">
+                                                {tpl.isDefault && <span className="badge badge-success">{isEn ? 'Default' : '默认'}</span>}
+                                                {tpl.builtin && <span className="badge badge-neutral">{isEn ? 'Built-in' : '内置'}</span>}
+                                            </div>
                                         </div>
-                                    </div>
-                                    <span className="rule-template-item-desc">{tpl.description || tpl.basePreset}</span>
-                                </button>
-                            ))}
+                                        <span className="rule-template-item-desc">{tpl.description || tpl.basePreset}</span>
+                                    </button>
+                                );
+                            })}
                         </div>
                     )}
                 </div>
@@ -298,18 +360,25 @@ export default function SubscriptionRuleTemplatesPanel({
 
             {/* Right Editor + Live Compiler Column */}
             <div className="auto-panel-stack">
-                <div className="card">
+                <div className={`card${isBuiltinEditing ? ' rule-template-card--readonly' : ''}`}>
                     <div className="card-header">
                         <div>
-                            <h3 className="card-title">
-                                {isCreating
-                                    ? (isEn ? 'Create Custom Rule Template' : '新建自定义规则模板')
-                                    : (draft.name || (isEn ? 'Rule Template' : '规则模板详情'))}
-                            </h3>
+                            <div className="modal-title-group">
+                                <h2 className="card-title">
+                                    {isCreating
+                                        ? (isEn ? 'Create Custom Rule Template' : '新建自定义规则模板')
+                                        : (draft.name || (isEn ? 'Rule Template' : '规则模板详情'))}
+                                </h2>
+                                {isDirty && (
+                                    <span className="modal-dirty-badge" role="status">
+                                        {isEn ? 'Unsaved changes' : '未保存更改'}
+                                    </span>
+                                )}
+                            </div>
                             <p className="text-xs text-muted mt-1">
                                 {isBuiltinEditing
-                                    ? (isEn ? 'Built-in presets are read-only. You can toggle end-user visibility, set as default, or duplicate to customize.' : '内置预设保持只读，可直接设为全局默认、开关终端用户自选，或复制一份自由定制规则。')
-                                    : (isEn ? 'Compiles natively into Mihomo (Clash) YAML, sing-box JSON, and Surge CONF.' : '保存后自动编译适配 Mihomo (Clash) YAML、sing-box JSON 与 Surge CONF 三端配置。')}
+                                    ? (isEn ? 'Built-in preset is read-only. Toggle end-user visibility, set as default, or duplicate to edit.' : '内置预设只读；可开关用户自选、设为默认，或复制后自定义规则。')
+                                    : (isEn ? 'Compiles into Mihomo (Clash) YAML, sing-box JSON, and Surge CONF.' : '保存后自动编译为 Mihomo (Clash)、sing-box 与 Surge 配置。')}
                             </p>
                         </div>
                         <div className="auto-actions-row">
@@ -317,7 +386,7 @@ export default function SubscriptionRuleTemplatesPanel({
                                 <button
                                     type="button"
                                     className="btn btn-secondary btn-sm"
-                                    onClick={() => handleStartCreate(draft)}
+                                    onClick={() => void handleStartCreate(draft)}
                                 >
                                     <HiOutlineDocumentDuplicate /> {isEn ? 'Duplicate & Customize' : '复制并自定义'}
                                 </button>
@@ -347,7 +416,7 @@ export default function SubscriptionRuleTemplatesPanel({
                                     type="button"
                                     className="btn btn-primary btn-sm"
                                     onClick={handleSave}
-                                    disabled={saving}
+                                    disabled={saving || (!isCreating && !isDirty)}
                                 >
                                     {saving ? <span className="spinner" /> : <><HiOutlineCheck /> {isEn ? 'Save' : '保存模板'}</>}
                                 </button>
@@ -362,6 +431,7 @@ export default function SubscriptionRuleTemplatesPanel({
                                 <input
                                     id="rule-tpl-name"
                                     className="form-input"
+                                    required
                                     value={draft.name || ''}
                                     disabled={isBuiltinEditing || !canEdit}
                                     placeholder={isEn ? 'e.g. Office Smart Split' : '例如：团队办公智能分流'}
@@ -434,7 +504,7 @@ export default function SubscriptionRuleTemplatesPanel({
                                     })}
                                 />
                                 <span className="auto-toggle-copy">
-                                    <span className="auto-toggle-title">{isEn ? 'AI Service Group' : '🤖 AI 服务独立分组'}</span>
+                                    <span className="auto-toggle-title">{isEn ? 'AI Service Group' : 'AI 服务独立分组'}</span>
                                     <span className="auto-toggle-desc">OpenAI / Claude / Gemini / Perplexity / Grok</span>
                                 </span>
                             </label>
@@ -450,7 +520,7 @@ export default function SubscriptionRuleTemplatesPanel({
                                     })}
                                 />
                                 <span className="auto-toggle-copy">
-                                    <span className="auto-toggle-title">{isEn ? 'Streaming Media Group' : '🎬 流媒体独立分组'}</span>
+                                    <span className="auto-toggle-title">{isEn ? 'Streaming Media Group' : '流媒体独立分组'}</span>
                                     <span className="auto-toggle-desc">Netflix / YouTube / Disney+ / Spotify / TikTok</span>
                                 </span>
                             </label>
@@ -466,7 +536,7 @@ export default function SubscriptionRuleTemplatesPanel({
                                     })}
                                 />
                                 <span className="auto-toggle-copy">
-                                    <span className="auto-toggle-title">{isEn ? 'Telegram Group' : '✈️ Telegram 独立分组'}</span>
+                                    <span className="auto-toggle-title">{isEn ? 'Telegram Group' : 'Telegram 独立分组'}</span>
                                     <span className="auto-toggle-desc">Telegram domains + official IP CIDRs</span>
                                 </span>
                             </label>
@@ -664,7 +734,7 @@ export default function SubscriptionRuleTemplatesPanel({
                     <div className="card-header">
                         <div className="flex items-center gap-2">
                             <HiOutlineCodeBracket />
-                            <h3 className="card-title">{isEn ? 'Live Compiled Config Preview' : '实时编译配置预览'}</h3>
+                            <h2 className="card-title">{isEn ? 'Live Compiled Config Preview' : '实时编译配置预览'}</h2>
                         </div>
                         <div className="auto-actions-row">
                             <select
@@ -710,11 +780,17 @@ export default function SubscriptionRuleTemplatesPanel({
                         ) : (
                             <div className="auto-panel-stack">
                                 <div className="text-xs text-muted">
-                                    {previewResult.usedSampleLinks
+                                    {previewResult.usedSampleLinks || !previewEmail
                                         ? (isEn ? 'Rendered using sample HK/JP/US preview nodes.' : '当前用户无活跃节点，已使用 HK/JP/US 示例节点渲染预览。')
                                         : (isEn ? `Rendered using ${previewResult.linkCount} live links for ${previewEmail}.` : `已基于 ${previewEmail} 的 ${previewResult.linkCount} 条真实订阅节点实时编译。`)}
                                 </div>
-                                <pre className="rule-preview-code">{previewResult.content}</pre>
+                                <pre
+                                    className="rule-preview-code"
+                                    tabIndex={0}
+                                    aria-label={isEn ? 'Compiled configuration preview' : '编译后的配置预览'}
+                                >
+                                    {previewResult.content}
+                                </pre>
                             </div>
                         )}
                     </div>

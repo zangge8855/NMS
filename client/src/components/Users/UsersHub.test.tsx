@@ -258,8 +258,8 @@ describe('UsersHub ordering', () => {
 
         await waitFor(() => {
             expect(within(aliceRow).getByText('alice@example.com')).toBeInTheDocument();
-            expect(within(aliceRow).getByText('↑10 B')).toBeInTheDocument();
-            expect(within(aliceRow).getByText('↓20 B')).toBeInTheDocument();
+            expect(within(aliceRow).getByText('↑ 10 B')).toBeInTheDocument();
+            expect(within(aliceRow).getByText('↓ 20 B')).toBeInTheDocument();
         });
         expect(within(aliceRow).queryByText(/ID user-a/i)).not.toBeInTheDocument();
         expect(within(aliceRow).getByText('在线')).toBeInTheDocument();
@@ -439,8 +439,8 @@ describe('UsersHub ordering', () => {
         expect(document.querySelector('.users-table')).toBeFalsy();
         await waitFor(() => {
             expect(screen.getByText('alice@example.com')).toBeInTheDocument();
-            expect(screen.getByText('↑10 B')).toBeInTheDocument();
-            expect(screen.getByText('↓20 B')).toBeInTheDocument();
+            expect(screen.getByText('↑ 10 B')).toBeInTheDocument();
+            expect(screen.getByText('↓ 20 B')).toBeInTheDocument();
         });
         expect(screen.getByRole('button', { name: '详情' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: '查看订阅' })).not.toBeInTheDocument();
@@ -594,8 +594,8 @@ describe('UsersHub ordering', () => {
 
         expect(await screen.findByText('snapshot-user')).toBeInTheDocument();
         expect(screen.getByText('snapshot@example.com')).toBeInTheDocument();
-        expect(screen.getByText('↑10 B')).toBeInTheDocument();
-        expect(screen.getByText('↓20 B')).toBeInTheDocument();
+        expect(screen.getByText('↑ 10 B')).toBeInTheDocument();
+        expect(screen.getByText('↓ 20 B')).toBeInTheDocument();
         expect(screen.getByText('在线')).toBeInTheDocument();
     });
 
@@ -803,11 +803,11 @@ describe('UsersHub ordering', () => {
         if (!aliceRow) throw new Error('Missing Alice row');
 
         await waitFor(() => {
-            expect(within(aliceRow).getByText('86 MB/120 GB')).toBeInTheDocument();
+            expect(within(aliceRow).getByText('86 MB / 120 GB')).toBeInTheDocument();
             expect(within(aliceRow).getByText('<1%')).toBeInTheDocument();
             expect(within(aliceRow).getByRole('progressbar')).toBeInTheDocument();
-            expect(within(aliceRow).getByText('↑50 MB')).toBeInTheDocument();
-            expect(within(aliceRow).getByText('↓36 MB')).toBeInTheDocument();
+            expect(within(aliceRow).getByText('↑ 50 MB')).toBeInTheDocument();
+            expect(within(aliceRow).getByText('↓ 36 MB')).toBeInTheDocument();
         });
     });
 
@@ -863,8 +863,8 @@ describe('UsersHub ordering', () => {
         if (!row) throw new Error('Missing suiuser row');
 
         await waitFor(() => {
-            expect(within(row).getByText('↑100 B')).toBeInTheDocument();
-            expect(within(row).getByText('↓200 B')).toBeInTheDocument();
+            expect(within(row).getByText('↑ 100 B')).toBeInTheDocument();
+            expect(within(row).getByText('↓ 200 B')).toBeInTheDocument();
         });
     });
 });

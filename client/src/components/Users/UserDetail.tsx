@@ -2012,7 +2012,7 @@ export default function UserDetail() {
             return (
                 <div className={`users-traffic-stack${variant === 'mobile' ? ' is-mobile' : ''}`}>
                     <div className="users-traffic-head font-mono">
-                        <span className="users-traffic-ratio">{`${formatBytes(used)}/${formatBytes(limit)}`}</span>
+                        <span className="users-traffic-ratio">{`${formatBytes(used)} / ${formatBytes(limit)}`}</span>
                         {percentLabel ? <span className={`users-traffic-pct is-${usageTone}`}>{percentLabel}</span> : null}
                     </div>
                     <div
@@ -2026,8 +2026,9 @@ export default function UserDetail() {
                         <div className={`users-traffic-bar-fill is-${usageTone}`} style={{ width: `${barWidth}%` }} />
                     </div>
                     <div className="users-traffic-split font-mono">
-                        <span className="text-success">↑{formatBytes(up)}</span>
-                        <span className="text-info">↓{formatBytes(down)}</span>
+                        <span className="text-success">↑ {formatBytes(up)}</span>
+                        <span className="users-traffic-split-sep" aria-hidden="true">·</span>
+                        <span className="text-info">↓ {formatBytes(down)}</span>
                     </div>
                 </div>
             );
@@ -2236,39 +2237,50 @@ export default function UserDetail() {
                                         {liveTrafficSplitText ? (locale === 'en-US' ? ` (${liveTrafficSplitText})` : `（${liveTrafficSplitText}）`) : ''}
                                     </p>
                                 )}
-                                {detail?.policy && (
-                                    <div className="card user-detail-policy-card">
-                                        <div className="user-detail-policy-title"><HiOutlineShieldCheck /> {copy.labels.accessPolicy}</div>
-                                        <div className="user-detail-policy-items">
-                                            <span>{copy.labels.server}{locale === 'en-US' ? ': ' : '：'}<strong>{detail.policy.serverScopeMode === 'all' ? copy.labels.unlimited : detail.policy.serverScopeMode === 'none' ? copy.labels.blocked : `${(detail.policy.allowedServerIds || []).length}`}</strong></span>
-                                            <span>{copy.labels.protocol}{locale === 'en-US' ? ': ' : '：'}<strong>{detail.policy.protocolScopeMode === 'all' ? copy.labels.unlimited : detail.policy.protocolScopeMode === 'none' ? copy.labels.blocked : (detail.policy.allowedProtocols || []).join(', ')}</strong></span>
-                                            {detail.policy.trafficResetCycle && detail.policy.trafficResetCycle !== 'none' && (
-                                                <span>
-                                                    {locale === 'en-US' ? 'Traffic Reset: ' : '流量重置：'}
-                                                    <strong>
-                                                        {detail.policy.trafficResetCycle}
-                                                        {' · '}
-                                                        {detail.policy.trafficResetAnchor === 'rolling'
-                                                            ? (locale === 'en-US' ? 'Rolling' : '滚动周期')
-                                                            : (locale === 'en-US' ? 'Calendar' : '自然周期')}
-                                                    </strong>
-                                                </span>
-                                            )}
-                                            {detail.policy.subscriptionRuleTemplateId && (
-                                                <span>
-                                                    {locale === 'en-US' ? 'Rule Template: ' : '订阅规则模板：'}
-                                                    <strong>{detail.policy.subscriptionRuleTemplateId}</strong>
-                                                </span>
-                                            )}
-                                            {detail?.lifecycleState?.lastResetPeriodKey && (
-                                                <span>
-                                                    {locale === 'en-US' ? 'Last Reset Period: ' : '最近重置周期：'}
-                                                    <strong>{detail.lifecycleState.lastResetPeriodKey}</strong>
-                                                </span>
-                                            )}
+                                {(detail?.effectivePolicy || detail?.policy) && (() => {
+                                    const activePolicy = detail.effectivePolicy || detail.policy;
+                                    const resetCycleLabels: Record<string, string> = locale === 'en-US'
+                                        ? { hourly: 'Hourly', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' }
+                                        : { hourly: '每小时', daily: '每日', weekly: '每周', monthly: '每月' };
+                                    const builtinTemplateLabels: Record<string, string> = locale === 'en-US'
+                                        ? { 'smart-routing': 'Smart Routing', global: 'Global Proxy', 'direct-nodes': 'Minimal Auto-Select' }
+                                        : { 'smart-routing': '智能分流', global: '全局代理', 'direct-nodes': '纯净节点（自动测速）' };
+                                    const cycleKey = String(activePolicy.trafficResetCycle || 'none').toLowerCase();
+                                    const templateId = String(activePolicy.subscriptionRuleTemplateId || '').trim();
+                                    return (
+                                        <div className="card user-detail-policy-card">
+                                            <div className="user-detail-policy-title"><HiOutlineShieldCheck /> {copy.labels.accessPolicy}</div>
+                                            <div className="user-detail-policy-items">
+                                                <span>{copy.labels.server}{locale === 'en-US' ? ': ' : '：'}<strong>{activePolicy.serverScopeMode === 'all' ? copy.labels.unlimited : activePolicy.serverScopeMode === 'none' ? copy.labels.blocked : `${(activePolicy.allowedServerIds || []).length}`}</strong></span>
+                                                <span>{copy.labels.protocol}{locale === 'en-US' ? ': ' : '：'}<strong>{activePolicy.protocolScopeMode === 'all' ? copy.labels.unlimited : activePolicy.protocolScopeMode === 'none' ? copy.labels.blocked : (activePolicy.allowedProtocols || []).join(', ')}</strong></span>
+                                                {cycleKey && cycleKey !== 'none' && (
+                                                    <span>
+                                                        {locale === 'en-US' ? 'Traffic Reset: ' : '流量重置：'}
+                                                        <strong>
+                                                            {resetCycleLabels[cycleKey] || cycleKey}
+                                                            {' · '}
+                                                            {activePolicy.trafficResetAnchor === 'rolling'
+                                                                ? (locale === 'en-US' ? 'Rolling' : '滚动周期')
+                                                                : (locale === 'en-US' ? 'Calendar' : '自然周期')}
+                                                        </strong>
+                                                    </span>
+                                                )}
+                                                {templateId && (
+                                                    <span>
+                                                        {locale === 'en-US' ? 'Rule Template: ' : '订阅规则模板：'}
+                                                        <strong>{builtinTemplateLabels[templateId] || templateId}</strong>
+                                                    </span>
+                                                )}
+                                                {detail?.lifecycleState?.lastResetPeriodKey && (
+                                                    <span>
+                                                        {locale === 'en-US' ? 'Last Reset Period: ' : '最近重置周期：'}
+                                                        <strong>{detail.lifecycleState.lastResetPeriodKey}</strong>
+                                                    </span>
+                                                )}
+                                            </div>
                                         </div>
-                                    </div>
-                                )}
+                                    );
+                                })()}
                             </div>
                         )}
 

@@ -49,6 +49,7 @@ import { readSessionSnapshot, SESSION_SNAPSHOT_EVENT, writeSessionSnapshot } fro
 import { handleRovingTabKeyDown } from '../../utils/rovingTabs';
 import SubscriptionClientLinks from '../Subscriptions/SubscriptionClientLinks';
 import ModalShell from '../UI/ModalShell';
+import ModalDirtyBadge from '../UI/ModalDirtyBadge';
 import ActionsDropdown from '../UI/ActionsDropdown';
 import CountryFlag from '../UI/CountryFlag';
 import toast from 'react-hot-toast';
@@ -396,6 +397,10 @@ export default function UsersHub() {
     const [userGroups, setUserGroups] = useState([]);
     const [groupsLoading, setGroupsLoading] = useState(false);
     const [groupModalOpen, setGroupModalOpen] = useState(false);
+    const [groupFormDirty, setGroupFormDirty] = useState(false);
+    const groupCloseRef = useRef<(() => void) | null>(null);
+    const createCloseRef = useRef<(() => void) | null>(null);
+    const editCloseRef = useRef<(() => void) | null>(null);
     const [editingGroup, setEditingGroup] = useState(null);
     const [groupSaving, setGroupSaving] = useState(false);
     const [groupName, setGroupName] = useState('');
@@ -409,11 +414,19 @@ export default function UsersHub() {
     const [groupRuleTemplateId, setGroupRuleTemplateId] = useState('');
     const [groupMemberIds, setGroupMemberIds] = useState([]);
     const [groupMemberQuery, setGroupMemberQuery] = useState('');
-    const [ruleTemplateOptions, setRuleTemplateOptions] = useState<Array<{ id: string; name: string }>>([
-        { id: 'smart-routing', name: '智能分流（地区 + AI/流媒体）' },
-        { id: 'global', name: '全局代理' },
-        { id: 'direct-nodes', name: '纯净节点（自动测速）' },
-    ]);
+    const [ruleTemplateOptions, setRuleTemplateOptions] = useState<Array<{ id: string; name: string }>>(() => (
+        locale === 'en-US'
+            ? [
+                { id: 'smart-routing', name: 'Smart Routing (Region + AI/Streaming)' },
+                { id: 'global', name: 'Global Proxy' },
+                { id: 'direct-nodes', name: 'Minimal Auto-Select' },
+            ]
+            : [
+                { id: 'smart-routing', name: '智能分流（地区 + AI/流媒体）' },
+                { id: 'global', name: '全局代理' },
+                { id: 'direct-nodes', name: '纯净节点（自动测速）' },
+            ]
+    ));
 
     useEffect(() => {
         setSelectedIds(new Set());
@@ -457,6 +470,7 @@ export default function UsersHub() {
 
     // Edit user modal
     const [editOpen, setEditOpen] = useState(false);
+    const [editFormDirty, setEditFormDirty] = useState(false);
     const [editUser, setEditUser] = useState(null);
     const [editUsername, setEditUsername] = useState('');
     const [editEmail, setEditEmail] = useState('');
@@ -492,6 +506,7 @@ export default function UsersHub() {
 
     // Create user modal
     const [createOpen, setCreateOpen] = useState(false);
+    const [createFormDirty, setCreateFormDirty] = useState(false);
     const [createSaving, setCreateSaving] = useState(false);
     const [createUsername, setCreateUsername] = useState('');
     const [createEmail, setCreateEmail] = useState('');
@@ -1271,8 +1286,8 @@ export default function UsersHub() {
                 <div className="users-traffic-head font-mono">
                     <span className="users-traffic-ratio">
                         {effectiveLimit > 0
-                            ? `${formatBytes(totalUsed)}/${formatBytes(effectiveLimit)}`
-                            : `${formatBytes(totalUsed)}/∞`}
+                            ? `${formatBytes(totalUsed)} / ${formatBytes(effectiveLimit)}`
+                            : `${formatBytes(totalUsed)} / ∞`}
                     </span>
                     {percentLabel ? (
                         <span className={`users-traffic-pct is-${usageTone}`}>{percentLabel}</span>
@@ -1294,8 +1309,9 @@ export default function UsersHub() {
                     </div>
                 ) : null}
                 <div className="users-traffic-split font-mono">
-                    <span className="text-success">↑{formatBytes(totalUp)}</span>
-                    <span className="text-info">↓{formatBytes(totalDown)}</span>
+                    <span className="text-success">↑ {formatBytes(totalUp)}</span>
+                    <span className="users-traffic-split-sep" aria-hidden="true">·</span>
+                    <span className="text-info">↓ {formatBytes(totalDown)}</span>
                 </div>
             </div>
         );
@@ -1578,6 +1594,9 @@ export default function UsersHub() {
         setEditGroup('');
         setEditComment('');
         setEditReset('0');
+        setEditTrafficResetCycle('none');
+        setEditTrafficResetAnchor('calendar');
+        setEditRuleTemplateId('');
         setEditOverrideFields([]);
 
         if (!policyEmail) {
@@ -1610,15 +1629,28 @@ export default function UsersHub() {
             setEditGroup(p.group || '');
             setEditComment(p.comment || '');
             setEditReset(String(p.reset || 0));
-            setEditTrafficResetCycle(String(p.trafficResetCycle || 'none').toLowerCase());
-            setEditTrafficResetAnchor(String(p.trafficResetAnchor || 'calendar').toLowerCase());
-            setEditRuleTemplateId(String(p.subscriptionRuleTemplateId || ''));
-            setEditInheritGroup(p.inheritGroup === true || (String(targetUser?.groupId || '') && !p.updatedAt));
+            const isInheriting = p.inheritGroup === true || (String(targetUser?.groupId || '') && !p.updatedAt);
+            const overrideSet = new Set(Array.isArray(p.overrideFields) ? p.overrideFields : []);
+            const group = userGroups.find((g) => String(g.id) === String(targetUser?.groupId));
+            setEditTrafficResetCycle(
+                isInheriting && group && !overrideSet.has('trafficResetCycle')
+                    ? String(group.trafficResetCycle || 'none').toLowerCase()
+                    : String(p.trafficResetCycle || 'none').toLowerCase()
+            );
+            setEditTrafficResetAnchor(
+                isInheriting && group && !overrideSet.has('trafficResetAnchor')
+                    ? String(group.trafficResetAnchor || 'calendar').toLowerCase()
+                    : String(p.trafficResetAnchor || 'calendar').toLowerCase()
+            );
+            setEditRuleTemplateId(
+                isInheriting && group && !overrideSet.has('subscriptionRuleTemplateId')
+                    ? ''
+                    : String(p.subscriptionRuleTemplateId || '')
+            );
+            setEditInheritGroup(isInheriting);
             setEditOverrideFields(Array.isArray(p.overrideFields) ? p.overrideFields.slice() : []);
             let fallbackExpiry = 0;
-            const isInheriting = p.inheritGroup === true || (String(targetUser?.groupId || '') && !p.updatedAt);
-            const group = userGroups.find((g) => String(g.id) === String(targetUser?.groupId));
-            if (isInheriting && group && !p.overrideFields?.includes('expiryTime')) {
+            if (isInheriting && group && !overrideSet.has('expiryTime')) {
                 fallbackExpiry = Number(group.expiryTime || 0);
             } else {
                 fallbackExpiry = Number(p.expiryTime || 0);
@@ -1686,6 +1718,7 @@ export default function UsersHub() {
             void loadRuleTemplates();
             void loadEditUserPolicy(user, prefilled);
 
+            setEditFormDirty(false);
             setEditOpen(true);
         } catch (err) {
             console.error('openEditModal failed:', err);
@@ -1695,6 +1728,7 @@ export default function UsersHub() {
     const closeEditModal = () => {
         editPolicyRequestIdRef.current += 1;
         setEditOpen(false);
+        setEditFormDirty(false);
         setEditUser(null);
         setEditSubscriptionEmail('');
         setEditSubscriptionFollowLogin(false);
@@ -1772,9 +1806,23 @@ export default function UsersHub() {
                 if (editGroup.trim() !== String(group?.group || '').trim()) overrideFieldsNext.add('group');
                 if (editComment.trim() !== String(group?.comment || '').trim()) overrideFieldsNext.add('comment');
                 if (Number(editReset) !== Number(group?.reset ?? 0)) overrideFieldsNext.add('reset');
-                if (editTrafficResetCycle !== String(group?.trafficResetCycle || 'none').toLowerCase()) overrideFieldsNext.add('trafficResetCycle');
-                if (editTrafficResetAnchor !== String(group?.trafficResetAnchor || 'calendar').toLowerCase()) overrideFieldsNext.add('trafficResetAnchor');
-                if (editRuleTemplateId.trim() !== String(group?.subscriptionRuleTemplateId || '').trim()) overrideFieldsNext.add('subscriptionRuleTemplateId');
+                if (editTrafficResetCycle !== String(group?.trafficResetCycle || 'none').toLowerCase()) {
+                    overrideFieldsNext.add('trafficResetCycle');
+                } else {
+                    overrideFieldsNext.delete('trafficResetCycle');
+                }
+                if (editTrafficResetAnchor !== String(group?.trafficResetAnchor || 'calendar').toLowerCase()) {
+                    overrideFieldsNext.add('trafficResetAnchor');
+                } else {
+                    overrideFieldsNext.delete('trafficResetAnchor');
+                }
+                const nextRuleTemplateId = editRuleTemplateId.trim();
+                const groupRuleTemplateId = String(group?.subscriptionRuleTemplateId || '').trim();
+                if (!nextRuleTemplateId || nextRuleTemplateId === groupRuleTemplateId) {
+                    overrideFieldsNext.delete('subscriptionRuleTemplateId');
+                } else {
+                    overrideFieldsNext.add('subscriptionRuleTemplateId');
+                }
             }
             if (policyEmail) {
                 const serverScopeMode = editNoServerLimit ? 'all' : (editServerIds.length > 0 ? 'selected' : 'none');
@@ -1919,11 +1967,13 @@ export default function UsersHub() {
                     .map((user) => user.id);
             setGroupMemberIds(memberIds);
         }
+        setGroupFormDirty(false);
         setGroupModalOpen(true);
     };
 
     const closeGroupModal = () => {
         setGroupModalOpen(false);
+        setGroupFormDirty(false);
         resetGroupForm();
     };
 
@@ -2054,11 +2104,13 @@ export default function UsersHub() {
         setCreateRole('user');
         setCreateProvisionAfterCreate(true);
         setCreateSaving(false);
+        setCreateFormDirty(false);
         setCreateOpen(true);
     };
 
     const closeCreateModal = () => {
         setCreateOpen(false);
+        setCreateFormDirty(false);
         setCreateSaving(false);
     };
 
@@ -2464,10 +2516,10 @@ export default function UsersHub() {
                                     <th className="table-cell-center users-status-column">{t('pages.usersHub.cols.status')}</th>
                                     <th className="table-cell-center users-online-column">{t('pages.usersHub.cols.online')}</th>
                                     <th className="table-cell-center users-node-count-column">{t('pages.usersHub.cols.nodeCount')}</th>
-                                    <th className="table-cell-right users-traffic-column">
+                                    <th className="users-traffic-column">
                                         <button
                                             type="button"
-                                            className="table-sort-button ml-auto"
+                                            className="table-sort-button"
                                             onClick={() => handleSort('traffic')}
                                         >
                                             <span>{t('pages.usersHub.cols.traffic')}</span>
@@ -2709,13 +2761,16 @@ export default function UsersHub() {
             </div>
 
             {canMutate && groupModalOpen && (
-                <ModalShell isOpen={groupModalOpen} onClose={closeGroupModal}>
+                <ModalShell isOpen={groupModalOpen} onClose={closeGroupModal} isDirty={groupFormDirty} closeRef={groupCloseRef}>
                     <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
                         <div className="modal-header">
-                            <h3 className="modal-title">{editingGroup ? t('pages.usersHub.groups.modal.titleEdit') : t('pages.usersHub.groups.modal.titleNew')}</h3>
-                            <button type="button" className="modal-close" onClick={closeGroupModal} aria-label={t('pages.usersHub.groups.modal.close')} title={t('pages.usersHub.groups.modal.close')}><HiOutlineXMark /></button>
+                            <div className="modal-title-group">
+                                <h3 className="modal-title">{editingGroup ? t('pages.usersHub.groups.modal.titleEdit') : t('pages.usersHub.groups.modal.titleNew')}</h3>
+                                <ModalDirtyBadge show={groupFormDirty} />
+                            </div>
+                            <button type="button" className="modal-close" onClick={() => (groupCloseRef.current ? groupCloseRef.current() : closeGroupModal())} aria-label={t('pages.usersHub.groups.modal.close')} title={t('pages.usersHub.groups.modal.close')}><HiOutlineXMark /></button>
                         </div>
-                        <form onSubmit={submitGroup}>
+                        <form onSubmit={submitGroup} onChange={() => setGroupFormDirty(true)}>
                             <div className="modal-body">
                                 <div className="grid-auto-280-tight">
                                     <div className="form-group">
@@ -2792,14 +2847,17 @@ export default function UsersHub() {
                                         <button
                                             type="button"
                                             className="btn btn-secondary btn-sm"
-                                            onClick={() => setGroupMemberIds(Array.from(new Set([
-                                                ...groupMemberIds,
-                                                ...visibleGroupMemberCandidates.map((user) => user.id),
-                                            ])))}
+                                            onClick={() => {
+                                                setGroupFormDirty(true);
+                                                setGroupMemberIds(Array.from(new Set([
+                                                    ...groupMemberIds,
+                                                    ...visibleGroupMemberCandidates.map((user) => user.id),
+                                                ])));
+                                            }}
                                         >
                                             {t('pages.usersHub.groups.modal.selectAllCurrent')}
                                         </button>
-                                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setGroupMemberIds([])}>
+                                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setGroupFormDirty(true); setGroupMemberIds([]); }}>
                                             {t('pages.usersHub.groups.modal.clearAll')}
                                         </button>
                                     </div>
@@ -2899,7 +2957,7 @@ export default function UsersHub() {
                                 </div>
                             </div>
                             <div className="modal-footer">
-                                <button type="button" className="btn btn-secondary" onClick={closeGroupModal} disabled={groupSaving}>{t('pages.usersHub.groups.modal.cancel')}</button>
+                                <button type="button" className="btn btn-secondary" onClick={() => (groupCloseRef.current ? groupCloseRef.current() : closeGroupModal())} disabled={groupSaving}>{t('pages.usersHub.groups.modal.cancel')}</button>
                                 <button type="submit" className="btn btn-primary" disabled={groupSaving}>
                                     {groupSaving ? <span className="spinner" /> : <><HiOutlineCheck /> {t('pages.usersHub.groups.modal.saveAndSync')}</>}
                                 </button>
@@ -2911,13 +2969,16 @@ export default function UsersHub() {
 
             {/* Create User Modal */}
             {canMutate && createOpen && (
-                <ModalShell isOpen={createOpen} onClose={closeCreateModal}>
+                <ModalShell isOpen={createOpen} onClose={closeCreateModal} isDirty={createFormDirty} closeRef={createCloseRef}>
                     <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
                         <div className="modal-header">
-                            <h3 className="modal-title">{t('pages.usersHub.createModal.title')}</h3>
-                            <button type="button" className="modal-close" onClick={closeCreateModal} disabled={createSaving} aria-label={t('pages.usersHub.groups.modal.close')} title={t('pages.usersHub.groups.modal.close')}><HiOutlineXMark /></button>
+                            <div className="modal-title-group">
+                                <h3 className="modal-title">{t('pages.usersHub.createModal.title')}</h3>
+                                <ModalDirtyBadge show={createFormDirty} />
+                            </div>
+                            <button type="button" className="modal-close" onClick={() => (createCloseRef.current ? createCloseRef.current() : closeCreateModal())} disabled={createSaving} aria-label={t('pages.usersHub.groups.modal.close')} title={t('pages.usersHub.groups.modal.close')}><HiOutlineXMark /></button>
                         </div>
-                        <form onSubmit={submitCreate}>
+                        <form onSubmit={submitCreate} onChange={() => setCreateFormDirty(true)}>
                             <div className="modal-body">
                                 <div className="page-field-grid">
                                     <div className="form-group">
@@ -3032,7 +3093,7 @@ export default function UsersHub() {
                                 </div>
                             </div>
                             <div className="modal-footer">
-                                <button type="button" className="btn btn-secondary" onClick={closeCreateModal} disabled={createSaving}>{t('pages.usersHub.groups.modal.cancel')}</button>
+                                <button type="button" className="btn btn-secondary" onClick={() => (createCloseRef.current ? createCloseRef.current() : closeCreateModal())} disabled={createSaving}>{t('pages.usersHub.groups.modal.cancel')}</button>
                                 <button type="submit" className="btn btn-primary" disabled={createSaving}>
                                     {createSaving ? <span className="spinner" /> : <><HiOutlineCheck /> {t('comp.users.createAccountBtn')}</>}
                                 </button>
@@ -3044,13 +3105,16 @@ export default function UsersHub() {
 
             {/* Edit User Modal */}
             {editOpen && editUser && canManageUserTarget(actorRole, editUser.role) && (
-                <ModalShell isOpen={editOpen} onClose={closeEditModal}>
+                <ModalShell isOpen={editOpen} onClose={closeEditModal} isDirty={editFormDirty} closeRef={editCloseRef}>
                     <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
                         <div className="modal-header">
-                            <h3 className="modal-title">{t('comp.users.editTitle', { username: editUser.username })}</h3>
-                            <button type="button" className="modal-close" onClick={closeEditModal} disabled={editSaving} aria-label={t('comp.users.close')} title={t('comp.users.close')}><HiOutlineXMark /></button>
+                            <div className="modal-title-group">
+                                <h3 className="modal-title">{t('comp.users.editTitle', { username: editUser.username })}</h3>
+                                <ModalDirtyBadge show={editFormDirty} />
+                            </div>
+                            <button type="button" className="modal-close" onClick={() => (editCloseRef.current ? editCloseRef.current() : closeEditModal())} disabled={editSaving} aria-label={t('comp.users.close')} title={t('comp.users.close')}><HiOutlineXMark /></button>
                         </div>
-                        <form onSubmit={submitEdit}>
+                        <form onSubmit={submitEdit} onChange={() => setEditFormDirty(true)}>
                             <div className="modal-body">
                                 <div className="page-field-grid">
                                     <div className="form-group">
@@ -3118,7 +3182,7 @@ export default function UsersHub() {
                                         <button
                                             type="button"
                                             className={`users-edit-status-option${editEnabled ? ' is-active is-success' : ''}`}
-                                            onClick={() => setEditEnabled(true)}
+                                            onClick={() => { setEditFormDirty(true); setEditEnabled(true); }}
                                             aria-pressed={editEnabled}
                                         >
                                             <HiOutlinePlayCircle />
@@ -3127,7 +3191,7 @@ export default function UsersHub() {
                                         <button
                                             type="button"
                                             className={`users-edit-status-option${!editEnabled ? ' is-active is-danger' : ''}`}
-                                            onClick={() => setEditEnabled(false)}
+                                            onClick={() => { setEditFormDirty(true); setEditEnabled(false); }}
                                             aria-pressed={!editEnabled}
                                         >
                                             <HiOutlineNoSymbol />
@@ -3183,6 +3247,7 @@ export default function UsersHub() {
                                                     onClick={() => {
                                                         const base = editExpiryDate ? new Date(editExpiryDate).getTime() : Date.now();
                                                         const start = base > Date.now() ? base : Date.now();
+                                                        setEditFormDirty(true);
                                                         setEditExpiryDate(toLocalDateTimeString(start + days * 86400000));
                                                     }}
                                                 >
@@ -3192,7 +3257,7 @@ export default function UsersHub() {
                                             <button
                                                 type="button"
                                                 className="btn btn-ghost btn-xs text-xs px-1.5 py-0.5 text-danger"
-                                                onClick={() => setEditExpiryDate('')}
+                                                onClick={() => { setEditFormDirty(true); setEditExpiryDate(''); }}
                                                 title={locale === 'en-US' ? 'Clear (Permanent)' : '清除到期时间（设为永久）'}
                                             >
                                                 {locale === 'en-US' ? 'Clear' : '永久'}
@@ -3450,7 +3515,7 @@ export default function UsersHub() {
                                 </div>
                             </div>
                             <div className="modal-footer">
-                                <button type="button" className="btn btn-secondary" onClick={closeEditModal} disabled={editSaving}>{t('comp.users.cancel')}</button>
+                                <button type="button" className="btn btn-secondary" onClick={() => (editCloseRef.current ? editCloseRef.current() : closeEditModal())} disabled={editSaving}>{t('comp.users.cancel')}</button>
                                 <button type="submit" className="btn btn-primary" disabled={editSaving || editPolicyLoading || Boolean(editPolicyError)}>
                                     {editSaving ? <span className="spinner" /> : <><HiOutlineCheck /> {t('comp.users.save')}</>}
                                 </button>

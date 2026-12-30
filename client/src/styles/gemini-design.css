@@ -2681,7 +2681,7 @@ html:root[data-theme] .account-identity-card .account-role-row .badge + .badge::
 }
 
 :root[data-theme] .downloads-controls-bar .downloads-filter-input-wrap {
-  width: 260px;
+  width: 320px;
   max-width: 100%;
 }
 
@@ -3077,12 +3077,10 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
   :root[data-theme] .subscription-user-workbench .subscription-profile-switches {
     width: 100%;
     max-width: 100%;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+    flex-wrap: wrap;
+    overflow-x: visible;
+    mask-image: none;
+    -webkit-mask-image: none;
   }
 
   :root[data-theme] .subscription-user-workbench .subscription-user-pass-stub {

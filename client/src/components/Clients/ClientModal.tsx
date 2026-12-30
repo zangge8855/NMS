@@ -8,6 +8,7 @@ import {
 } from '../../utils/protocol';
 import { generateSecurePassword, generateUuidLocal, generateHexToken } from '../../utils/crypto';
 import ModalShell from '../UI/ModalShell';
+import ModalDirtyBadge from '../UI/ModalDirtyBadge';
 import toast from 'react-hot-toast';
 import { useI18n } from '../../contexts/LanguageContext';
 import { useOptionalServer } from '../../contexts/ServerContext';
@@ -187,6 +188,12 @@ export default function ClientModal({
 }: any) {
     const { locale, t } = useI18n();
     const [loading, setLoading] = useState(false);
+    const [isDirty, setIsDirty] = useState(false);
+    const closeRef = useRef<(() => void) | null>(null);
+    const handleRequestClose = () => {
+        if (closeRef.current) closeRef.current();
+        else onClose?.();
+    };
 
     const [email, setEmail] = useState('');
     const [uuid, setUuid] = useState('');
@@ -251,6 +258,7 @@ export default function ClientModal({
 
     useEffect(() => {
         if (!isOpen) {
+            setIsDirty(false);
             initializedKeyRef.current = '';
             prevRequiresUuidRef.current = false;
             prevRequiresPasswordRef.current = false;
@@ -976,25 +984,28 @@ export default function ClientModal({
     if (!isOpen) return null;
 
     return (
-        <ModalShell isOpen={isOpen} onClose={onClose}>
+        <ModalShell isOpen={isOpen} onClose={onClose} isDirty={isDirty} closeRef={closeRef}>
             <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
                 <div className="modal-header">
-                    <h3 className="modal-title">
-                        {editingClient
-                            ? (editTargets.length > 0
-                                ? t('comp.clients.modalBatchEditTitle', { count: editTargets.length })
-                                : t('comp.clients.modalEditTitle'))
-                            : (targets.length > 0
-                                ? t('comp.clients.modalBatchAddTitle', {
-                                    selected: filteredTargets.length,
-                                    total: targets.length,
-                                })
-                                : t('comp.clients.modalAddTitle'))}
-                    </h3>
-                    <button type="button" className="modal-close" onClick={onClose} aria-label={t('comp.common.close')} title={t('comp.common.close')}><HiOutlineXMark /></button>
+                    <div className="modal-title-group">
+                        <h3 className="modal-title">
+                            {editingClient
+                                ? (editTargets.length > 0
+                                    ? t('comp.clients.modalBatchEditTitle', { count: editTargets.length })
+                                    : t('comp.clients.modalEditTitle'))
+                                : (targets.length > 0
+                                    ? t('comp.clients.modalBatchAddTitle', {
+                                        selected: filteredTargets.length,
+                                        total: targets.length,
+                                    })
+                                    : t('comp.clients.modalAddTitle'))}
+                        </h3>
+                        <ModalDirtyBadge show={isDirty} />
+                    </div>
+                    <button type="button" className="modal-close" onClick={handleRequestClose} aria-label={t('comp.common.close')} title={t('comp.common.close')}><HiOutlineXMark /></button>
                 </div>
 
-                <form onSubmit={handleSubmit}>
+                <form onSubmit={handleSubmit} onChange={() => setIsDirty(true)}>
                     <div className="modal-body">
                         {targets.length > 0 && !editingClient && (
                             <div className="mb-4 p-3 rounded bg-surface-soft text-xs text-secondary border border-stroke-soft">
@@ -1422,7 +1433,7 @@ export default function ClientModal({
                     </div>
 
                     <div className="modal-footer">
-                        <button type="button" className="btn btn-secondary" onClick={onClose}>{t('comp.common.cancel')}</button>
+                        <button type="button" className="btn btn-secondary" onClick={handleRequestClose}>{t('comp.common.cancel')}</button>
                         <button type="submit" className="btn btn-primary" disabled={loading}>
                             {loading ? <span className="spinner" /> : <><HiOutlineCheck /> {t('comp.common.save')}</>}
                         </button>

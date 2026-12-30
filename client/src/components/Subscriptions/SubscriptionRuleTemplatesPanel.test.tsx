@@ -155,4 +155,58 @@ describe('SubscriptionRuleTemplatesPanel & SubscriptionFailoverPanel', () => {
             expect(api.post).toHaveBeenCalledWith('/subscriptions/failover/probe');
         });
     });
+
+    it('formats IPv6 probe targets safely and avoids rendering null latency in SubscriptionFailoverPanel', async () => {
+        api.get.mockResolvedValue({
+            data: {
+                success: true,
+                obj: {
+                    summary: {
+                        circuitBreakerOpen: false,
+                        probeableInbounds: 2,
+                        reachableInbounds: 1,
+                        excludedInbounds: 0,
+                        udpSkippedInbounds: 0,
+                    },
+                    items: [
+                        {
+                            key: 's2:1',
+                            serverName: 'IPv6-Node',
+                            remark: 'vless-v6',
+                            protocol: 'vless',
+                            host: '2001:db8::1',
+                            port: 443,
+                            probeable: true,
+                            reachable: true,
+                            consecutiveFailures: 0,
+                            excluded: false,
+                            latencyMs: null,
+                            lastError: '',
+                        },
+                        {
+                            key: 's2:2',
+                            serverName: 'IPv6-Node',
+                            remark: 'trojan-pending',
+                            protocol: 'trojan',
+                            host: '2001:db8::1',
+                            port: 8443,
+                            probeable: true,
+                            reachable: null,
+                            consecutiveFailures: 0,
+                            excluded: false,
+                            latencyMs: null,
+                            lastError: '',
+                        },
+                    ],
+                },
+            },
+        });
+
+        renderWithRouter(<SubscriptionFailoverPanel canProbe={false} />);
+
+        expect(await screen.findByText('[2001:db8::1]:443')).toBeInTheDocument();
+        expect(screen.getByText('在线')).toBeInTheDocument();
+        expect(screen.getByText('待探测')).toBeInTheDocument();
+        expect(screen.queryByText(/nullms/i)).not.toBeInTheDocument();
+    });
 });

@@ -115,3 +115,48 @@ test('compression middleware streams large express.static assets without backpre
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 });
+
+test('compression middleware flushes small non-compressible SSE chunks immediately without buffering', async () => {
+    const app = express();
+    app.use(createCompressionMiddleware({ thresholdBytes: 1024 }));
+    app.get('/events', (_req, res) => {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.write('data: ping\n\n');
+    });
+
+    const server = await new Promise((resolve) => {
+        const s = http.createServer(app);
+        s.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+        const { port } = server.address();
+        const firstChunk = await new Promise((resolve, reject) => {
+            const req = http.request({
+                hostname: '127.0.0.1',
+                port,
+                path: '/events',
+                method: 'GET',
+                headers: { 'Accept-Encoding': 'br, gzip' },
+            }, (res) => {
+                assert.equal(res.headers['content-encoding'], undefined);
+                res.once('data', (chunk) => {
+                    req.destroy();
+                    resolve(chunk.toString('utf8'));
+                });
+            });
+            req.on('error', (err) => {
+                if (err?.code !== 'ECONNRESET') reject(err);
+            });
+            req.setTimeout(1500, () => {
+                req.destroy();
+                reject(new Error('Timed out waiting for unbuffered SSE chunk'));
+            });
+            req.end();
+        });
+        assert.equal(firstChunk, 'data: ping\n\n');
+    } finally {
+        server.close();
+    }
+});

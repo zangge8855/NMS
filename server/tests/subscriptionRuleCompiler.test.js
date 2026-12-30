@@ -97,6 +97,9 @@ test('rule compiler produces valid Mihomo, sing-box, and Surge configs with regi
     const singboxObj = JSON.parse(singboxRaw);
     assert.equal(singboxObj.log?.level, 'warn');
     assert.equal(singboxObj.dns?.strategy, 'ipv4_only');
+    assert.equal(singboxObj.dns?.servers?.some((s) => s.type === 'fakeip'), false);
+    assert.equal(singboxObj.dns?.rules?.some((r) => r.server === 'dns_fakeip'), false);
+    assert.equal(singboxObj.experimental?.cache_file?.store_fakeip, false);
     assert.ok(singboxObj.outbounds.some((o) => o.tag === '🇭🇰 香港节点' && o.type === 'urltest'));
     assert.ok(singboxObj.outbounds.some((o) => o.tag === '🤖 AI' && o.type === 'selector'));
     assert.ok(singboxObj.route.rules.some((r) => Array.isArray(r.domain_suffix) && r.domain_suffix.includes('.corp.internal')));
@@ -148,6 +151,8 @@ test('global and direct-nodes presets apply cleanly across sing-box and Surge wi
     assert.match(sgGlobal, /DOMAIN-SUFFIX,office\.internal,DIRECT/);
     assert.match(sgGlobal, /FINAL,PROXY/);
     assert.doesNotMatch(sgGlobal, /GEOIP,CN,DIRECT/);
+    // Global preset has no AUTO group, so PROXY = select must not reference a missing AUTO group
+    assert.doesNotMatch(sgGlobal, /^PROXY = select, AUTO,/m);
 
     const directNodesTemplate = { ...globalTemplate, id: 'direct-nodes', basePreset: 'direct-nodes' };
     const sgDirectNodes = buildSurgeConfigFromLinks(SAMPLE_LINKS, '', 'rules', directNodesTemplate);

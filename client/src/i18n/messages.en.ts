@@ -86,7 +86,7 @@ const enUSMessages = {
         onlineTotal: 'Node Total',
         showDetail: 'Click to view details',
         hideDetail: 'Click to collapse',
-        trafficSplit: '↑\u00A0{up}  ↓\u00A0{down}',
+        trafficSplit: '↑\u00A0{up} · ↓\u00A0{down}',
         trafficPending: 'Loading user traffic totals',
         trafficPartial: '{split} · Attributable users only, {omitted} remains unattributed',
         clusterPending: 'Waiting for the latest node snapshot',

@@ -86,14 +86,28 @@ export function createCompressionMiddleware(options: CompressionOptions = {}) {
             return finalBytes >= threshold;
         };
 
-        const flushRaw = (finalChunk?: Buffer) => {
+        const isDisqualifiedNow = (): boolean => {
+            if (res.headersSent) return true;
+            if (res.statusCode === 204 || res.statusCode === 304) return true;
+            if (res.getHeader('Content-Encoding')) return true;
+            const cacheControl = String(res.getHeader('Cache-Control') || '');
+            if (/\bno-transform\b/i.test(cacheControl)) return true;
+            const contentType = res.getHeader('Content-Type');
+            if (contentType && !isCompressibleType(contentType)) return true;
+            return false;
+        };
+
+        const flushRaw = (finalChunk?: Buffer, cb?: () => void) => {
             decided = true;
             for (const entry of pendingChunks) {
                 origWrite(entry.chunk);
             }
             pendingChunks.length = 0;
             if (finalChunk && finalChunk.length > 0) {
-                origEnd(finalChunk);
+                if (typeof cb === 'function') origEnd(finalChunk, cb);
+                else origEnd(finalChunk);
+            } else if (typeof cb === 'function') {
+                origEnd(cb);
             } else {
                 origEnd();
             }
@@ -205,6 +219,19 @@ export function createCompressionMiddleware(options: CompressionOptions = {}) {
                 pendingBytes += buf.length;
             }
 
+            if (isDisqualifiedNow()) {
+                decided = true;
+                let ok = true;
+                for (const entry of pendingChunks) {
+                    if (!origWrite(entry.chunk)) {
+                        ok = false;
+                    }
+                }
+                pendingChunks.length = 0;
+                if (typeof callback === 'function') callback();
+                return ok;
+            }
+
             const declaredLength = Number(res.getHeader('Content-Length'));
             const knownSize = Number.isFinite(declaredLength) && declaredLength > 0 ? declaredLength : pendingBytes;
             if (knownSize >= threshold) {
@@ -260,8 +287,7 @@ export function createCompressionMiddleware(options: CompressionOptions = {}) {
                 return res;
             }
 
-            flushRaw(buf || undefined);
-            if (typeof endCb === 'function') endCb();
+            flushRaw(buf || undefined, typeof endCb === 'function' ? endCb : undefined);
             return res;
         }) as typeof res.end;
 

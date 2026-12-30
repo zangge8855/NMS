@@ -34,10 +34,11 @@ function ServerTelemetryCell({
         () => trend.filter((value) => value !== null && value !== '' && Number.isFinite(Number(value))).length,
         [trend]
     );
-    const currentLatency = Number(telemetry?.current?.latencyMs);
+    const rawLatency = telemetry?.current?.latencyMs;
+    const currentLatency = rawLatency !== null && rawLatency !== undefined && rawLatency !== '' ? Number(rawLatency) : NaN;
     const online = telemetry?.current?.online === true;
     const sampled = Boolean(telemetry?.checkedAt);
-    const hasCurrentLatency = Number.isFinite(currentLatency);
+    const hasCurrentLatency = online && Number.isFinite(currentLatency) && currentLatency > 0;
     const uptimePercent = Number(telemetry?.uptimePercent);
     const tone = sampled ? (online ? 'info' : 'danger') : 'warning';
 

@@ -4498,7 +4498,30 @@ function buildSubscriptionUrls(publicBase, mode, serverId, options: any = {}) {
 function buildRequestScopedSubscriptionUrls(req, mode, serverId) {
     const base = resolvePublicBase(req);
     if (!base) return buildSubscriptionUrls('', mode, serverId);
-    return buildSubscriptionUrls(`${base}${req.baseUrl}${req.path}`, mode, serverId);
+    const urls = buildSubscriptionUrls(`${base}${req.baseUrl}${req.path}`, mode, serverId);
+    const requestedTemplate = String(req?.query?.template || '').trim();
+    const requestedPolicy = String(req?.query?.policy || '').trim();
+    const extraQuery: Record<string, string> = {};
+    if (requestedTemplate) {
+        extraQuery.template = requestedTemplate;
+    } else if (requestedPolicy && requestedPolicy.toLowerCase() !== 'rules') {
+        extraQuery.policy = requestedPolicy;
+    }
+    if (Object.keys(extraQuery).length === 0) {
+        return urls;
+    }
+    return {
+        ...urls,
+        subscriptionUrlClash: !urls.subscriptionClashExternalConfigured && urls.subscriptionUrlClash
+            ? appendQuery(urls.subscriptionUrlClash, extraQuery)
+            : urls.subscriptionUrlClash,
+        subscriptionUrlMihomo: !urls.subscriptionClashExternalConfigured && urls.subscriptionUrlMihomo
+            ? appendQuery(urls.subscriptionUrlMihomo, extraQuery)
+            : urls.subscriptionUrlMihomo,
+        subscriptionUrlSurge: !urls.subscriptionSurgeExternalConfigured && urls.subscriptionUrlSurge
+            ? appendQuery(urls.subscriptionUrlSurge, extraQuery)
+            : urls.subscriptionUrlSurge,
+    };
 }
 
 function buildScopeTokenName(serverId = '') {
@@ -5478,7 +5501,7 @@ router.delete('/rule-templates/:id', authMiddleware, adminOnly, (req: any, res) 
     }
 });
 
-router.post('/rule-templates/preview', authMiddleware, operatorOrAbove, async (req: any, res) => {
+router.post('/rule-templates/preview', authMiddleware, auditorOrAbove, async (req: any, res) => {
     try {
         const body = req.body && typeof req.body === 'object' ? req.body : {};
         const format = normalizeSubscriptionFormat(body.format || 'clash');
@@ -5906,6 +5929,7 @@ export {
     buildSurgeConfigFromLinks,
     buildSingboxConfigFromLinks,
     buildSubscriptionUrls,
+    buildRequestScopedSubscriptionUrls,
     buildXhttpExtra,
     getTag,
     mergeInboundClientEntries,

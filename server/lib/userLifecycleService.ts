@@ -376,7 +376,9 @@ export class UserLifecycleService {
         const cfg = this._getAutomationConfig();
         const nowMs = d.now();
         const evaluatedAt = new Date(nowMs).toISOString();
-        const dryRun = options.dryRun === true || cfg.lifecycleDryRunOnly === true;
+        const dryRun = options.dryRun !== undefined
+            ? options.dryRun === true
+            : cfg.lifecycleDryRunOnly === true;
 
         const allServers = d.serverStore.getAll();
         const serversById = new Map<string, any>();
@@ -701,25 +703,30 @@ export class UserLifecycleService {
         evaluation: LifecycleEvaluationResult;
         failures: Array<{ serverId: string; serverName: string; email: string; action: string; error: string }>;
     }> {
-        if (this.inFlight && options.trigger === 'scheduler') {
-            const emptyEval = await this.preview();
-            return {
-                summary: this._getDeps().lifecycleStateStore.getLastRunSummary() || {
-                    runAt: emptyEval.evaluatedAt,
-                    dryRun: true,
-                    trigger: 'scheduler',
-                    evaluatedUsers: emptyEval.evaluatedUsers,
-                    resets: 0,
-                    disabledExpired: 0,
-                    disabledQuota: 0,
-                    restored: 0,
-                    pendingQueued: 0,
-                    replayedSucceeded: 0,
-                    replayedFailed: 0,
-                },
-                evaluation: emptyEval,
-                failures: [],
-            };
+        if (this.inFlight) {
+            if (options.trigger === 'scheduler') {
+                const emptyEval = await this.preview();
+                return {
+                    summary: this._getDeps().lifecycleStateStore.getLastRunSummary() || {
+                        runAt: emptyEval.evaluatedAt,
+                        dryRun: true,
+                        trigger: 'scheduler',
+                        evaluatedUsers: emptyEval.evaluatedUsers,
+                        resets: 0,
+                        disabledExpired: 0,
+                        disabledQuota: 0,
+                        restored: 0,
+                        pendingQueued: 0,
+                        replayedSucceeded: 0,
+                        replayedFailed: 0,
+                    },
+                    evaluation: emptyEval,
+                    failures: [],
+                };
+            }
+            const busyError: any = new Error('Lifecycle automation run is already in progress');
+            busyError.status = 409;
+            throw busyError;
         }
 
         this.inFlight = true;

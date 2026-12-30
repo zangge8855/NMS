@@ -60,6 +60,15 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
         return true;
     });
 
+    const formatEndpoint = (host: unknown, port: unknown) => {
+        const cleanHost = String(host || '').trim();
+        if (!cleanHost) return `:${port}`;
+        if (cleanHost.includes(':') && !cleanHost.startsWith('[')) {
+            return `[${cleanHost}]:${port}`;
+        }
+        return `${cleanHost}:${port}`;
+    };
+
     const renderProbeBadge = (item: any) => {
         if (!item.probeable) {
             const label = item.skippedReason === 'udp_protocol' || item.skippedReason === 'udp_transport'
@@ -81,12 +90,34 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                 </span>
             );
         }
+        if (item.reachable !== true) {
+            return <span className="badge badge-neutral">{isEn ? 'Pending' : '待探测'}</span>;
+        }
+        const latencyLabel = typeof item.latencyMs === 'number' && Number.isFinite(item.latencyMs) && item.latencyMs >= 0
+            ? ` · ${item.latencyMs}ms`
+            : '';
         return (
             <span className="badge badge-success">
-                {isEn ? `Healthy · ${item.latencyMs}ms` : `在线 · ${item.latencyMs}ms`}
+                {isEn ? `Healthy${latencyLabel}` : `在线${latencyLabel}`}
             </span>
         );
     };
+
+    const formatDetailNote = (item: any) => {
+        if (item.lastError) return item.lastError;
+        if (!item.probeable) {
+            if (item.skippedReason === 'udp_protocol' || item.skippedReason === 'udp_transport') {
+                return isEn ? 'UDP protocol — tracked via panel heartbeat' : 'UDP 协议依面板心跳判断';
+            }
+            if (!String(item.host || '').trim() || item.skippedReason === 'private_host' || item.skippedReason === 'loopback') {
+                return isEn ? 'Private or unset public host — TCP probe skipped' : '未配置公网地址或为内网地址，已跳过探测';
+            }
+            return isEn ? 'Skipped by probe policy' : '按探测策略跳过';
+        }
+        return '—';
+    };
+
+    const isInitialLoading = loading && !data;
 
     return (
         <div className="auto-panel-stack">
@@ -106,26 +137,26 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
             <div className="auto-kpi-grid">
                 <div className="auto-kpi-card">
                     <span className="auto-kpi-label">{isEn ? 'Probeable TCP Ports' : '可探测 TCP 入站'}</span>
-                    <span className="auto-kpi-value">{summary.probeableInbounds ?? 0}</span>
+                    <span className="auto-kpi-value">{isInitialLoading ? '—' : (summary.probeableInbounds ?? 0)}</span>
                     <span className="auto-kpi-sub">
                         {summary.lastRunAt ? formatDateTime(summary.lastRunAt, locale) : (isEn ? 'Not probed yet' : '尚未探测')}
                     </span>
                 </div>
                 <div className="auto-kpi-card">
                     <span className="auto-kpi-label">{isEn ? 'Reachable Ports' : '端口健康在线'}</span>
-                    <span className="auto-kpi-value">{summary.reachableInbounds ?? 0}</span>
+                    <span className="auto-kpi-value">{isInitialLoading ? '—' : (summary.reachableInbounds ?? 0)}</span>
                     <span className="auto-kpi-sub">{isEn ? 'Included in subscriptions' : '正常参与订阅下发'}</span>
                 </div>
                 <div className="auto-kpi-card">
                     <span className="auto-kpi-label">{isEn ? 'Excluded by Failover' : '已自动摘除端口'}</span>
-                    <span className="auto-kpi-value">{summary.excludedInbounds ?? 0}</span>
+                    <span className="auto-kpi-value">{isInitialLoading ? '—' : (summary.excludedInbounds ?? 0)}</span>
                     <span className="auto-kpi-sub">
                         {isEn ? 'Auto-restores after 1 pass' : '探测恢复后自动加回'}
                     </span>
                 </div>
                 <div className="auto-kpi-card">
                     <span className="auto-kpi-label">{isEn ? 'UDP Exempt Ports' : 'UDP 免测入站'}</span>
-                    <span className="auto-kpi-value">{summary.udpSkippedInbounds ?? 0}</span>
+                    <span className="auto-kpi-value">{isInitialLoading ? '—' : (summary.udpSkippedInbounds ?? 0)}</span>
                     <span className="auto-kpi-sub">Hysteria2 / TUIC / WireGuard</span>
                 </div>
             </div>
@@ -133,7 +164,7 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
             <div className="card">
                 <div className="card-header">
                     <div>
-                        <h3 className="card-title">{isEn ? 'Inbound Port Health Matrix' : '入站代理端口健康与容灾明细'}</h3>
+                        <h2 className="card-title">{isEn ? 'Inbound Port Health Matrix' : '入站代理端口健康与容灾明细'}</h2>
                         <p className="text-xs text-muted mt-1">
                             {isEn
                                 ? 'Port-level isolation ensures a single blocked port never drops healthy sibling inbounds on the same server.'
@@ -164,7 +195,10 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                 </div>
                 <div className="card-body">
                     {loading ? (
-                        <div className="text-sm text-muted">{isEn ? 'Loading port probe results...' : '正在加载端口探测结果...'}</div>
+                        <div className="auto-loading-row text-sm text-muted">
+                            <span className="spinner spinner-sm" aria-hidden="true" />
+                            <span>{isEn ? 'Loading port probe results...' : '正在加载端口探测结果...'}</span>
+                        </div>
                     ) : filteredItems.length === 0 ? (
                         <div className="text-sm text-muted">
                             {items.length === 0
@@ -172,7 +206,12 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                                 : (isEn ? 'No inbound ports match this filter.' : '当前筛选条件下无匹配入站端口。')}
                         </div>
                     ) : (
-                        <div className="auto-table-wrap">
+                        <div
+                            className="auto-table-wrap"
+                            tabIndex={0}
+                            role="region"
+                            aria-label={isEn ? 'Inbound port health matrix' : '入站代理端口健康与容灾明细'}
+                        >
                             <table className="table">
                                 <thead>
                                     <tr>
@@ -192,10 +231,10 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                                                 <div className="text-xs text-muted uppercase">{item.protocol}</div>
                                             </td>
                                             <td className="text-xs font-mono">
-                                                {item.host ? `${item.host}:${item.port}` : `:${item.port}`}
+                                                {formatEndpoint(item.host, item.port)}
                                             </td>
                                             <td>{renderProbeBadge(item)}</td>
-                                            <td className="text-xs text-muted">{item.lastError || '—'}</td>
+                                            <td className="text-xs text-muted">{formatDetailNote(item)}</td>
                                         </tr>
                                     ))}
                                 </tbody>

@@ -230,7 +230,22 @@ function NodeTile({ server, serverData, trend = [], showSparkline = false, ping 
     const extraRemarkCount = Math.max(0, Number(serverData?.nodeRemarkCount || 0) - remarkPreview.length);
     const remarksTitle = Array.isArray(serverData?.nodeRemarks) ? serverData.nodeRemarks.join(' / ') : '';
     const nodeDisplayName = String(server?.name || server?.url || server?.id || '').trim();
-    const resolvedToneLabel = String(color.label || '').trim() || (isOnline ? copy.healthy : copy.offline);
+    const isMaintenance = String(server?.health || '').trim().toLowerCase() === 'maintenance';
+    const resolvedToneLabel = isMaintenance
+        ? (locale === 'en-US' ? 'Maintenance' : '维护中')
+        : (String(color.label || '').trim() || (isOnline ? copy.healthy : copy.offline));
+    const failureHeadline = isMaintenance
+        ? (locale === 'en-US' ? 'Scheduled maintenance' : '节点处于维护模式')
+        : (() => {
+            const raw = getNodeFailureCopy(serverData, copy);
+            if (raw === resolvedToneLabel) {
+                return locale === 'en-US' ? 'Panel unreachable' : '暂无法连接节点面板';
+            }
+            return raw;
+        })();
+    const failureHint = isMaintenance
+        ? (locale === 'en-US' ? 'Hidden from end-user subscriptions. Click to manage.' : '已暂停普通用户调度，点击查看节点详情。')
+        : copy.inspectHint;
     const statusLabel = nodeDisplayName ? `${nodeDisplayName} — ${resolvedToneLabel}` : resolvedToneLabel;
     const sparkline = buildSparkline(trend);
     const handleOpen = () => navigate(`/servers/${server.id}`);
@@ -301,7 +316,7 @@ function NodeTile({ server, serverData, trend = [], showSparkline = false, ping 
                             {ping.latencyMs > 0 ? `${ping.latencyMs}ms` : (locale === 'en-US' ? 'Timeout' : '超时')}
                         </span>
                     )}
-                    <span className="node-health-tone-pill">{color.label}</span>
+                    <span className="node-health-tone-pill">{resolvedToneLabel}</span>
                 </div>
             </div>
 
@@ -352,10 +367,8 @@ function NodeTile({ server, serverData, trend = [], showSparkline = false, ping 
                 </div>
             ) : (
                 <div className="node-health-tile-message">
-                    <strong>{getNodeFailureCopy(serverData, copy)}</strong>
-                    {serverData?.error ? (
-                        <span>{copy.inspectHint}</span>
-                    ) : null}
+                    <strong>{failureHeadline}</strong>
+                    <span>{failureHint}</span>
                 </div>
             )}
 
@@ -618,7 +631,9 @@ export default function NodeHealthGrid({ servers, serverStatuses, trendHistory =
                         {pinging ? <HiOutlineArrowPath className="spinning w-3.5 h-3.5" /> : <HiOutlineBolt className="w-3.5 h-3.5" />}
                         <span>{locale === 'en-US' ? 'Ping All' : '全部测速'}</span>
                     </button>
-                    <span className="node-health-visible-count">{shownLabel}</span>
+                    {(hasActiveFilter || expanded || visibleEntries.length !== entries.length) && (
+                        <span className="node-health-visible-count">{shownLabel}</span>
+                    )}
                     {hasActiveFilter && (
                         <button
                             type="button"

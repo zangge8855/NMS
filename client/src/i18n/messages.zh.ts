@@ -86,7 +86,7 @@ const zhCNMessages = {
         onlineTotal: '节点总计',
         showDetail: '点击查看明细',
         hideDetail: '点击收起明细',
-        trafficSplit: '↑\u00A0{up}  ↓\u00A0{down}',
+        trafficSplit: '↑\u00A0{up} · ↓\u00A0{down}',
         trafficPending: '统计当前用户流量中',
         trafficPartial: '{split} · 仅统计已归属用户，另有 {omitted} 未归属流量',
         clusterPending: '等待节点状态快照',

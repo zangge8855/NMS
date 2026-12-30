@@ -6,6 +6,7 @@ import { attachBatchRiskToken } from '../../utils/riskConfirm';
 import { copyToClipboard, getErrorMessage } from '../../utils/format';
 import { useI18n } from '../../contexts/LanguageContext';
 import ModalShell from '../UI/ModalShell';
+import ModalDirtyBadge from '../UI/ModalDirtyBadge';
 import { invalidateServerPanelDataCache } from '../../utils/serverPanelDataCache';
 import { isSuiServer } from '../../utils/panelType';
 import toast from 'react-hot-toast';
@@ -936,6 +937,12 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
     const { panelApi } = useServer();
     const defaultProtocol = 'vless';
     const [loading, setLoading] = useState(false);
+    const [isDirty, setIsDirty] = useState(false);
+    const closeRef = useRef<(() => void) | null>(null);
+    const handleRequestClose = () => {
+        if (closeRef.current) closeRef.current();
+        else onClose?.();
+    };
     const [isAdvanced, setIsAdvanced] = useState(false);
     const [schemaProtocols, setSchemaProtocols] = useState<any[]>(PROTOCOL_SCHEMA_FALLBACK);
     const [suiSchemaProtocols, setSuiSchemaProtocols] = useState<any[]>(SUI_PROTOCOL_SCHEMA_FALLBACK);
@@ -2281,13 +2288,22 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
         setLoading(false);
     };
 
+    useEffect(() => {
+        if (!isOpen) {
+            setIsDirty(false);
+        }
+    }, [isOpen]);
+
     if (!isOpen) return null;
 
     return (
-        <ModalShell isOpen={isOpen} onClose={onClose}>
+        <ModalShell isOpen={isOpen} onClose={onClose} isDirty={isDirty} closeRef={closeRef}>
             <div className="modal modal-lg inbound-modal" onClick={e => e.stopPropagation()}>
                 <div className="modal-header inbound-modal-header">
-                    <h3 className="modal-title">{editingInbound ? t('comp.inbounds.modalEditTitle') : t('comp.inbounds.modalBatchAddTitle')}</h3>
+                    <div className="modal-title-group">
+                        <h3 className="modal-title">{editingInbound ? t('comp.inbounds.modalEditTitle') : t('comp.inbounds.modalBatchAddTitle')}</h3>
+                        <ModalDirtyBadge show={isDirty} />
+                    </div>
                     <div className="inbound-modal-header-actions flex items-center gap-4">
                         <label className="inbound-modal-expert-toggle flex items-center gap-2 cursor-pointer text-sm text-secondary">
                             <input name="inboundModalField"
@@ -2297,13 +2313,13 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                             />
                             {t('comp.inbounds.expertMode')}
                         </label>
-                        <button type="button" className="modal-close" onClick={onClose} aria-label={t('comp.common.close')} title={t('comp.common.close')}>
+                        <button type="button" className="modal-close" onClick={handleRequestClose} aria-label={t('comp.common.close')} title={t('comp.common.close')}>
                             <HiOutlineXMark />
                         </button>
                     </div>
                 </div>
 
-                <form onSubmit={handleSubmit}>
+                <form onSubmit={handleSubmit} onChange={() => setIsDirty(true)}>
                     <div className="modal-body">
                         {/* Target Servers */}
                         {!editingInbound && servers.length > 0 && (
@@ -2352,7 +2368,17 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                         <div className="grid grid-cols-2 gap-4 mb-4">
                             <div className="form-group">
                                 <label htmlFor="inbound-modal-name" className="form-label">{t('comp.inbounds.labelRemark')}</label>
-                                <input id="inbound-modal-name" name="inboundModalName" className="form-input" value={remark} onChange={e => setRemark(e.target.value)} placeholder={t('comp.inbounds.remarkPlaceholder')} maxLength={120} />
+                                <input
+                                    id="inbound-modal-name"
+                                    name="inboundModalName"
+                                    className="form-input"
+                                    value={remark}
+                                    onChange={e => setRemark(e.target.value)}
+                                    placeholder={editingInbound
+                                        ? t('comp.inbounds.remarkPlaceholder')
+                                        : (locale === 'en-US' ? 'e.g. HK-VLESS-443 (optional)' : '例如：HK-VLESS-443（选填）')}
+                                    maxLength={120}
+                                />
                                 {editingInbound && (
                                     <div className="inbound-modal-remark-meta">
                                         <span className="text-xs text-muted">{t('comp.inbounds.remarkLocalOnlyHint')}</span>
@@ -2456,10 +2482,11 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                     <input
                                         name="inboundModalInboundsExpiryNever"
                                         className="form-input"
-                                        value={t('comp.inbounds.expiryNever')}
+                                        value="—"
                                         readOnly
                                         disabled
                                         aria-disabled="true"
+                                        aria-label={t('comp.inbounds.expiryNever')}
                                     />
                                 )}
                             </div>
@@ -4390,7 +4417,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                     </div>
 
                     <div className="modal-footer">
-                        <button type="button" className="btn btn-secondary" onClick={onClose}>{deepCopy.cancel}</button>
+                        <button type="button" className="btn btn-secondary" onClick={handleRequestClose}>{deepCopy.cancel}</button>
                         <button type="submit" className="btn btn-primary" disabled={loading}>
                             {loading ? <span className="spinner" /> : <><HiOutlineCheck /> {deepCopy.saveConfig}</>}
                         </button>

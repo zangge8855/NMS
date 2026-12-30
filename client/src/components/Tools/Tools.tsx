@@ -147,6 +147,33 @@ export interface ManagedCertificate {
     lastDispatchAt?: string | null;
 }
 
+const INSPECT_TOOL_KEYS = new Set([
+    'panelUpdateInfo',
+    'xrayMetricsState',
+    'xrayObservatory',
+    'realityWatch',
+    'openvpnStatus',
+    'serverStatus',
+    'xrayVersionGet',
+    'inboundList',
+    'clientList',
+    'inboundOnlines',
+    'tlsProfiles',
+    'routeRules',
+    'dnsServers',
+    'dnsRules',
+]);
+
+function getToolActionLabel(toolKey: string, locale: string, fallback: string): string {
+    if (toolKey === 'panelUpdateInfo') {
+        return locale === 'en-US' ? 'Check Update' : '检查更新';
+    }
+    if (INSPECT_TOOL_KEYS.has(toolKey)) {
+        return locale === 'en-US' ? 'Fetch' : '获取';
+    }
+    return fallback;
+}
+
 export default function Tools() {
     const { activeServerId, servers = [], panelApi } = useServer();
     const auth = useOptionalAuth();
@@ -1037,9 +1064,7 @@ export default function Tools() {
                                                     subtitle={(locale === 'en-US' ? '' : TOOL_DESCRIPTIONS_ZH[tool.key]) || tool.description || copy.currentTool}
                                                     meta={tool.available === false ? (
                                                         <span className="badge badge-danger">{copy.unavailable}</span>
-                                                    ) : (
-                                                        <span className="tool-card-ready-meta">{copy.executable}</span>
-                                                    )}
+                                                    ) : undefined}
                                                 />
 
                                                 {tool.key === 'echCert' && (
@@ -1072,7 +1097,7 @@ export default function Tools() {
                                                         disabled={loading[tool.key] || tool.available === false}
                                                     >
                                                         {loading[tool.key] ? <span className="spinner" /> : <HiOutlineArrowPath />}
-                                                        {copy.generate}
+                                                        {getToolActionLabel(tool.key, locale, copy.generate)}
                                                     </button>
 
                                                     {results[tool.key] && (

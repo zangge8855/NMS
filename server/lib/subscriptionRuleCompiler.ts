@@ -404,8 +404,36 @@ export function applyRuleTemplateToSingboxConfig(
 
     if (config.dns && typeof config.dns === 'object') {
         config.dns.strategy = template.enableIpv6 === false ? 'ipv4_only' : 'prefer_ipv4';
-        if (template.dnsMode === 'redir-host' && config.dns.fakeip) {
-            config.dns.fakeip.enabled = false;
+        if (template.dnsMode === 'redir-host') {
+            if (config.dns.fakeip && typeof config.dns.fakeip === 'object') {
+                config.dns.fakeip.enabled = false;
+            }
+            if (isV112 && Array.isArray(config.dns.servers)) {
+                const fakeipTags = new Set(
+                    config.dns.servers
+                        .filter((srv: any) => String(srv?.type || '').toLowerCase() === 'fakeip')
+                        .map((srv: any) => String(srv?.tag || '').trim())
+                        .filter(Boolean)
+                );
+                if (fakeipTags.size > 0) {
+                    config.dns.servers = config.dns.servers.filter(
+                        (srv: any) => String(srv?.type || '').toLowerCase() !== 'fakeip'
+                    );
+                    const fallbackDnsTag = config.dns.servers.some((srv: any) => srv?.tag === 'dns_proxy')
+                        ? 'dns_proxy'
+                        : (config.dns.final || 'dns_direct');
+                    if (Array.isArray(config.dns.rules)) {
+                        config.dns.rules = config.dns.rules.map((rule: any) => (
+                            rule && typeof rule === 'object' && fakeipTags.has(String(rule.server || '').trim())
+                                ? { ...rule, server: fallbackDnsTag }
+                                : rule
+                        ));
+                    }
+                    if (config.experimental?.cache_file && typeof config.experimental.cache_file === 'object') {
+                        config.experimental.cache_file.store_fakeip = false;
+                    }
+                }
+            }
         }
     }
 
@@ -538,9 +566,15 @@ export function applyRuleTemplateToSingboxConfig(
                 const extraRules = Array.isArray(parsed?.route?.rules) ? parsed.route.rules : null;
                 const merged = deepMergeObjects(config, parsed);
                 if (extraRules && Array.isArray(config?.route?.rules)) {
+                    const preambleCount = config.route.rules.findIndex((r: any) => r?.action !== 'sniff' && r?.protocol !== 'dns');
+                    const insertAt = preambleCount >= 0 ? preambleCount : 0;
                     merged.route = {
                         ...(merged.route || {}),
-                        rules: [...extraRules, ...config.route.rules],
+                        rules: [
+                            ...config.route.rules.slice(0, insertAt),
+                            ...extraRules,
+                            ...config.route.rules.slice(insertAt),
+                        ],
                     };
                 }
                 return merged;
@@ -603,7 +637,12 @@ export function applyRuleTemplateToSurgeConfig(
 
     if (Array.isArray(config.groups)) {
         if (regionNames.length > 0 && config.groups[0]?.startsWith('PROXY = select,')) {
-            config.groups[0] = `PROXY = select, AUTO, ${[...regionNames, ...proxyNames, 'DIRECT'].join(', ')}`;
+            const hasAutoGroup = config.groups.some((g: string) => /^AUTO\s*=/i.test(String(g || '').trim()));
+            if (template.basePreset === 'global' || !hasAutoGroup) {
+                config.groups[0] = `PROXY = select, ${[...regionNames, ...proxyNames].join(', ')}`;
+            } else {
+                config.groups[0] = `PROXY = select, AUTO, ${[...regionNames, ...proxyNames, 'DIRECT'].join(', ')}`;
+            }
         }
         config.groups = [...config.groups, ...extraGroups];
     }

@@ -1,5 +1,8 @@
-import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import ModalDirtyBadge from './ModalDirtyBadge';
+
+export { ModalDirtyBadge };
 
 const BODY_MODAL_COUNT_KEY = 'nmsModalOpenCount';
 const BODY_MODAL_OVERFLOW_KEY = 'nmsModalOverflow';
@@ -148,11 +151,34 @@ export function isolateAppRoot(): () => void {
     };
 }
 
+export interface ModalCloseContextValue {
+    isDirty: boolean;
+    requestClose: () => void;
+}
+
+const ModalCloseContext = createContext<ModalCloseContextValue | null>(null);
+
+export function useModalClose(): ModalCloseContextValue {
+    const ctx = useContext(ModalCloseContext);
+    return ctx || { isDirty: false, requestClose: () => {} };
+}
+
+function isEnglishDocument(): boolean {
+    if (typeof document === 'undefined') return false;
+    return String(document.documentElement?.lang || '').toLowerCase().startsWith('en');
+}
+
 export interface ModalShellProps {
     isOpen: boolean;
     onClose?: () => void;
-    children?: ReactNode;
+    children?: ReactNode | ((ctx: ModalCloseContextValue) => ReactNode);
     closeOnOverlayClick?: boolean;
+    isDirty?: boolean;
+    closeRef?: MutableRefObject<(() => void) | null>;
+    dirtyConfirmTitle?: string;
+    dirtyConfirmMessage?: string;
+    dirtyConfirmDiscardText?: string;
+    dirtyConfirmKeepText?: string;
     ariaLabel?: string;
     ariaLabelledBy?: string;
 }
@@ -162,6 +188,12 @@ export default function ModalShell({
     onClose,
     children,
     closeOnOverlayClick = true,
+    isDirty = false,
+    closeRef,
+    dirtyConfirmTitle,
+    dirtyConfirmMessage,
+    dirtyConfirmDiscardText,
+    dirtyConfirmKeepText,
     ariaLabel,
     ariaLabelledBy,
 }: ModalShellProps) {
@@ -172,11 +204,61 @@ export default function ModalShell({
     const focusRestoredRef = useRef(false);
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
+    const isDirtyRef = useRef(isDirty);
+    isDirtyRef.current = isDirty;
     const startSentinelRef = useRef<HTMLDivElement | null>(null);
     const endSentinelRef = useRef<HTMLDivElement | null>(null);
     const instanceIdRef = useRef(0);
     const generatedTitleId = useId();
     const [shouldRender, setShouldRender] = useState(isOpen);
+    const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+    const [dirtyNudge, setDirtyNudge] = useState(false);
+    const nudgeTimerRef = useRef<number | null>(null);
+
+    const triggerDirtyNudge = useCallback(() => {
+        setDirtyNudge(false);
+        if (nudgeTimerRef.current !== null) {
+            window.clearTimeout(nudgeTimerRef.current);
+        }
+        window.requestAnimationFrame(() => {
+            setDirtyNudge(true);
+            nudgeTimerRef.current = window.setTimeout(() => {
+                setDirtyNudge(false);
+                nudgeTimerRef.current = null;
+            }, 380);
+        });
+    }, []);
+
+    const requestClose = useCallback(() => {
+        if (isDirtyRef.current) {
+            setDiscardConfirmOpen(true);
+            return;
+        }
+        onCloseRef.current?.();
+    }, []);
+
+    useEffect(() => {
+        if (!closeRef) return undefined;
+        closeRef.current = requestClose;
+        return () => {
+            if (closeRef.current === requestClose) {
+                closeRef.current = null;
+            }
+        };
+    }, [closeRef, requestClose]);
+
+    useEffect(() => {
+        if (!isOpen) {
+            setDiscardConfirmOpen(false);
+            setDirtyNudge(false);
+        }
+    }, [isOpen]);
+
+    useEffect(() => () => {
+        if (nudgeTimerRef.current !== null) {
+            window.clearTimeout(nudgeTimerRef.current);
+        }
+    }, []);
 
     const restorePreviousFocus = () => {
         if (focusRestoredRef.current) return;
@@ -303,7 +385,7 @@ export default function ModalShell({
                 // alone instead of dismissing everything beneath it.
                 if (!isTopmostModal()) return;
                 event.preventDefault();
-                onCloseRef.current?.();
+                requestClose();
             }
         };
         const handleFocusIn = (event: FocusEvent) => {
@@ -320,50 +402,112 @@ export default function ModalShell({
             document.removeEventListener('focusin', handleFocusIn);
             document.removeEventListener('keydown', handleKeyDown);
         };
-    }, [isOpen]);
+    }, [isOpen, requestClose]);
 
     if (!shouldRender || typeof document === 'undefined') return null;
 
-    return createPortal(
-        <div
-            ref={overlayRef}
-            className="modal-overlay"
-            data-state={isOpen ? 'open' : 'closed'}
-            onTouchMove={(event) => {
-                if (event.target === event.currentTarget) {
-                    event.preventDefault();
-                }
-            }}
-            onPointerDown={(event) => {
-                overlayPressedRef.current = event.target === event.currentTarget;
-            }}
-            onClick={(event) => {
-                const shouldClose = closeOnOverlayClick
-                    && overlayInteractiveRef.current
-                    && overlayPressedRef.current
-                    && event.target === event.currentTarget;
-                overlayPressedRef.current = false;
-                if (shouldClose) {
-                    onClose?.();
-                }
-            }}
-        >
-            <div
-                ref={startSentinelRef}
-                className="modal-sentinel"
-                tabIndex={0}
-                aria-hidden="true"
-                onFocus={() => focusDialogBoundary('end')}
-            />
-            {children}
-            <div
-                ref={endSentinelRef}
-                className="modal-sentinel"
-                tabIndex={0}
-                aria-hidden="true"
-                onFocus={() => focusDialogBoundary('start')}
-            />
-        </div>,
-        document.body
+    const isEn = isEnglishDocument();
+    const resolvedDiscardTitle = dirtyConfirmTitle || (isEn ? 'Discard unsaved changes?' : '放弃未保存的更改？');
+    const resolvedDiscardMsg = dirtyConfirmMessage || (isEn
+        ? 'Your edits have not been saved yet. Closing now will discard them.'
+        : '当前表单有未保存的修改，关闭后这些修改将会丢失。');
+    const resolvedKeepText = dirtyConfirmKeepText || (isEn ? 'Keep editing' : '继续编辑');
+    const resolvedDiscardText = dirtyConfirmDiscardText || (isEn ? 'Discard changes' : '放弃更改');
+    const contextValue: ModalCloseContextValue = { isDirty, requestClose };
+    const renderedChildren = typeof children === 'function' ? children(contextValue) : children;
+
+    return (
+        <>
+            {createPortal(
+                <ModalCloseContext.Provider value={contextValue}>
+                    <div
+                        ref={overlayRef}
+                        className={`modal-overlay${dirtyNudge ? ' is-dirty-nudge' : ''}`}
+                        data-state={isOpen ? 'open' : 'closed'}
+                        data-dirty={isDirty ? 'true' : 'false'}
+                        data-dirty-nudge={dirtyNudge ? 'true' : undefined}
+                        onTouchMove={(event) => {
+                            if (event.target === event.currentTarget) {
+                                event.preventDefault();
+                            }
+                        }}
+                        onPointerDown={(event) => {
+                            overlayPressedRef.current = event.target === event.currentTarget;
+                        }}
+                        onClick={(event) => {
+                            const clickedOverlay = overlayInteractiveRef.current
+                                && overlayPressedRef.current
+                                && event.target === event.currentTarget;
+                            overlayPressedRef.current = false;
+                            if (!clickedOverlay) return;
+                            if (isDirty) {
+                                triggerDirtyNudge();
+                                return;
+                            }
+                            if (closeOnOverlayClick) {
+                                onClose?.();
+                            }
+                        }}
+                    >
+                        <div
+                            ref={startSentinelRef}
+                            className="modal-sentinel"
+                            tabIndex={0}
+                            aria-hidden="true"
+                            onFocus={() => focusDialogBoundary('end')}
+                        />
+                        {renderedChildren}
+                        <div
+                            ref={endSentinelRef}
+                            className="modal-sentinel"
+                            tabIndex={0}
+                            aria-hidden="true"
+                            onFocus={() => focusDialogBoundary('start')}
+                        />
+                    </div>
+                </ModalCloseContext.Provider>,
+                document.body
+            )}
+            {discardConfirmOpen && (
+                <ModalShell
+                    isOpen={discardConfirmOpen}
+                    onClose={() => setDiscardConfirmOpen(false)}
+                    closeOnOverlayClick={true}
+                    ariaLabel={resolvedDiscardTitle}
+                >
+                    <div
+                        className="modal confirm-modal modal-discard-confirm"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <div className="modal-header">
+                            <h3 className="modal-title">{resolvedDiscardTitle}</h3>
+                        </div>
+                        <div className="modal-body">
+                            <p className="confirm-modal-message">{resolvedDiscardMsg}</p>
+                        </div>
+                        <div className="modal-footer">
+                            <button
+                                type="button"
+                                className="btn btn-secondary"
+                                data-modal-initial-focus=""
+                                onClick={() => setDiscardConfirmOpen(false)}
+                            >
+                                {resolvedKeepText}
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-danger"
+                                onClick={() => {
+                                    setDiscardConfirmOpen(false);
+                                    onCloseRef.current?.();
+                                }}
+                            >
+                                {resolvedDiscardText}
+                            </button>
+                        </div>
+                    </div>
+                </ModalShell>
+            )}
+        </>
     );
 }

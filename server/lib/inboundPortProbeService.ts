@@ -226,6 +226,7 @@ export class InboundPortProbeService {
     running: boolean;
     inFlight: boolean;
     timer: NodeJS.Timeout | null;
+    bootTimer: NodeJS.Timeout | null;
     currentIntervalMs: number;
     itemsByKey: Map<string, InboundProbeItem>;
     circuitBreakerOpen: boolean;
@@ -237,6 +238,7 @@ export class InboundPortProbeService {
         this.running = false;
         this.inFlight = false;
         this.timer = null;
+        this.bootTimer = null;
         this.currentIntervalMs = 120 * 1000;
         this.itemsByKey = new Map();
         this.circuitBreakerOpen = false;
@@ -523,12 +525,16 @@ export class InboundPortProbeService {
 
     getStatus(): { summary: PortProbeSummary; items: InboundProbeItem[]; config: any } {
         const cfg = this._getConfig();
-        const items = Array.from(this.itemsByKey.values());
+        const items = Array.from(this.itemsByKey.values()).map((item) => (
+            cfg.failoverEnabled ? item : { ...item, excluded: false }
+        ));
         const probeable = items.filter((i) => i.probeable);
         const udpSkipped = items.filter((i) => i.skippedReason === 'udp_protocol' || i.skippedReason === 'udp_transport');
         const reachable = probeable.filter((i) => i.reachable === true);
         const failed = probeable.filter((i) => i.reachable === false);
-        const excluded = items.filter((i) => i.excluded && !this.circuitBreakerOpen);
+        const excluded = cfg.failoverEnabled
+            ? items.filter((i) => i.excluded && !this.circuitBreakerOpen)
+            : [];
 
         return {
             config: cfg,
@@ -555,13 +561,19 @@ export class InboundPortProbeService {
         this.currentIntervalMs = cfg.probeIntervalSeconds * 1000;
 
         // Run an initial warm probe shortly after boot without blocking startup
-        const bootTimer = setTimeout(() => {
+        if (this.bootTimer) {
+            clearTimeout(this.bootTimer);
+            this.bootTimer = null;
+        }
+        this.bootTimer = setTimeout(() => {
+            this.bootTimer = null;
+            if (!this.running) return;
             const latestCfg = this._getConfig();
             if (latestCfg.failoverEnabled) {
                 void this.probeAll().catch(() => {});
             }
         }, 8000);
-        if (typeof bootTimer?.unref === 'function') bootTimer.unref();
+        if (typeof this.bootTimer?.unref === 'function') this.bootTimer.unref();
 
         this.timer = startBackgroundInterval(() => {
             const latestCfg = this._getConfig();
@@ -583,6 +595,10 @@ export class InboundPortProbeService {
     }
 
     stop(): void {
+        if (this.bootTimer) {
+            clearTimeout(this.bootTimer);
+            this.bootTimer = null;
+        }
         if (this.timer) {
             clearInterval(this.timer);
             this.timer = null;

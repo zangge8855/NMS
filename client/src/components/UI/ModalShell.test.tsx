@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import ModalShell from './ModalShell';
+import ModalShell, { ModalDirtyBadge } from './ModalShell';
 
 describe('ModalShell', () => {
     it('traps focus inside the modal and restores focus when closed', async () => {
@@ -170,5 +170,81 @@ describe('ModalShell', () => {
         );
 
         expect(trigger).toHaveFocus();
+    });
+
+    it('blocks overlay click when dirty and prompts before closing on Escape or requestClose', async () => {
+        const user = userEvent.setup();
+        const onClose = vi.fn();
+        document.documentElement.lang = 'zh-CN';
+
+        render(
+            <ModalShell isOpen isDirty onClose={onClose}>
+                {({ requestClose }) => (
+                    <div className="modal">
+                        <div className="modal-header">
+                            <h3 className="modal-title">Edit Form</h3>
+                            <ModalDirtyBadge />
+                        </div>
+                        <button type="button" onClick={requestClose}>Cancel</button>
+                    </div>
+                )}
+            </ModalShell>
+        );
+
+        expect(await screen.findByText('未保存更改')).toBeInTheDocument();
+        const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
+        await waitFor(() => {
+            expect(cancelBtn).toHaveFocus();
+        });
+
+        // Backdrop click must NOT close or open discard confirm when dirty
+        const overlay = document.body.querySelector('.modal-overlay');
+        fireEvent.pointerDown(overlay!);
+        fireEvent.click(overlay!);
+        expect(onClose).not.toHaveBeenCalled();
+        expect(screen.queryByText('放弃未保存的更改？')).not.toBeInTheDocument();
+
+        // Escape opens the discard confirmation dialog
+        await user.keyboard('{Escape}');
+        expect(await screen.findByText('放弃未保存的更改？')).toBeInTheDocument();
+        expect(onClose).not.toHaveBeenCalled();
+
+        // Choosing "Keep editing" dismisses only the confirm dialog
+        await user.click(screen.getByRole('button', { name: '继续编辑' }));
+        await waitFor(() => {
+            expect(screen.queryByText('放弃未保存的更改？')).not.toBeInTheDocument();
+        });
+        expect(onClose).not.toHaveBeenCalled();
+
+        // Clicking Cancel (requestClose) prompts again; confirming Discard invokes onClose
+        await user.click(cancelBtn);
+        expect(await screen.findByText('放弃未保存的更改？')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: '放弃更改' }));
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('supports closeRef with standard JSX children when dirty', async () => {
+        const user = userEvent.setup();
+        const onClose = vi.fn();
+        const closeRef = { current: null as (() => void) | null };
+        document.documentElement.lang = 'en-US';
+
+        render(
+            <ModalShell isOpen isDirty onClose={onClose} closeRef={closeRef}>
+                <div className="modal">
+                    <div className="modal-header">
+                        <h3 className="modal-title">Edit Item</h3>
+                        <ModalDirtyBadge show />
+                    </div>
+                    <button type="button" onClick={() => closeRef.current?.()}>Close</button>
+                </div>
+            </ModalShell>
+        );
+
+        expect(await screen.findByText('Unsaved changes')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Close' }));
+        expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+        expect(onClose).toHaveBeenCalledTimes(1);
     });
 });

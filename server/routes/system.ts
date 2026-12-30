@@ -867,6 +867,14 @@ router.put('/settings', adminOnly, (req, res) => {
         telegramAlertService.reloadSettings({
             deferMissedRun: true,
         });
+        if (Object.prototype.hasOwnProperty.call(payload, 'automation')) {
+            if (userLifecycleService.running) {
+                userLifecycleService.restart();
+            }
+            if (inboundPortProbeService.running) {
+                inboundPortProbeService.restart();
+            }
+        }
         appendSecurityAudit('system_settings_updated', req, {
             updatedSections: Object.keys(payload || {}),
         });

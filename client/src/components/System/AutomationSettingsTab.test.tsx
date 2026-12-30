@@ -139,6 +139,7 @@ describe('AutomationSettingsTab', () => {
         expect(await screen.findByText(/当前处于安全冷启动/)).toBeInTheDocument();
         expect(screen.getByText('HK-1')).toBeInTheDocument();
         expect(screen.getByText('alice@example.com')).toBeInTheDocument();
+        expect(screen.getByText('1/24')).toBeInTheDocument();
 
         const previewBtn = screen.getByRole('button', { name: /生成本次影响预览/ });
         await user.click(previewBtn);

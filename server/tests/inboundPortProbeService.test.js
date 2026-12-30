@@ -44,7 +44,7 @@ function createProbeFixture(overrides = {}) {
         },
     });
 
-    return { service, notifications, probeResults };
+    return { service, notifications, probeResults, automationCfg };
 }
 
 test('isUdpOrNonTcpInbound skips UDP protocols, kcp transport, and disabled inbounds', () => {
@@ -124,5 +124,27 @@ test('resolveInboundProbeTarget prefers streamSettings.externalProxy dest and po
 
     assert.deepEqual(resolveInboundProbeTarget(server, inboundWithExternal), { host: 'relay.example.net', port: 443 });
     assert.deepEqual(resolveInboundProbeTarget(server, inboundPlain), { host: 'origin.example.com', port: 8443 });
+});
+
+test('inboundPortProbeService getStatus reports zero excluded inbounds when failover is disabled and stop clears bootTimer', async () => {
+    const { service, probeResults, automationCfg } = createProbeFixture({
+        automationCfg: { failoverFailureThreshold: 1 },
+    });
+    probeResults.set('hk.example.com:443', { ok: false, latencyMs: -1, error: 'ECONNREFUSED' });
+    probeResults.set('hk.example.com:8443', { ok: true, latencyMs: 18 });
+    probeResults.set('jp.example.com:443', { ok: true, latencyMs: 25 });
+
+    await service.probeAll({ force: true });
+    assert.equal(service.getStatus().summary.excludedInbounds, 1);
+
+    automationCfg.failoverEnabled = false;
+    assert.equal(service.getStatus().summary.excludedInbounds, 0);
+    assert.equal(service.getStatus().items.every((item) => item.excluded === false), true);
+
+    service.start();
+    assert.notEqual(service.bootTimer, null);
+    service.stop();
+    assert.equal(service.bootTimer, null);
+    assert.equal(service.timer, null);
 });
 
