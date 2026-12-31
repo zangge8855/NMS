@@ -105,4 +105,56 @@ describe('search bot protection middleware', () => {
         assert.equal(res.headers.get('X-Robots-Tag'), getRobotsHeaderValue());
         assert.equal(res.body, '');
     });
+
+    it('sets static minimal CSP on /robots.txt and 403, and only intercepts GET/HEAD for /robots.txt', () => {
+        const middleware = createSearchBotProtectionMiddleware();
+
+        const robotsRes = createMockResponse();
+        middleware({ method: 'GET', path: '/robots.txt', headers: { 'user-agent': 'Mozilla/5.0' } }, robotsRes, () => {
+            throw new Error('next should not be called');
+        });
+        assert.equal(robotsRes.headers.get('Content-Security-Policy'), "default-src 'none'; frame-ancestors 'none'");
+
+        const botRes = createMockResponse();
+        middleware({ method: 'GET', path: '/login', headers: { 'user-agent': 'Googlebot/2.1' } }, botRes, () => {
+            throw new Error('next should not be called');
+        });
+        assert.equal(botRes.statusCode, 403);
+        assert.equal(botRes.headers.get('Content-Security-Policy'), "default-src 'none'; frame-ancestors 'none'");
+
+        const postRes = createMockResponse();
+        let postNextCalled = false;
+        middleware({ method: 'POST', path: '/robots.txt', headers: { 'user-agent': 'Mozilla/5.0' } }, postRes, () => {
+            postNextCalled = true;
+        });
+        assert.equal(postNextCalled, true);
+    });
+
+    it('lets public camouflage requests serve allow-all robots.txt and pass crawlers without X-Robots-Tag', () => {
+        const middleware = createSearchBotProtectionMiddleware({
+            isPublicCamouflageRequest: (req) => !String(req.path || '').startsWith('/portal'),
+        });
+
+        const robotsRes = createMockResponse();
+        middleware({ method: 'GET', path: '/robots.txt', headers: { 'user-agent': 'Googlebot/2.1' } }, robotsRes, () => {
+            throw new Error('next should not be called');
+        });
+        assert.equal(robotsRes.statusCode, 200);
+        assert.equal(robotsRes.body, 'User-agent: *\nAllow: /\n');
+        assert.equal(robotsRes.headers.get('X-Robots-Tag'), undefined);
+
+        const camoRes = createMockResponse();
+        let camoNextCalled = false;
+        middleware({ method: 'GET', path: '/', headers: { 'user-agent': 'Googlebot/2.1' } }, camoRes, () => {
+            camoNextCalled = true;
+        });
+        assert.equal(camoNextCalled, true);
+        assert.equal(camoRes.headers.get('X-Robots-Tag'), undefined);
+
+        const portalRes = createMockResponse();
+        middleware({ method: 'GET', path: '/portal/login', headers: { 'user-agent': 'Googlebot/2.1' } }, portalRes, () => {
+            throw new Error('portal route should still block crawler');
+        });
+        assert.equal(portalRes.statusCode, 403);
+    });
 });

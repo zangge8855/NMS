@@ -1523,8 +1523,8 @@ export default function Inbounds() {
                             <div className="inbounds-client-mobile-metric">
                                 <span className="inbounds-client-mobile-label">{deepCopy.traffic}</span>
                                 <span className="inbounds-client-traffic-stack">
-                                    <span className="text-success">↑{formatBytes(safeNumber(cl.up))}</span>
-                                    <span className="text-info">↓{formatBytes(safeNumber(cl.down))}</span>
+                                    <span>↑{formatBytes(safeNumber(cl.up))}</span>
+                                    <span>↓{formatBytes(safeNumber(cl.down))}</span>
                                 </span>
                             </div>
                         </div>
@@ -2107,8 +2107,8 @@ export default function Inbounds() {
                                                             {t('pages.inbounds.cols.users')}: <span className="cell-mono">{clients.length}</span>
                                                         </span>
                                                         <span className="inbounds-condensed-traffic" title={t('pages.inbounds.cols.traffic')}>
-                                                            <span className="text-success">↑{formatBytes(ib.trafficUp)}</span>
-                                                            <span className="text-info">↓{formatBytes(ib.trafficDown)}</span>
+                                                            <span>↑{formatBytes(ib.trafficUp)}</span>
+                                                            <span>↓{formatBytes(ib.trafficDown)}</span>
                                                         </span>
                                                     </div> : null}
                                                 </td>
@@ -2121,8 +2121,8 @@ export default function Inbounds() {
                                                 </td>
                                                 <td data-label={t('pages.inbounds.cols.traffic')} className="table-cell-right text-sm inbounds-traffic-cell">
                                                     <div className="inbounds-traffic-stack">
-                                                        <span className="text-success">↑{formatBytes(ib.trafficUp)}</span>
-                                                        <span className="text-info">↓{formatBytes(ib.trafficDown)}</span>
+                                                        <span>↑{formatBytes(ib.trafficUp)}</span>
+                                                        <span>↓{formatBytes(ib.trafficDown)}</span>
                                                     </div>
                                                 </td>
                                                 <td data-label={t('pages.inbounds.cols.status')} className="table-cell-center inbounds-status-cell-wrap">
@@ -2372,8 +2372,8 @@ export default function Inbounds() {
                                                                             <td data-label={deepCopy.ipLimit} className="table-cell-right cell-mono-right inbounds-clients-col-ip">{Number(cl.limitIp || 0) > 0 ? cl.limitIp : '∞'}</td>
                                                                             <td data-label={deepCopy.traffic} className="table-cell-right inbounds-clients-col-traffic">
                                                                                 <div className="inbounds-client-traffic-stack">
-                                                                                    <span className="text-success">↑{formatBytes(safeNumber(cl.up))}</span>
-                                                                                    <span className="text-info">↓{formatBytes(safeNumber(cl.down))}</span>
+                                                                                    <span>↑{formatBytes(safeNumber(cl.up))}</span>
+                                                                                    <span>↓{formatBytes(safeNumber(cl.down))}</span>
                                                                                 </div>
                                                                             </td>
                                                                             <td data-label={deepCopy.expiry} className="table-cell-center cell-mono inbounds-clients-col-expiry">{cl.expiryTime ? new Date(cl.expiryTime).toLocaleDateString() : t('comp.common.permanent')}</td>

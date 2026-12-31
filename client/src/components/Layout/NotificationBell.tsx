@@ -418,6 +418,7 @@ function NotificationBellContent({ navigate }: { navigate: NavigateFunction | nu
                             const metaRows = buildNotificationMetaRows(n, copy, serverNames, locale);
                             const jumpActions = buildNotificationJumpActions(n, opsCopy);
                             const isUnread = unreadIds.length > 0;
+                            const isInteractive = !isAuditor && isUnread;
                             return (
                                 <div
                                     key={n.id}
@@ -425,25 +426,25 @@ function NotificationBellContent({ navigate }: { navigate: NavigateFunction | nu
                                     data-severity={severityTone(n.severity)}
                                 >
                                     <div
-                                        className="notification-item-main"
-                                        onClick={() => activateNotification(unreadIds)}
-                                        onKeyDown={(event) => {
+                                        className={`notification-item-main${isInteractive ? '' : ' is-static'}`}
+                                        onClick={isInteractive ? () => activateNotification(unreadIds) : undefined}
+                                        onKeyDown={isInteractive ? (event) => {
                                             if (event.key === 'Enter') {
                                                 event.preventDefault();
                                                 activateNotification(unreadIds);
                                             } else if (event.key === ' ') {
                                                 event.preventDefault();
                                             }
-                                        }}
-                                        onKeyUp={(event) => {
+                                        } : undefined}
+                                        onKeyUp={isInteractive ? (event) => {
                                             if (event.key === ' ') {
                                                 event.preventDefault();
                                                 activateNotification(unreadIds);
                                             }
-                                        }}
-                                        role="button"
-                                        tabIndex={0}
-                                        aria-label={`${copy.openItem || copy.title}: ${localized.title}`}
+                                        } : undefined}
+                                        role={isInteractive ? 'button' : undefined}
+                                        tabIndex={isInteractive ? 0 : undefined}
+                                        aria-label={isInteractive ? `${copy.openItem || copy.title}: ${localized.title}` : undefined}
                                     >
                                         <div className="notification-item-head">
                                             <span className={`notification-item-title${isUnread ? ' is-unread' : ''}`}>

@@ -380,7 +380,6 @@ class LifecycleStateStore {
 
     importState(snapshot: any): void {
         this.state = this._normalizeState(snapshot || {});
-        this._save();
     }
 
     resetForTests(): void {

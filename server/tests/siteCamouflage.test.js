@@ -267,4 +267,28 @@ describe('camouflage middleware', () => {
         middleware({ method: 'GET', path: '/portal/settings', headers: {} }, createResponseRecorder().res, () => { nextCalled = true; });
         assert.equal(nextCalled, true);
     });
+
+    it('routes NFD-normalized ASCII section slugs like /section/cafes and omits X-Robots-Tag', () => {
+        const middleware = createCamouflageNotFoundMiddleware({
+            getSiteConfig: () => ({
+                accessPath: '/portal',
+                camouflageEnabled: true,
+                camouflageTemplate: 'nginx',
+                camouflageTitle: 'City Field Notes',
+            }),
+        });
+        const rec = createResponseRecorder();
+        rec.headers.set('X-Robots-Tag', 'noindex, nofollow');
+        middleware({
+            method: 'GET',
+            path: '/section/cafes',
+            headers: { 'accept-language': 'en-US,en;q=0.9', host: 'example.com' },
+        }, rec.res, () => {
+            throw new Error('expected camouflage middleware to handle /section/cafes');
+        });
+        assert.deepEqual(rec.calls[0], ['status', 200]);
+        assert.equal(rec.headers.has('X-Robots-Tag'), false);
+        assert.match(rec.calls[2][1], /\b1 post\b/);
+        assert.doesNotMatch(rec.calls[2][1], /\b1 posts\b/);
+    });
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     HiOutlineArrowPath,
     HiOutlineBolt,
@@ -12,7 +12,12 @@ import toast from 'react-hot-toast';
 import api from '../../api/client';
 import { useI18n } from '../../contexts/LanguageContext';
 import { useConfirm } from '../../contexts/ConfirmContext';
+import EmptyState from '../UI/EmptyState';
 import { formatBytes, formatDateTime, getErrorMessage } from '../../utils/format';
+
+export interface AutomationSettingsTabProps {
+    onDirtyChange?: (dirty: boolean) => void;
+}
 
 interface AutomationSettingsForm {
     lifecycleEnabled: boolean;
@@ -67,9 +72,29 @@ function clampNumber(value: unknown, fallback: number, min: number, max: number,
     return integer ? Math.round(bounded) : Number(bounded.toFixed(2));
 }
 
-export default function AutomationSettingsTab() {
+interface AutomationNumericDraft {
+    lifecycleIntervalMinutes: string;
+    failoverProbeIntervalSeconds: string;
+    failoverProbeTimeoutMs: string;
+    failoverFailureThreshold: string;
+    failoverCircuitBreakerRatio: string;
+}
+
+function toNumericDraft(form: AutomationSettingsForm): AutomationNumericDraft {
+    return {
+        lifecycleIntervalMinutes: String(form.lifecycleIntervalMinutes),
+        failoverProbeIntervalSeconds: String(form.failoverProbeIntervalSeconds),
+        failoverProbeTimeoutMs: String(form.failoverProbeTimeoutMs),
+        failoverFailureThreshold: String(form.failoverFailureThreshold),
+        failoverCircuitBreakerRatio: String(form.failoverCircuitBreakerRatio),
+    };
+}
+
+export default function AutomationSettingsTab({ onDirtyChange }: AutomationSettingsTabProps = {}) {
     const { locale } = useI18n();
     const isEn = locale === 'en-US';
+    const localeRef = useRef(locale);
+    localeRef.current = locale;
     const confirmAction = useConfirm();
 
     const [loading, setLoading] = useState(true);
@@ -78,10 +103,30 @@ export default function AutomationSettingsTab() {
     const [running, setRunning] = useState(false);
     const [replaying, setReplaying] = useState(false);
     const [form, setForm] = useState<AutomationSettingsForm>(DEFAULT_FORM);
+    const [numDraft, setNumDraft] = useState<AutomationNumericDraft>(() => toNumericDraft(DEFAULT_FORM));
     const [savedFormJson, setSavedFormJson] = useState<string>('');
     const [status, setStatus] = useState<any>(null);
     const [previewData, setPreviewData] = useState<any>(null);
-    const isDirty = savedFormJson !== '' && JSON.stringify(form) !== savedFormJson;
+
+    const buildNormalizedForm = useCallback((baseForm: AutomationSettingsForm, nums: AutomationNumericDraft): AutomationSettingsForm => ({
+        ...baseForm,
+        lifecycleIntervalMinutes: clampNumber(nums.lifecycleIntervalMinutes, 15, 1, 1440),
+        failoverProbeIntervalSeconds: clampNumber(nums.failoverProbeIntervalSeconds, 120, 15, 3600),
+        failoverProbeTimeoutMs: clampNumber(nums.failoverProbeTimeoutMs, 3000, 500, 15000),
+        failoverFailureThreshold: clampNumber(nums.failoverFailureThreshold, 2, 1, 10),
+        failoverCircuitBreakerRatio: clampNumber(nums.failoverCircuitBreakerRatio, 0.7, 0.3, 1, false),
+    }), []);
+
+    const currentSnapshot = JSON.stringify({ ...form, ...numDraft });
+    const isDirty = savedFormJson !== '' && currentSnapshot !== savedFormJson;
+
+    useEffect(() => {
+        onDirtyChange?.(isDirty);
+    }, [isDirty, onDirtyChange]);
+
+    useEffect(() => () => {
+        onDirtyChange?.(false);
+    }, [onDirtyChange]);
 
     const loadStatus = useCallback(async () => {
         setLoading(true);
@@ -91,40 +136,57 @@ export default function AutomationSettingsTab() {
                 api.get('/system/automation/status'),
             ]);
             const automation = settingsRes.data?.obj?.automation;
-            if (automation && typeof automation === 'object') {
-                const hydrated = {
-                    ...DEFAULT_FORM,
-                    ...automation,
-                };
-                setForm(hydrated);
-                setSavedFormJson(JSON.stringify(hydrated));
-            } else {
-                setSavedFormJson(JSON.stringify(DEFAULT_FORM));
-            }
+            const hydrated: AutomationSettingsForm = (automation && typeof automation === 'object')
+                ? { ...DEFAULT_FORM, ...automation }
+                : DEFAULT_FORM;
+            const nextNums = toNumericDraft(hydrated);
+            setForm(hydrated);
+            setNumDraft(nextNums);
+            setSavedFormJson(JSON.stringify({ ...hydrated, ...nextNums }));
             setStatus(statusRes.data?.obj || null);
         } catch (err) {
-            toast.error(getErrorMessage(err, isEn ? 'Failed to load automation status' : '加载自动化状态失败', locale));
+            const activeLocale = localeRef.current;
+            toast.error(getErrorMessage(err, activeLocale === 'en-US' ? 'Failed to load automation status' : '加载自动化状态失败', activeLocale));
         } finally {
             setLoading(false);
         }
-    }, [isEn, locale]);
+    }, []);
+
+    const refreshStatusOnly = useCallback(async () => {
+        try {
+            const statusRes = await api.get('/system/automation/status');
+            setStatus(statusRes.data?.obj || null);
+        } catch {
+            // Best-effort status refresh without clobbering form edits
+        }
+    }, []);
+
+    const handleRefreshClick = async () => {
+        if (isDirty) {
+            const ok = await confirmAction({
+                title: isEn ? 'Discard unsaved changes?' : '放弃未保存的更改？',
+                message: isEn
+                    ? 'Refreshing will discard your unsaved automation settings.'
+                    : '刷新将丢弃当前未保存的自动化策略修改。',
+                confirmText: isEn ? 'Discard & Refresh' : '放弃并刷新',
+                cancelText: isEn ? 'Keep editing' : '继续编辑',
+                tone: 'danger',
+            });
+            if (!ok) return;
+        }
+        await loadStatus();
+    };
 
     useEffect(() => {
-        loadStatus();
+        void loadStatus();
     }, [loadStatus]);
 
     const handleSave = async () => {
         setSaving(true);
         try {
+            const normalized = buildNormalizedForm(form, numDraft);
             await api.put('/system/settings', {
-                automation: {
-                    ...form,
-                    lifecycleIntervalMinutes: clampNumber(form.lifecycleIntervalMinutes, 15, 1, 1440),
-                    failoverProbeIntervalSeconds: clampNumber(form.failoverProbeIntervalSeconds, 120, 15, 3600),
-                    failoverProbeTimeoutMs: clampNumber(form.failoverProbeTimeoutMs, 3000, 500, 15000),
-                    failoverFailureThreshold: clampNumber(form.failoverFailureThreshold, 2, 1, 10),
-                    failoverCircuitBreakerRatio: clampNumber(form.failoverCircuitBreakerRatio, 0.7, 0.3, 1, false),
-                },
+                automation: normalized,
             });
             toast.success(isEn ? 'Automation policy saved' : '自动化与容灾策略已保存');
             await loadStatus();
@@ -170,7 +232,7 @@ export default function AutomationSettingsTab() {
                 replayPendingOnly,
             });
             toast.success(res.data?.msg || (isEn ? 'Lifecycle execution finished' : '生命周期自动化执行完成'));
-            await loadStatus();
+            await refreshStatusOnly();
             if (!replayPendingOnly) {
                 const refreshed = await api.post('/system/automation/lifecycle/preview').catch(() => null);
                 if (refreshed?.data?.obj) setPreviewData(refreshed.data.obj);
@@ -187,7 +249,7 @@ export default function AutomationSettingsTab() {
         try {
             await api.post(`/system/automation/pending/${encodeURIComponent(actionId)}/dismiss`);
             toast.success(isEn ? 'Pending action dismissed' : '已忽略该待补偿任务');
-            await loadStatus();
+            await refreshStatusOnly();
         } catch (err) {
             toast.error(getErrorMessage(err, isEn ? 'Failed to dismiss pending action' : '忽略待补偿任务失败', locale));
         }
@@ -227,7 +289,7 @@ export default function AutomationSettingsTab() {
                     </span>
                     <span className="auto-kpi-sub">
                         {lastRun?.runAt
-                            ? `${isEn ? 'Last check:' : '上次巡检：'} ${formatDateTime(lastRun.runAt, locale)}`
+                            ? `${isEn ? 'Last check: ' : '上次巡检：'}${formatDateTime(lastRun.runAt, locale)}`
                             : (isEn ? 'Waiting for first check' : '等待首次巡检')}
                     </span>
                 </div>
@@ -297,7 +359,7 @@ export default function AutomationSettingsTab() {
                         </p>
                     </div>
                     <div className="auto-actions-row">
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={loadStatus} disabled={loading}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleRefreshClick()} disabled={loading}>
                             <HiOutlineArrowPath /> {isEn ? 'Refresh' : '刷新'}
                         </button>
                         <button type="button" className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || loading}>
@@ -392,8 +454,8 @@ export default function AutomationSettingsTab() {
                                 min={1}
                                 max={1440}
                                 className="form-input"
-                                value={form.lifecycleIntervalMinutes}
-                                onChange={(e) => setForm({ ...form, lifecycleIntervalMinutes: Number(e.target.value) })}
+                                value={numDraft.lifecycleIntervalMinutes}
+                                onChange={(e) => setNumDraft({ ...numDraft, lifecycleIntervalMinutes: e.target.value })}
                             />
                         </div>
                         <div className="form-group mb-0">
@@ -453,8 +515,8 @@ export default function AutomationSettingsTab() {
                                     min={15}
                                     max={3600}
                                     className="form-input"
-                                    value={form.failoverProbeIntervalSeconds}
-                                    onChange={(e) => setForm({ ...form, failoverProbeIntervalSeconds: Number(e.target.value) })}
+                                    value={numDraft.failoverProbeIntervalSeconds}
+                                    onChange={(e) => setNumDraft({ ...numDraft, failoverProbeIntervalSeconds: e.target.value })}
                                 />
                             </div>
                             <div className="form-group mb-0">
@@ -467,8 +529,8 @@ export default function AutomationSettingsTab() {
                                     min={1}
                                     max={10}
                                     className="form-input"
-                                    value={form.failoverFailureThreshold}
-                                    onChange={(e) => setForm({ ...form, failoverFailureThreshold: Number(e.target.value) })}
+                                    value={numDraft.failoverFailureThreshold}
+                                    onChange={(e) => setNumDraft({ ...numDraft, failoverFailureThreshold: e.target.value })}
                                 />
                             </div>
                             <div className="form-group mb-0">
@@ -482,8 +544,8 @@ export default function AutomationSettingsTab() {
                                     max={15000}
                                     step={500}
                                     className="form-input"
-                                    value={form.failoverProbeTimeoutMs}
-                                    onChange={(e) => setForm({ ...form, failoverProbeTimeoutMs: Number(e.target.value) })}
+                                    value={numDraft.failoverProbeTimeoutMs}
+                                    onChange={(e) => setNumDraft({ ...numDraft, failoverProbeTimeoutMs: e.target.value })}
                                 />
                             </div>
                             <div className="form-group mb-0">
@@ -497,8 +559,8 @@ export default function AutomationSettingsTab() {
                                     max={1}
                                     step={0.05}
                                     className="form-input"
-                                    value={form.failoverCircuitBreakerRatio}
-                                    onChange={(e) => setForm({ ...form, failoverCircuitBreakerRatio: Number(e.target.value) })}
+                                    value={numDraft.failoverCircuitBreakerRatio}
+                                    onChange={(e) => setNumDraft({ ...numDraft, failoverCircuitBreakerRatio: e.target.value })}
                                 />
                             </div>
                         </div>
@@ -528,11 +590,14 @@ export default function AutomationSettingsTab() {
                 </div>
                 <div className="card-body">
                     {!previewData ? (
-                        <p className="text-sm text-muted">
-                            {isEn
-                                ? 'Click "Generate Dry-Run Preview" to evaluate all managed users without writing to any panel.'
-                                : '点击上方「生成本次影响预览」即可无副作用评估当前所有受管用户的配额重置、到期/超额停用与恢复计划。'}
-                        </p>
+                        <EmptyState
+                            size="compact"
+                            hideIcon
+                            title={isEn ? 'No dry-run preview generated yet' : '尚未生成干跑影响预览'}
+                            subtitle={isEn
+                                ? 'Generate a dry-run preview to evaluate all managed users without writing to any panel.'
+                                : '点击「生成本次影响预览」即可无副作用评估当前所有受管用户的配额重置、到期/超额停用与恢复计划。'}
+                        />
                     ) : (
                         <div className="auto-panel-stack">
                             <div className="auto-actions-row text-xs text-muted">
@@ -609,9 +674,14 @@ export default function AutomationSettingsTab() {
                 </div>
                 <div className="card-body">
                     {pendingActions.length === 0 ? (
-                        <p className="text-sm text-muted">
-                            {isEn ? 'No pending offline node actions.' : '当前无待补偿的离线节点任务。'}
-                        </p>
+                        <EmptyState
+                            size="compact"
+                            hideIcon
+                            title={isEn ? 'No pending offline node actions' : '当前无待补偿的离线节点任务'}
+                            subtitle={isEn
+                                ? 'All scheduled actions have been applied across reachable nodes.'
+                                : '所有已调度的生命周期动作均已在在线节点执行完毕。'}
+                        />
                     ) : (
                         <div
                             className="auto-table-wrap"

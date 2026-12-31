@@ -889,6 +889,35 @@ export default function UserDetail() {
     });
     const [quotaSaving, setQuotaSaving] = useState(false);
     const [deletingBindingId, setDeletingBindingId] = useState('');
+    const [ruleTemplateNameById, setRuleTemplateNameById] = useState<Record<string, string>>({});
+
+    const activeRuleTemplateId = String(
+        (detail?.effectivePolicy || detail?.policy)?.subscriptionRuleTemplateId || ''
+    ).trim();
+
+    useEffect(() => {
+        if (!activeRuleTemplateId || activeRuleTemplateId === 'smart-routing' || activeRuleTemplateId === 'global' || activeRuleTemplateId === 'direct-nodes') {
+            return;
+        }
+        if (ruleTemplateNameById[activeRuleTemplateId]) return;
+        let cancelled = false;
+        api.get('/subscriptions/rule-templates')
+            .then((res) => {
+                if (cancelled) return;
+                const items = Array.isArray(res.data?.obj?.items) ? res.data.obj.items : [];
+                const nextMap: Record<string, string> = {};
+                items.forEach((item: any) => {
+                    const id = String(item?.id || '').trim();
+                    const name = String(item?.name || '').trim();
+                    if (id && name) nextMap[id] = name;
+                });
+                if (Object.keys(nextMap).length > 0) {
+                    setRuleTemplateNameById((prev) => ({ ...prev, ...nextMap }));
+                }
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [activeRuleTemplateId, ruleTemplateNameById]);
 
     const serverById = useMemo(
         () => new Map(servers.map((srv: any) => [String(srv?.id || '').trim(), srv])),
@@ -1248,7 +1277,7 @@ export default function UserDetail() {
 
     const openCloneModal = async (sourceClient: any = null) => {
         const defaultServerId = String(sourceClient?.serverId || clientData[0]?.serverId || servers[0]?.id || '').trim();
-        const defaultLabel = locale === 'en-US' ? 'Clean IP' : '纯净IP';
+        const defaultLabel = locale === 'en-US' ? 'Clean IP' : '纯净 IP';
         const initialTrafficGb = sourceClient?.totalGB
             ? bytesToGigabytesInput(sourceClient.totalGB)
             : bytesToGigabytesInput(detail?.effectivePolicy?.trafficLimitBytes || detail?.policy?.trafficLimitBytes || 0);
@@ -2268,7 +2297,7 @@ export default function UserDetail() {
                                                 {templateId && (
                                                     <span>
                                                         {locale === 'en-US' ? 'Rule Template: ' : '订阅规则模板：'}
-                                                        <strong>{builtinTemplateLabels[templateId] || templateId}</strong>
+                                                        <strong>{builtinTemplateLabels[templateId] || ruleTemplateNameById[templateId] || templateId}</strong>
                                                     </span>
                                                 )}
                                                 {detail?.lifecycleState?.lastResetPeriodKey && (
@@ -2718,11 +2747,11 @@ export default function UserDetail() {
                                         <label htmlFor="user-detail-users-expiry-days-delta" className="form-label mb-0">{t('comp.users.expiryDaysDelta')}</label>
                                         <div className="flex items-center gap-1 flex-wrap">
                                             {[
-                                                { label: locale === 'en-US' ? '+7d' : '+7天', days: '7' },
-                                                { label: locale === 'en-US' ? '+30d' : '+30天', days: '30' },
-                                                { label: locale === 'en-US' ? '+90d' : '+90天', days: '90' },
-                                                { label: locale === 'en-US' ? '+180d' : '+180天', days: '180' },
-                                                { label: locale === 'en-US' ? '+365d' : '+365天', days: '365' },
+                                                { label: locale === 'en-US' ? '+7d' : '+7 天', days: '7' },
+                                                { label: locale === 'en-US' ? '+30d' : '+30 天', days: '30' },
+                                                { label: locale === 'en-US' ? '+90d' : '+90 天', days: '90' },
+                                                { label: locale === 'en-US' ? '+180d' : '+180 天', days: '180' },
+                                                { label: locale === 'en-US' ? '+365d' : '+365 天', days: '365' },
                                             ].map((preset) => (
                                                 <button
                                                     key={preset.days}
@@ -2916,7 +2945,7 @@ export default function UserDetail() {
                                                 maxLength={48}
                                                 value={cloneForm.nodeLabel}
                                                 onChange={(e) => setCloneForm((prev) => ({ ...prev, nodeLabel: e.target.value }))}
-                                                placeholder={locale === 'en-US' ? 'Clean IP' : '纯净IP'}
+                                                placeholder={locale === 'en-US' ? 'Clean IP' : '纯净 IP'}
                                             />
                                         </div>
                                         <div className="form-group">
@@ -2940,7 +2969,7 @@ export default function UserDetail() {
                                             .find((ib: any) => String(ib.id) === String(cloneForm.inboundId));
                                         if (!selectedInbound) return null;
                                         const baseName = String(selectedInbound.remark || selectedInbound.protocol || 'NODE').trim();
-                                        const suffix = cloneForm.nodeLabel.trim() || (locale === 'en-US' ? 'Clean IP' : '纯净IP');
+                                        const suffix = cloneForm.nodeLabel.trim() || (locale === 'en-US' ? 'Clean IP' : '纯净 IP');
                                         const flag = selectedServer?.countryCode ? countryCodeToFlag(selectedServer.countryCode) : '';
                                         const previewName = `${flag ? `${flag} ` : ''}${baseName} - ${suffix}`;
                                         return (

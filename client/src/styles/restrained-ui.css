@@ -329,9 +329,9 @@ textarea {
 .sidebar .nav-item.active,
 [data-theme="light"] .sidebar .nav-item.active {
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--accent-primary) 8%, var(--surface-panel));
-  border-color: color-mix(in srgb, var(--accent-primary) 18%, var(--border-color));
-  box-shadow: inset 3px 0 0 var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 9%, var(--surface-panel));
+  border-color: color-mix(in srgb, var(--accent-primary) 26%, var(--border-color));
+  box-shadow: none;
 }
 
 .nav-item .active-glow {
@@ -1571,7 +1571,8 @@ select {
 
   .inbounds-page .inbounds-table tr.inbounds-row-selected {
     border-color: var(--accent-primary-border) !important;
-    box-shadow: inset 3px 0 0 var(--accent-primary), var(--shadow-sm) !important;
+    background: color-mix(in srgb, var(--accent-primary) 5%, var(--surface-panel)) !important;
+    box-shadow: var(--shadow-sm) !important;
   }
 
   .inbounds-page .inbounds-table tr:not(.inbounds-row) {

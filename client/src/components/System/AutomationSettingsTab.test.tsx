@@ -170,4 +170,17 @@ describe('AutomationSettingsTab', () => {
             );
         });
     });
+
+    it('notifies onDirtyChange and preserves empty string draft while editing numeric fields', async () => {
+        const user = userEvent.setup();
+        const onDirtyChange = vi.fn();
+
+        renderWithRouter(<AutomationSettingsTab onDirtyChange={onDirtyChange} />);
+        const intervalInput = await screen.findByLabelText(/巡检间隔/);
+        await user.clear(intervalInput);
+        expect(intervalInput).toHaveValue(null);
+        await user.type(intervalInput, '15');
+        expect(intervalInput).toHaveValue(15);
+        expect(onDirtyChange).toHaveBeenCalledWith(true);
+    });
 });

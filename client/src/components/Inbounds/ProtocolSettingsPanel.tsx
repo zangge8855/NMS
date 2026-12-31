@@ -908,7 +908,7 @@ export default function ProtocolSettingsPanel({
     if (protocol === 'mtproto') {
         const domain = String(settings?.fakeTlsDomain || DEFAULT_MTPROTO_FAKE_TLS_DOMAIN);
         const secret = String(client?.secret || '');
-        const host = (!listen || listen === '0.0.0.0' || listen === '::') ? L('节点IP', 'NODE_IP') : listen.replace(/^\[(.*)\]$/, '$1');
+        const host = (!listen || listen === '0.0.0.0' || listen === '::') ? L('节点 IP', 'NODE_IP') : listen.replace(/^\[(.*)\]$/, '$1');
         const link = secret ? `tg://proxy?server=${host}&port=${port || 'PORT'}&secret=${secret}` : '';
         return (
             <Section title={L('MTProto（Telegram 代理）设置', 'MTProto (Telegram proxy) settings')}>

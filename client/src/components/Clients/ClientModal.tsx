@@ -442,6 +442,7 @@ export default function ClientModal({
     }, [isOpen]);
 
     const generateUUID = async () => {
+        setIsDirty(true);
         if (serverId) {
             try {
                 const res = await api.get(`/panel/${serverId}/panel/api/server/getNewUUID`);
@@ -1160,6 +1161,7 @@ export default function ClientModal({
                                         onClick={() => {
                                             const nextPassword = generatePasswordForSources(activeCredentialSources, inboundProtocol);
                                             lastAutoPasswordRef.current = nextPassword;
+                                            setIsDirty(true);
                                             setPassword(nextPassword);
                                         }}
                                         title={t('comp.clients.genPasswordTitle')}
@@ -1190,6 +1192,7 @@ export default function ClientModal({
                                     type="button"
                                     className="btn btn-secondary btn-xs whitespace-nowrap"
                                     onClick={() => {
+                                        setIsDirty(true);
                                         setSubId(generateHexToken(8));
                                         toast.success(t('comp.clients.subIdRegenerated'));
                                     }}

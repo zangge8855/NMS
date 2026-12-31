@@ -7,7 +7,7 @@ import {
 import { generateHexToken, generateUuidLocal } from './crypto';
 import { AUDIT_EVENT_LABELS, getAuditEventLabel } from './auditEventLabels';
 import { buildClientConflictReport, getConflictTypeLabels } from './clientConflict';
-import { copyToClipboard } from './format';
+import { copyToClipboard, formatBytes } from './format';
 
 describe('managedUsersCache', () => {
     beforeEach(() => {
@@ -137,5 +137,14 @@ describe('copyToClipboard', () => {
 
         expect(ok).toBe(false);
         expect(afterCount).toBe(beforeCount);
+    });
+});
+
+describe('formatBytes', () => {
+    it('clamps sub-byte fractional values safely without undefined units', () => {
+        expect(formatBytes(0)).toBe('0 B');
+        expect(formatBytes(0.5)).toBe('0.5 B');
+        expect(formatBytes(-0.5)).toBe('-0.5 B');
+        expect(formatBytes(1024)).toBe('1 KB');
     });
 });

@@ -190,6 +190,29 @@
   color: var(--accent-danger) !important;
 }
 
+:root .btn-warning,
+:root[data-theme] .btn-warning,
+:root[data-theme] .btn-warning.btn-sm {
+  background: transparent !important;
+  border-color: var(--accent-warning-border) !important;
+  color: var(--accent-warning) !important;
+  box-shadow: none !important;
+}
+
+:root .btn-warning:hover:not(:disabled),
+:root[data-theme] .btn-warning:hover:not(:disabled),
+:root[data-theme] .btn-warning.btn-sm:hover:not(:disabled) {
+  background: var(--accent-warning-bg) !important;
+  border-color: var(--accent-warning) !important;
+  color: var(--accent-warning) !important;
+}
+
+:root .btn-warning:focus-visible,
+:root[data-theme] .btn-warning:focus-visible {
+  outline: 2px solid var(--focus-ring-border);
+  outline-offset: 2px;
+}
+
 :root .btn:disabled,
 :root .btn[aria-disabled="true"],
 :root[data-theme] .btn:disabled,
@@ -641,8 +664,8 @@
   gap: 11px;
   border: 0;
   border-radius: 0;
-  background: transparent !important;
-  background-image: none !important;
+  background: var(--pass-stub-bg);
+  background-image: none;
   text-align: center;
 }
 
@@ -676,20 +699,19 @@
   -webkit-text-fill-color: currentColor;
 }
 
-/* Keep perforation element out of visual flow so the card reads as one cohesive surface */
+/* Keep perforation element clean so later theme pass can render ticket notches */
 :root .login-pass .login-pass-perf {
   position: relative;
   flex: none;
   width: auto;
-  height: 0;
+  height: 1px;
   margin: 0;
   background: transparent;
 }
 
 :root .login-pass .login-pass-perf::before,
 :root .login-pass .login-pass-perf::after {
-  content: none !important;
-  display: none !important;
+  content: none;
 }
 
 :root .login-pass .login-pass-body {
@@ -2909,23 +2931,23 @@ body {
 }
 
 :root[data-theme] .subscription-user-meter-value {
-  margin: 4px 0 0 !important;
-  font-family: var(--font-figure) !important;
-  font-size: 18px !important;
-  font-weight: 600 !important;
-  letter-spacing: 0 !important;
-  line-height: 1.3 !important;
-  color: var(--text-primary) !important;
+  margin: 4px 0 0;
+  font-family: var(--font-figure);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.3;
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 :root[data-theme] .subscription-user-meter-track {
-  height: 3px !important;
-  margin-top: 10px !important;
-  border-radius: 2px !important;
-  background: var(--surface-soft) !important;
+  height: 3px;
+  margin-top: 10px;
+  border-radius: 2px;
+  background: var(--surface-soft);
 }
 
 :root[data-theme] .subscription-user-meter-bar {

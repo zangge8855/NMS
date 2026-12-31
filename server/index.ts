@@ -36,7 +36,7 @@ import notificationService from './lib/notifications.js';
 import { closeSecurityAuditLog } from './lib/securityAudit.js';
 import { pickRequestText } from './lib/requestLocale.js';
 import { createResponseMessageLocalizer } from './lib/responseMessageLocalizer.js';
-import { registerClientBuildRoutes } from './lib/clientBuild.js';
+import { normalizeClientBasePath, registerClientBuildRoutes, shouldServeClientRequest } from './lib/clientBuild.js';
 import { createCamouflageAssetMiddleware } from './lib/siteCamouflage.js';
 import { createCamouflageNotFoundMiddleware } from './middleware/siteCamouflage.js';
 import { createSearchBotProtectionMiddleware } from './middleware/searchBotProtection.js';
@@ -71,7 +71,19 @@ export function createApp(options: { serveClientBuild?: boolean } = {}): Express
         hstsMaxAgeSeconds: config.security.hstsMaxAgeSeconds,
     }));
     app.use(createCompressionMiddleware());
-    app.use(createSearchBotProtectionMiddleware());
+    app.use(createSearchBotProtectionMiddleware({
+        isPublicCamouflageRequest: (req: Request) => {
+            const pathname = String(req.path || '/');
+            if (pathname === '/api' || pathname.startsWith('/api/') || pathname === '/ws' || pathname.startsWith('/ws/') || pathname.startsWith('/.well-known/')) {
+                return false;
+            }
+            const siteConfig = systemSettingsStore.getSite() || {};
+            if (siteConfig.camouflageEnabled !== true) return false;
+            const siteAccessPath = normalizeClientBasePath(siteConfig.accessPath, '/');
+            if (siteAccessPath === '/') return false;
+            return !shouldServeClientRequest(pathname, siteAccessPath);
+        },
+    }));
     app.use(cors((req, callback) => {
         const requestOrigin = String(req.headers.origin || '').trim();
         if (!requestOrigin) {

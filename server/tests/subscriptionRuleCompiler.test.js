@@ -159,3 +159,44 @@ test('global and direct-nodes presets apply cleanly across sing-box and Surge wi
     assert.match(sgDirectNodes, /FINAL,AUTO/);
 });
 
+test('direct-nodes customProxyRules avoid dangling PROXY, Surge overrides preserve order, and store guards ReDoS/commas', () => {
+    const store = new SubscriptionRuleTemplateStore();
+    store.resetForTests();
+
+    assert.throws(
+        () => store.create({ name: 'ReDoS', regionGroups: [{ id: 'r1', name: 'Bad', pattern: '(a+)+$' }] }),
+        /unsafe/i
+    );
+
+    const created = store.create({
+        name: 'Direct With Custom Proxy',
+        basePreset: 'direct-nodes',
+        regionAutoGroup: true,
+        regionGroups: [{ id: 'jp', name: 'JP, = Fast', pattern: 'JP|Japan' }],
+        featureGroups: { ai: false, streaming: false, telegram: false },
+        customDirectRules: 'DOMAIN-KEYWORD,corp\nIP-CIDR,10.0.0.0/8',
+        customProxyRules: 'DOMAIN-SUFFIX,openai.com\nDOMAIN-KEYWORD,claude',
+        surgeOverrideConf: '[Rule]\nDOMAIN,first.example.com,DIRECT\nDOMAIN,second.example.com,DIRECT',
+    }, 'tester');
+
+    assert.deepEqual(created.customDirectRules, ['DOMAIN-KEYWORD,corp', 'IP-CIDR,10.0.0.0/8']);
+    assert.deepEqual(created.customProxyRules, ['DOMAIN-SUFFIX,openai.com', 'DOMAIN-KEYWORD,claude']);
+
+    const mihomoYaml = buildMihomoConfigFromLinks(SAMPLE_LINKS, '', 'rules', created);
+    assert.match(mihomoYaml, /DOMAIN-SUFFIX,openai\.com,AUTO/);
+    assert.doesNotMatch(mihomoYaml, /DOMAIN-SUFFIX,openai\.com,PROXY/);
+
+    const sb112 = JSON.parse(buildSingboxConfigFromLinks(SAMPLE_LINKS, { version: '1.12', ruleTemplate: created }));
+    const openaiRule = sb112.route.rules.find((r) => Array.isArray(r.domain_suffix) && r.domain_suffix.includes('.openai.com'));
+    assert.ok(openaiRule);
+    assert.equal(openaiRule.outbound, 'AUTO');
+
+    const surgeConf = buildSurgeConfigFromLinks(SAMPLE_LINKS, '', 'rules', created);
+    assert.match(surgeConf, /DOMAIN-SUFFIX,openai\.com,AUTO/);
+    assert.doesNotMatch(surgeConf, /DOMAIN-SUFFIX,openai\.com,PROXY/);
+    assert.match(surgeConf, /^JP Fast = url-test,/m);
+    const firstIdx = surgeConf.indexOf('DOMAIN,first.example.com,DIRECT');
+    const secondIdx = surgeConf.indexOf('DOMAIN,second.example.com,DIRECT');
+    assert.ok(firstIdx > -1 && secondIdx > firstIdx, 'Surge override rules must preserve declaration order');
+});
+

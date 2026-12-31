@@ -246,7 +246,8 @@ export default function TaskProgressModal({ taskId, title, onClose }) {
 
                     {/* 成功结果摘要 */}
                     {task?.status === 'completed' && task?.result && (
-                        <div className="bg-success/5 border border-success/15 rounded-lg p-3 text-sm text-success mb-4">
+                        <div className="bg-surface-panel border border-stroke-soft rounded-lg p-3 text-sm text-primary mb-4 flex items-center gap-2">
+                            <span className="status-dot is-online shrink-0" aria-hidden="true" />
                             {task.result.cancelled ? (
                                 <span>{copy.cancelledSummary.replace('{count}', String(task.result.success || 0))}</span>
                             ) : (

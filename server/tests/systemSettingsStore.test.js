@@ -360,4 +360,31 @@ describe('SystemSettingsStore ordering', { concurrency: false }, () => {
             });
         }, /site\.camouflageEnabled requires a non-root site\.accessPath/);
     });
+
+    it('rejects camouflage-reserved paths, sanitizes forbidden tech titles, and forces camouflage off on root normalize', () => {
+        for (const reserved of ['/archive', '/about', '/feed.xml', '/robots.txt']) {
+            assert.throws(() => {
+                systemSettingsStore.update({ site: { accessPath: reserved } });
+            }, /site\.accessPath cannot use/);
+        }
+
+        for (const techTitle of ['3x-ui Ops Panel', 'Inbound Token Gateway', '入站服务器入口']) {
+            const updated = systemSettingsStore.update({
+                site: {
+                    accessPath: '/portal',
+                    camouflageEnabled: true,
+                    camouflageTitle: techTitle,
+                },
+            });
+            assert.equal(updated.site.camouflageTitle, 'City Field Notes');
+        }
+
+        const normalizedRoot = systemSettingsStore._normalizeSite({
+            accessPath: '/',
+            camouflageEnabled: true,
+            camouflageTemplate: 'blog',
+        }, systemSettingsStore.getSite());
+        assert.equal(normalizedRoot.accessPath, '/');
+        assert.equal(normalizedRoot.camouflageEnabled, false);
+    });
 });

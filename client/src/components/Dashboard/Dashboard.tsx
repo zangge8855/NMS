@@ -1092,23 +1092,33 @@ export default function Dashboard({
         setGlobalPresenceReady(payload?.globalPresenceReady === true);
     }, []);
 
+    const localWsRetryTimerRef = useRef<number | null>(null);
+    const localWsRetryAttemptRef = useRef(0);
+    const clearLocalWsRetryTimer = useCallback(() => {
+        if (localWsRetryTimerRef.current !== null) {
+            window.clearTimeout(localWsRetryTimerRef.current);
+            localWsRetryTimerRef.current = null;
+        }
+    }, []);
+
     const fetchWsTicket = useCallback(async ({ force = false }: any = {}) => {
         if (hasSharedWs || !token || wsTicketFailedRef.current) {
+            clearLocalWsRetryTimer();
             setWsTicket('');
             return;
         }
         const now = Date.now();
-        if (!force && now - lastWsTicketFetchAtRef.current < 30_000) {
+        if (!force && now - lastWsTicketFetchAtRef.current < 5_000) {
             return;
         }
+        clearLocalWsRetryTimer();
         lastWsTicketFetchAtRef.current = now;
         try {
             const res = await api.post('/ws/ticket');
             const issued = res?.data?.obj || {};
             const ticket = String(issued.ticket || '').trim();
             if (!ticket) {
-                setWsTicket('');
-                return;
+                throw new Error('Empty websocket ticket');
             }
             setWsTicket(ticket);
         } catch (err: any) {
@@ -1116,36 +1126,58 @@ export default function Dashboard({
             if (status === 401 || status === 403) {
                 wsTicketFailedRef.current = true;
                 setWsTicket('');
+                return;
             }
             console.error('Failed to fetch websocket ticket:', err?.response?.data || err?.message || err);
+            localWsRetryAttemptRef.current += 1;
+            const delay = Math.min(5_000 * (2 ** Math.min(localWsRetryAttemptRef.current - 1, 4)), 60_000);
+            localWsRetryTimerRef.current = window.setTimeout(() => {
+                localWsRetryTimerRef.current = null;
+                void fetchWsTicket({ force: true });
+            }, delay);
         }
-    }, [hasSharedWs, token]);
+    }, [clearLocalWsRetryTimer, hasSharedWs, token]);
 
     useEffect(() => {
         wsTicketFailedRef.current = false;
+        localWsRetryAttemptRef.current = 0;
         if (hasSharedWs || !token) {
+            clearLocalWsRetryTimer();
             setWsTicket('');
             return undefined;
         }
         void fetchWsTicket({ force: true });
-        return undefined;
-    }, [fetchWsTicket, hasSharedWs, token]);
+        return () => {
+            clearLocalWsRetryTimer();
+        };
+    }, [clearLocalWsRetryTimer, fetchWsTicket, hasSharedWs, token]);
 
     // ── WebSocket Connection ─────────────────────────────
     const wsUrl = useMemo(() => (hasSharedWs ? null : getWsUrl(wsTicket)), [hasSharedWs, wsTicket]);
+    const handleLocalWsOpen = useCallback(() => {
+        localWsRetryAttemptRef.current = 0;
+    }, []);
     const handleLocalWsClose = useCallback((details: { didOpen: boolean }) => {
         if (hasSharedWs || !token || wsTicketFailedRef.current) return;
-        if (!details.didOpen) {
-            setWsTicket('');
-            return;
+        // Single-use ticket: always invalidate consumed ticket and fetch a fresh one
+        setWsTicket('');
+        if (details.didOpen) {
+            localWsRetryAttemptRef.current = 0;
+        } else {
+            localWsRetryAttemptRef.current += 1;
         }
-        void fetchWsTicket();
-    }, [fetchWsTicket, hasSharedWs, token]);
-    const shouldReconnectLocalWs = useCallback((details: { didOpen: boolean }) => {
-        if (hasSharedWs || !token || wsTicketFailedRef.current) return false;
-        return details.didOpen;
-    }, [hasSharedWs, token]);
+        const delay = details.didOpen
+            ? 2_000
+            : Math.min(5_000 * (2 ** Math.min(localWsRetryAttemptRef.current - 1, 4)), 60_000);
+        clearLocalWsRetryTimer();
+        localWsRetryTimerRef.current = window.setTimeout(() => {
+            localWsRetryTimerRef.current = null;
+            void fetchWsTicket({ force: true });
+        }, delay);
+    }, [clearLocalWsRetryTimer, fetchWsTicket, hasSharedWs, token]);
+    const shouldReconnectLocalWs = useCallback(() => false, []);
     const { status: localWsStatus, lastMessage: localLastMessage } = useWebSocket(wsUrl, {
+        onOpen: handleLocalWsOpen,
         onClose: handleLocalWsClose,
         shouldReconnect: shouldReconnectLocalWs,
     });

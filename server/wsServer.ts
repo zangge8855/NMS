@@ -397,8 +397,8 @@ export function initWebSocket(httpServer: HttpServer) {
         ws.on('message', (raw: string | Buffer) => {
             try {
                 const msg = JSON.parse(raw.toString());
-                if (msg.type === 'subscribe' && msg.serverId) {
-                    ws.subscribedServerId = msg.serverId;
+                if (msg.type === 'subscribe' && typeof msg.serverId === 'string' && msg.serverId.trim()) {
+                    ws.subscribedServerId = msg.serverId.trim();
                 } else if (msg.type === 'ping') {
                     ws.isAlive = true;
                     safeSend(ws, { type: 'pong', ts: Date.now() });
@@ -427,10 +427,16 @@ export function initWebSocket(httpServer: HttpServer) {
 
         const cachedSnapshot = getCachedClusterStatusSnapshot();
         if (Array.isArray(cachedSnapshot?.items)) {
-            const message = await buildClusterStatusMessage(cachedSnapshot);
-            safeSend(ws, message);
-            if (dashboardMessageNeedsFollowup(message)) {
-                maybeScheduleDashboardFollowup(ws);
+            try {
+                const message = await buildClusterStatusMessage(cachedSnapshot);
+                if (ws.readyState === 1) {
+                    safeSend(ws, message);
+                    if (dashboardMessageNeedsFollowup(message)) {
+                        maybeScheduleDashboardFollowup(ws);
+                    }
+                }
+            } catch (err: any) {
+                console.error('[WebSocket] Cached snapshot error:', err?.message || err);
             }
         }
 
@@ -438,13 +444,15 @@ export function initWebSocket(httpServer: HttpServer) {
             includeDetails: true,
             maxAgeMs: FRESH_CONNECTION_SNAPSHOT_MAX_AGE_MS,
         }).then(async (snapshot) => {
-            if (!Array.isArray(snapshot?.items)) {
+            if (!Array.isArray(snapshot?.items) || ws.readyState !== 1) {
                 return;
             }
             const message = await buildClusterStatusMessage(snapshot);
-            safeSend(ws, message);
-            if (dashboardMessageNeedsFollowup(message)) {
-                maybeScheduleDashboardFollowup(ws);
+            if (ws.readyState === 1) {
+                safeSend(ws, message);
+                if (dashboardMessageNeedsFollowup(message)) {
+                    maybeScheduleDashboardFollowup(ws);
+                }
             }
         }).catch((err) => {
             console.error('[WebSocket] Initial snapshot error:', err.message);
@@ -472,9 +480,22 @@ export function initWebSocket(httpServer: HttpServer) {
 
             for (const ws of wss.clients as Set<CustomWebSocket>) {
                 if (ws.readyState !== 1) continue;
+                const sessionCheck = validateWsUserSession(ws.user);
+                if (!sessionCheck.valid) {
+                    try {
+                        ws.close(4401, sessionCheck.reason || 'Session invalidated');
+                    } catch {
+                        ws.terminate();
+                    }
+                    continue;
+                }
                 safeSendRaw(ws, clusterPayload);
 
-                if (ws.subscribedServerId && snapshot.byServerId?.[ws.subscribedServerId]) {
+                if (
+                    ws.subscribedServerId
+                    && snapshot.byServerId
+                    && Object.prototype.hasOwnProperty.call(snapshot.byServerId, ws.subscribedServerId)
+                ) {
                     safeSend(ws, {
                         type: 'server_status',
                         ts: Date.now(),
@@ -502,6 +523,10 @@ export function initWebSocket(httpServer: HttpServer) {
         });
         for (const ws of wss.clients as Set<CustomWebSocket>) {
             if (ws.readyState !== 1) continue;
+            if (!validateWsUserSession(ws.user).valid) {
+                try { ws.close(4401, 'Session invalidated'); } catch { ws.terminate(); }
+                continue;
+            }
             if (ws.subscribedTaskIds?.has(task.id)) {
                 safeSendRaw(ws, payload);
             }
@@ -521,6 +546,10 @@ export function initWebSocket(httpServer: HttpServer) {
         });
         for (const ws of wss.clients as Set<CustomWebSocket>) {
             if (ws.readyState !== 1) continue;
+            if (!validateWsUserSession(ws.user).valid) {
+                try { ws.close(4401, 'Session invalidated'); } catch { ws.terminate(); }
+                continue;
+            }
             const role = ws.user?.role;
             if (role !== 'admin' && role !== 'operator' && role !== 'auditor') continue;
             safeSendRaw(ws, payload);

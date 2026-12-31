@@ -107,6 +107,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     );
 }
 
+export function useOptionalI18n(): LanguageContextType | null {
+    return useContext(LanguageContext);
+}
+
 export function useI18n(): LanguageContextType {
     const context = useContext(LanguageContext);
     if (!context) {

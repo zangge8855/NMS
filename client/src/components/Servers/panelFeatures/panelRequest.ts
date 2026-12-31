@@ -176,5 +176,5 @@ export type PanelInboundOption = {
 export function describeInbound(inbound: PanelInboundOption | undefined, id: number) {
     if (!inbound) return `#${id}`;
     const name = String(inbound.remark || inbound.tag || `#${id}`);
-    return inbound.port ? `${name} (${inbound.protocol || '-'}:${inbound.port})` : name;
+    return inbound.port ? `${name} (${inbound.protocol || '—'}:${inbound.port})` : name;
 }

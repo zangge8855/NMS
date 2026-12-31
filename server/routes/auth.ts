@@ -1227,10 +1227,20 @@ router.put('/change-password', authMiddleware, async (req, res) => {
     const locale = resolveRequestLocale(req);
     try {
         const result = await changeOwnPassword(req.body, req.user, { locale });
+        const refreshedRecord = userStore.getById(result.user.id) || result.user;
+        const session = createDirectUserSession(refreshedRecord, {
+            rememberMe: Boolean((req as any).user?.persistent),
+        });
         appendSecurityAudit('password_changed', req, buildUserAuditDetails(result.user, {
             username: result.user.username,
         }));
-        res.json({ success: true, msg: pickLocalizedText(locale, '密码修改成功', 'Password changed successfully') });
+        res.json({
+            success: true,
+            msg: pickLocalizedText(locale, '密码修改成功', 'Password changed successfully'),
+            token: session.token,
+            persistent: session.persistent === true,
+            user: session.user,
+        });
     } catch (err) {
         const error = toHttpError(err, 400, pickLocalizedText(locale, '修改密码失败', 'Failed to change password'));
         res.status(error.status).json({ success: false, msg: error.message });
@@ -1313,6 +1323,14 @@ router.post('/login/2fa', (req, res) => {
             });
         }
         clearLoginRate(clientIp, '2fa_challenge');
+        if (result.user?.username) {
+            clearLoginRate(clientIp, result.user.username);
+        }
+        (req as any).user = {
+            userId: result.user?.id || result.audit?.userId || '',
+            username: result.user?.username || result.audit?.username || '',
+            role: result.user?.role || result.audit?.role || 'user',
+        };
         appendSecurityAudit('login_two_factor_success', req, result.audit || {});
         return res.json({
             success: true,
@@ -1484,6 +1502,19 @@ router.post('/passkey/register-verify', authMiddleware, async (req, res) => {
  */
 router.post('/passkey/login-options', async (req, res) => {
     const locale = resolveRequestLocale(req);
+    const clientIp = resolveClientIp(req);
+    const passkeyRateState = getLoginRateState(clientIp, 'passkey');
+    if (passkeyRateState.blocked) {
+        appendSecurityAudit('login_rate_limited', req, { ip: clientIp, action: 'passkey_login_options' });
+        return res.status(429).json({
+            success: false,
+            msg: pickLocalizedText(
+                locale,
+                `Passkey 登录尝试过于频繁，请 ${LOGIN_RATE_WINDOW_MINUTES} 分钟后再试`,
+                `Too many passkey sign-in attempts. Try again in ${LOGIN_RATE_WINDOW_MINUTES} minutes.`
+            ),
+        });
+    }
     try {
         const identifier = String(req.body?.identifier || '').trim();
         let targetUser = undefined;
@@ -1580,7 +1611,7 @@ router.post('/passkey/login-verify', async (req, res) => {
             return res.status(401).json({ success: false, msg: pickLocalizedText(locale, '凭证无效', 'Invalid credential') });
         }
 
-        const { newCounter } = await verifyPasskeyLogin(req, challengeSessionId, response, passkey);
+        const { newCounter } = await verifyPasskeyLogin(req, challengeSessionId, response, passkey, user.id);
         userStore.updatePasskeyCounter(user.id, passkey.id || passkey.credentialID, newCounter);
         clearLoginRate(clientIp, 'passkey');
         clearLoginRate(clientIp, user.username);
@@ -1589,6 +1620,11 @@ router.post('/passkey/login-verify', async (req, res) => {
         const { token, user: sanitizedUser, audit, persistent } = createDirectUserSession(user, {
             rememberMe: isPersistent,
         });
+        (req as any).user = {
+            userId: user.id,
+            username: user.username,
+            role: user.role,
+        };
         appendSecurityAudit('login_passkey_success', req, {
             ip: clientIp,
             ...audit,

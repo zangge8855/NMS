@@ -882,4 +882,48 @@ describe('SystemSettings', () => {
             });
         });
     });
+
+    it('renders the webhook enable switch and persists webhook.enabled in PUT /system/settings', async () => {
+        const user = userEvent.setup();
+
+        useAuthMock.mockReturnValue({
+            user: { role: 'admin' },
+        });
+        mockAdminBootstrap();
+        api.put.mockResolvedValue({
+            data: {
+                obj: {
+                    webhook: {
+                        enabled: true,
+                        channel: 'bark',
+                        url: '',
+                        barkKey: '',
+                        secret: '',
+                        events: { nodeOffline: true, trafficAlert: true, certExpiring: true },
+                    },
+                },
+            },
+        });
+
+        renderWithRouter(<SystemSettings />, { route: '/settings?tab=monitor' });
+
+        const webhookToggle = await screen.findByLabelText(/启用 Webhook 告警推送/);
+        expect(webhookToggle).not.toBeChecked();
+        await user.click(webhookToggle);
+        expect(webhookToggle).toBeChecked();
+
+        const saveBtn = await screen.findByRole('button', { name: '保存设置' });
+        await user.click(saveBtn);
+
+        await waitFor(() => {
+            expect(api.put).toHaveBeenCalledWith(
+                '/system/settings',
+                expect.objectContaining({
+                    webhook: expect.objectContaining({
+                        enabled: true,
+                    }),
+                })
+            );
+        });
+    });
 });

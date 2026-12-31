@@ -463,22 +463,44 @@ function ProtectedLayout() {
 
     const handleRootWsClose = useCallback((details: { didOpen: boolean }) => {
         if (!isStaff || !token) return;
-        const staleOrRejected = !details.didOpen || isRootWsTicketStale();
-        if (staleOrRejected) {
+        // WS tickets are single-use (their jti is consumed on handshake), so every
+        // close must invalidate the consumed ticket and fetch a fresh one instead
+        // of reconnecting with the already-used URL.
+        const wasHealthyOpen = details.didOpen;
+        if (wasHealthyOpen) {
+            wsTicketRetryAttemptRef.current = 0;
+        }
+        const elapsed = Date.now() - lastWsTicketFetchAtRef.current;
+        if (wasHealthyOpen && elapsed >= 2_000) {
             void fetchRootWsTicket({
-                force: details.didOpen && wsTicketRetryAttemptRef.current === 0,
+                force: true,
                 invalidateExisting: true,
             });
             return;
         }
-        void fetchRootWsTicket();
-    }, [fetchRootWsTicket, isRootWsTicketStale, isStaff, token]);
+        // Invalidate immediately and schedule a short backoff fetch
+        wsTicketExpiresAtRef.current = 0;
+        rootWsTicketRef.current = '';
+        setRootWsTicket('');
+        wsTicketRetryAttemptRef.current += 1;
+        const backoffDelay = Math.min(
+            WS_TICKET_RETRY_BASE_MS * (2 ** Math.min(wsTicketRetryAttemptRef.current - 1, 4)),
+            WS_TICKET_RETRY_MAX_MS
+        );
+        clearWsTicketRetryTimer();
+        wsTicketRetryTimerRef.current = window.setTimeout(() => {
+            wsTicketRetryTimerRef.current = null;
+            if (mountedRef.current) {
+                void fetchRootWsTicket({ force: true, invalidateExisting: true });
+            }
+        }, backoffDelay);
+    }, [clearWsTicketRetryTimer, fetchRootWsTicket, isStaff, token]);
 
-    const shouldReconnectRootWs = useCallback((details: { didOpen: boolean }) => {
-        if (!isStaff || !token) return false;
-        if (!details.didOpen || isRootWsTicketStale()) return false;
-        return true;
-    }, [isRootWsTicketStale, isStaff, token]);
+    const shouldReconnectRootWs = useCallback(() => {
+        // Never reconnect with the previous single-use ticket URL; handleRootWsClose
+        // mints a fresh ticket which changes rootWsUrl and opens a clean socket.
+        return false;
+    }, []);
 
     const { status: rootWsStatus, lastMessage: rootWsLastMessage } = useWebSocket(rootWsUrl, {
         onOpen: handleRootWsOpen,

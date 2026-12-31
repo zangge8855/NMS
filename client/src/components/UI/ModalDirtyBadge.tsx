@@ -1,4 +1,5 @@
 import React from 'react';
+import { useOptionalI18n } from '../../contexts/LanguageContext';
 
 function isEnglishDocument(): boolean {
     if (typeof document === 'undefined') return false;
@@ -12,8 +13,10 @@ export interface ModalDirtyBadgeProps {
 }
 
 export default function ModalDirtyBadge({ show = true, label, className = '' }: ModalDirtyBadgeProps) {
+    const i18n = useOptionalI18n();
     if (!show) return null;
-    const text = label || (isEnglishDocument() ? 'Unsaved changes' : '未保存更改');
+    const isEn = i18n ? i18n.locale === 'en-US' : isEnglishDocument();
+    const text = label || (isEn ? 'Unsaved changes' : '未保存更改');
     return (
         <span className={`modal-dirty-badge${className ? ` ${className}` : ''}`} role="status">
             {text}

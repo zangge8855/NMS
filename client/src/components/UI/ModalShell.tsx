@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useOptionalI18n } from '../../contexts/LanguageContext';
 import ModalDirtyBadge from './ModalDirtyBadge';
 
 export { ModalDirtyBadge };
@@ -404,9 +405,10 @@ export default function ModalShell({
         };
     }, [isOpen, requestClose]);
 
+    const i18n = useOptionalI18n();
     if (!shouldRender || typeof document === 'undefined') return null;
 
-    const isEn = isEnglishDocument();
+    const isEn = i18n ? i18n.locale === 'en-US' : isEnglishDocument();
     const resolvedDiscardTitle = dirtyConfirmTitle || (isEn ? 'Discard unsaved changes?' : '放弃未保存的更改？');
     const resolvedDiscardMsg = dirtyConfirmMessage || (isEn
         ? 'Your edits have not been saved yet. Closing now will discard them.'

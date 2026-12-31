@@ -63,20 +63,10 @@
 }
 
 .pf-nav-item.is-active {
-  background: var(--bg-surface);
+  background: var(--accent-primary-bg);
+  border-color: var(--accent-primary-border);
   color: var(--text-primary);
   font-weight: 600;
-}
-
-/* A short bar marks the current section, instead of an edge that bends with the radius. */
-.pf-nav-item.is-active::before {
-  content: "";
-  position: absolute;
-  inset-block: 9px;
-  inset-inline-start: 0;
-  inline-size: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--signal);
 }
 
 .pf-stage {
@@ -326,15 +316,22 @@
 .pf-chip-remove {
   display: inline-grid;
   place-items: center;
-  inline-size: 18px;
-  block-size: 18px;
+  inline-size: 24px;
+  block-size: 24px;
   margin-inline-end: -4px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .pf-chip-remove {
+    inline-size: 36px;
+    block-size: 36px;
+  }
 }
 
 .pf-chip-remove:hover:not(:disabled) {
@@ -1103,14 +1100,6 @@
 
   .pf-nav-item {
     white-space: nowrap;
-  }
-
-  .pf-nav-item.is-active::before {
-    inset-block: auto 0;
-    inset-inline: 12px;
-    inline-size: auto;
-    block-size: 2px;
-    border-radius: 2px 2px 0 0;
   }
 
   .pf-filter-bar {

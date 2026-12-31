@@ -65,21 +65,40 @@ export function buildRobotsTxt(): string {
     ].join('\n');
 }
 
+const STATIC_MINIMAL_CSP = "default-src 'none'; frame-ancestors 'none'";
+
 export interface SearchBotProtectionOptions {
     forbiddenBody?: string;
     robotsBody?: string;
+    isPublicCamouflageRequest?: (req: Request) => boolean;
 }
 
 export function createSearchBotProtectionMiddleware(options: SearchBotProtectionOptions = {}) {
     const forbiddenBody = String(options.forbiddenBody || 'Forbidden').trim() || 'Forbidden';
     const robotsBody = options.robotsBody || buildRobotsTxt();
+    const isPublicCamouflageRequest = typeof options.isPublicCamouflageRequest === 'function'
+        ? options.isPublicCamouflageRequest
+        : null;
 
     return (req: Request, res: Response, next: NextFunction): void | Response => {
-        res.setHeader('X-Robots-Tag', ROBOTS_HEADER_VALUE);
+        const method = String(req.method || 'GET').toUpperCase();
+        const isCamouflageSurface = isPublicCamouflageRequest ? isPublicCamouflageRequest(req) === true : false;
 
-        if (req.path === '/robots.txt') {
+        if (!isCamouflageSurface) {
+            res.setHeader('X-Robots-Tag', ROBOTS_HEADER_VALUE);
+        }
+
+        if (req.path === '/robots.txt' && ['GET', 'HEAD'].includes(method)) {
             res.setHeader('Cache-Control', 'public, max-age=86400');
+            res.setHeader('Content-Security-Policy', STATIC_MINIMAL_CSP);
+            if (isCamouflageSurface) {
+                return res.type('text/plain').send('User-agent: *\nAllow: /\n');
+            }
             return res.type('text/plain').send(robotsBody);
+        }
+
+        if (isCamouflageSurface) {
+            return next();
         }
 
         const blockedBotId = getBlockedBotId(req.headers?.['user-agent']);
@@ -88,6 +107,7 @@ export function createSearchBotProtectionMiddleware(options: SearchBotProtection
         }
 
         res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Content-Security-Policy', STATIC_MINIMAL_CSP);
         res.setHeader('Vary', 'User-Agent');
         return res.status(403).type('text/plain').send(forbiddenBody);
     };

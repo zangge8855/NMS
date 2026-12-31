@@ -1914,8 +1914,8 @@ export default function AuditCenter() {
         [selectedServerId, topServers]
     );
     const leaderboardTrendParams = useMemo(() => {
-        if (selectedTrafficWindow === 'week') return { days: 7, granularity: 'day', labelZh: '7日趋势', labelEn: '7d Trend' };
-        if (selectedTrafficWindow === 'month') return { days: 30, granularity: 'day', labelZh: '30日趋势', labelEn: '30d Trend' };
+        if (selectedTrafficWindow === 'week') return { days: 7, granularity: 'day', labelZh: '7 日趋势', labelEn: '7d Trend' };
+        if (selectedTrafficWindow === 'month') return { days: 30, granularity: 'day', labelZh: '30 日趋势', labelEn: '30d Trend' };
         if (selectedTrafficWindow === 'custom') {
             const fromMs = new Date(customFromDate).getTime();
             const toMs = new Date(customToDate).getTime();
@@ -1926,7 +1926,7 @@ export default function AuditCenter() {
             return {
                 days: customDays,
                 granularity,
-                labelZh: `${customDays}日趋势`,
+                labelZh: `${customDays} 日趋势`,
                 labelEn: `${customDays}d Trend`,
             };
         }
@@ -3134,8 +3134,11 @@ export default function AuditCenter() {
                                         )}
                                         {selectedEvent.afterSnapshot && (
                                             <div>
-                                                <div className="text-xs text-success mb-1 font-semibold">{copy.detail.after}</div>
-                                                <pre className="log-viewer log-viewer-compact max-h-[200px] bg-success/5 border border-success/15">
+                                                <div className="text-xs text-primary mb-1 font-semibold flex items-center gap-1.5">
+                                                    <span className="status-dot is-online" aria-hidden="true" />
+                                                    <span>{copy.detail.after}</span>
+                                                </div>
+                                                <pre className="log-viewer log-viewer-compact max-h-[200px] bg-surface-panel border border-stroke-soft">
                                                     {JSON.stringify(sanitizeAuditDetailPayload(selectedEvent.afterSnapshot, locale), null, 2)}
                                                 </pre>
                                             </div>

@@ -248,9 +248,9 @@ body,
 :root[data-theme] .app-header {
   min-height: 60px;
   padding-inline: 28px;
-  background: color-mix(in srgb, var(--bg-canvas) 86%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: var(--bg-canvas);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-block-end: 1px solid var(--border-subtle);
 }
 
@@ -1013,7 +1013,20 @@ html:root[data-theme] .dashboard-trends-grid > .dashboard-trend-metric + .dashbo
 }
 
 :root[data-theme] .node-health-tile[data-tone="success"] .node-health-tone-pill {
-  color: var(--accent-success) !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary) !important;
+  font-weight: 540;
+}
+
+:root[data-theme] .node-health-tile[data-tone="success"] .node-health-tone-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-success);
+  flex: none;
 }
 
 :root[data-theme] .node-health-tile[data-tone="warning"] .node-health-tone-pill {
@@ -1482,7 +1495,7 @@ html:root[data-theme] .settings-nav-list--workspace > .settings-nav-item.is-acti
 }
 
 :root[data-theme] .page-server-quick-meta.is-sui {
-  color: var(--signal);
+  color: var(--text-secondary);
 }
 
 /* --------------------------------------------------------------------------
@@ -1660,7 +1673,7 @@ html:root[data-theme] .table .user-detail-protocol-cell > .badge.badge {
 }
 
 html:root[data-theme] .servers-panel-badge.badge.badge-info {
-  color: var(--signal) !important;
+  color: var(--text-secondary) !important;
 }
 
 /* Mute residual inbound online ping animations for calm telemetry */
@@ -2007,7 +2020,7 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill
 }
 
 :root[data-theme] .subscription-user-workbench :is(.subscription-user-meter-bar--primary, .subscription-user-meter-bar--info, .subscription-user-meter-bar--success) {
-  background: var(--signal);
+  background: var(--meter-fill);
 }
 
 /* Stepped Import Workflow: clean vertical rhythm & aligned controls */
@@ -2332,7 +2345,7 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill
 }
 
 /* Command Palette & Notification Bell popover alignment */
-:root[data-theme] .command-palette-dialog,
+:root[data-theme] .command-palette-modal,
 :root[data-theme] .notification-dropdown {
   border-radius: 14px !important;
   border: 1px solid var(--border-color) !important;
@@ -2361,6 +2374,7 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill
   transition: background-color var(--gd-fast) var(--gd-ease), color var(--gd-fast) var(--gd-ease);
 }
 
+:root[data-theme] .notification-filter-pill.is-active,
 :root[data-theme] .notification-filter-pill.active,
 :root[data-theme] .notification-filter-pills .btn.active {
   background: var(--surface-panel) !important;
@@ -2370,20 +2384,20 @@ html:root[data-theme] .subscription-user-workbench .subscription-user-meter-pill
 }
 
 /* PanelTypeField (3x-ui / s-ui radio cards) aligned with architectural tokens */
-:root[data-theme] .panel-type-card {
+:root[data-theme] .panel-type-option {
   border-radius: 10px !important;
   border: 1px solid var(--border-color) !important;
   background: var(--surface-panel-soft) !important;
   transition: border-color var(--gd-fast) var(--gd-ease), background-color var(--gd-fast) var(--gd-ease);
 }
 
-:root[data-theme] .panel-type-card:hover {
+:root[data-theme] .panel-type-option:hover:not(.is-disabled) {
   border-color: var(--border-color-hover) !important;
   background: var(--surface-hover) !important;
 }
 
-:root[data-theme] .panel-type-card.active,
-:root[data-theme] .panel-type-card:has(input:checked) {
+:root[data-theme] .panel-type-option.is-active,
+:root[data-theme] .panel-type-option:has(input:checked) {
   border-color: var(--signal) !important;
   background: var(--accent-primary-bg) !important;
 }
@@ -2418,8 +2432,8 @@ html:root[data-theme] .detail-hero-panel .user-profile-badges .badge.badge-succe
 }
 
 html:root[data-theme] .detail-hero-panel .user-profile-badges .badge.badge-info {
-  font-family: var(--font-mono);
-  color: var(--signal) !important;
+  font-family: var(--font-sans);
+  color: var(--text-secondary) !important;
 }
 
 html:root[data-theme] .detail-hero-panel .user-profile-badges .badge.badge-neutral {
@@ -2801,7 +2815,7 @@ html:root[data-theme] .subscription-device-card .badge.badge-neutral {
 }
 
 /* Audit Subscriptions KPI strip: calm architectural hairline grid */
-:root[data-theme] .audit-subscriptions-stats {
+:root[data-theme] .audit-stats-grid {
   border-radius: 12px;
   border: 1px solid var(--border-color);
   background: var(--surface-panel);
@@ -2809,14 +2823,14 @@ html:root[data-theme] .subscription-device-card .badge.badge-neutral {
   overflow: hidden;
 }
 
-:root[data-theme] .audit-subscriptions-stats > .card.audit-stat-card {
+:root[data-theme] .audit-stats-grid > .card.audit-stat-card {
   border: 0 !important;
   border-radius: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
 }
 
-:root[data-theme] .audit-subscriptions-stats > .card.audit-stat-card + .card.audit-stat-card {
+:root[data-theme] .audit-stats-grid > .card.audit-stat-card + .card.audit-stat-card {
   border-inline-start: 1px solid var(--border-subtle) !important;
 }
 
@@ -3128,7 +3142,7 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
   }
 
   :root[data-theme] .stat-mini-grid > :is(.stat-mini-card, .detail-kpi-card, .user-detail-kpi-card) + :is(.stat-mini-card, .detail-kpi-card, .user-detail-kpi-card),
-  :root[data-theme] .audit-subscriptions-stats > .card.audit-stat-card + .card.audit-stat-card,
+  :root[data-theme] .audit-stats-grid > .card.audit-stat-card + .card.audit-stat-card,
   :root[data-theme] .capabilities-dashboard-grid > .capabilities-dashboard-card + .capabilities-dashboard-card {
     border-inline-start: 0 !important;
     border-block-start: 1px solid var(--border-subtle) !important;
@@ -3160,7 +3174,7 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
   flex: 0 0 auto;
 }
 
-/* 2. 3x-ui Panel Features vertical sub-nav: keep left accent bar, drop horizontal tab underline */
+/* 2. 3x-ui Panel Features vertical sub-nav: full active pill border & tint, drop horizontal tab underline */
 :root[data-theme] .pf-nav .pf-nav-item[aria-current="page"]::after {
   display: none !important;
   content: none !important;
@@ -3168,8 +3182,8 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
 
 :root[data-theme] .pf-nav .pf-nav-item.is-active,
 :root[data-theme] .pf-nav .pf-nav-item[aria-current="page"] {
-  border-inline-start: 2px solid var(--signal);
-  background: color-mix(in srgb, var(--signal) 10%, transparent);
+  border: 1px solid var(--accent-primary-border);
+  background: var(--accent-primary-bg);
 }
 
 /* 3. Audit Center target column: stack email and source IP cleanly with breathing room */
@@ -3195,12 +3209,25 @@ html:root[data-theme] label.badge.badge-neutral:has(input[type="checkbox"]) {
 }
 
 /* 4. System Backup long filesystem paths: prevent awkward mid-word single-letter breaks */
-:root[data-theme] .settings-storage-path,
+:root[data-theme] .settings-runtime-storage-path,
 :root[data-theme] [data-workspace="backup"] code,
 :root[data-theme] [data-workspace="backup"] .font-mono {
   overflow-wrap: anywhere;
   word-break: break-word;
   line-height: 1.45;
+}
+
+/* Unified focus-visible rings on secondary interactive segmented controls and cards */
+:root[data-theme] :is(
+  .tools-mode-tab,
+  .inbounds-status-segment-btn,
+  .downloads-platform-tab,
+  .page-server-quick-card,
+  .notification-filter-pill,
+  .notification-filter-unread
+):focus-visible {
+  outline: 2px solid var(--focus-ring-border);
+  outline-offset: 2px;
 }
 
 /* 5. Action column header alignment across Servers and Inbounds tables */

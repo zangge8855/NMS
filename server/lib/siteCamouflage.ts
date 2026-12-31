@@ -13,6 +13,11 @@ import {
  * access path. It behaves like a small, static editorial site: home page,
  * article pages, archive, about, section listings, RSS feed, sitemap, favicon
  * and a themed 404 for everything else.
+ *
+ * Three distinct editorial directions (built with Taste Skill + Impeccable craft):
+ * - corporate: City Weekly broadsheet (Taste `field` composition)
+ * - blog:      Street Photo Notes contact-sheet journal (Taste `mosaic` composition)
+ * - nginx:     Weekend City Guide broadside (Taste `horizon` composition)
  */
 
 const DEFAULT_TEMPLATE = 'corporate';
@@ -22,14 +27,11 @@ const LANGUAGE_STORAGE_KEY = 'city_lang_pref';
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const FORBIDDEN_TECH_TITLE_PATTERN = /(?:edge\s+precision\s+systems|edge\s+precision|precision\s+systems|\bnms\b|\bv2ray\b|\bxray\b|\btrojan\b|\bshadowsocks\b|\bvmess\b|\bvless\b|\bclash\b|\bsing-box\b|\bgost\b|\bproxy\b|\bvpn\b|\bagent\b|\btunnel\b|\bgateway\b|\bdns\b|\bnode\b|\bserver\b|\bops\b|\bsupport\b|\bnetwork\b|\bpanel\b|\bsystem\b|\badmin\b|\bconsole\b|\bdashboard\b|\bsub\b|\bsubscription\b|\bsubscribe\b|订阅|节点|面板|代理|审计|后台|运维)/i;
+export const FORBIDDEN_TECH_TITLE_PATTERN = /(?:edge\s+precision\s+systems|edge\s+precision|precision\s+systems|\bnms\b|\bv2ray\b|\bxray\b|\btrojan\b|\bshadowsocks\b|\bvmess\b|\bvless\b|\bclash\b|\bsing-box\b|\bgost\b|\bproxy\b|\bvpn\b|\bagent\b|\btunnel\b|\bgateway\b|\bdns\b|\bnode\b|\bserver\b|\bops\b|\bsupport\b|\bnetwork\b|\bpanel\b|\bsystem\b|\badmin\b|\bconsole\b|\bdashboard\b|\bsub\b|\bsubscription\b|\bsubscribe\b|\btoken\b|\binbound\b|\btelegram\b|\b3x-ui\b|\bx-ui\b|\baudit\b|订阅|节点|面板|代理|审计|入站|后台|运维|服务器|真实入口|访问路径)/i;
 
 export const CAMOUFLAGE_TEMPLATE_IDS = Object.freeze(['corporate', 'nginx', 'blog'] as const);
 export const CAMOUFLAGE_RESPONSE_CACHE_CONTROL = 'public, max-age=86400';
 const CAMOUFLAGE_PAGE_CACHE_CONTROL = 'public, max-age=600';
-// The CSP is built after LANGUAGE_SCRIPT (below) so the inline script can be
-// allowed by its hash instead of 'unsafe-inline'.
 
 // ── small utilities ─────────────────────────────────────────
 
@@ -70,6 +72,17 @@ function createRandom(seed: number): () => number {
     };
 }
 
+function shuffleDeterministic<T>(items: readonly T[], rand: () => number): T[] {
+    const out = [...items];
+    for (let i = out.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(rand() * (i + 1));
+        const tmp = out[i];
+        out[i] = out[j];
+        out[j] = tmp;
+    }
+    return out;
+}
+
 interface BiOptions {
     tag?: string;
     className?: string;
@@ -90,22 +103,26 @@ function formatDate(date: Date): Bilingual {
     return t(`${year}年${month + 1}月${day}日`, `${MONTHS_EN[month]} ${day}, ${year}`);
 }
 
-function formatShortDate(date: Date): Bilingual {
-    const month = date.getUTCMonth();
-    const day = date.getUTCDate();
-    return t(`${month + 1}月${day}日`, `${MONTHS_EN[month].slice(0, 3)} ${day}`);
-}
-
 function formatMonth(date: Date): Bilingual {
     return t(`${date.getUTCFullYear()}年${date.getUTCMonth() + 1}月`, `${MONTHS_EN[date.getUTCMonth()]} ${date.getUTCFullYear()}`);
+}
+
+function formatPostCount(count: number): Bilingual {
+    return t(`共 ${count} 篇文章`, count === 1 ? '1 post' : `${count} posts`);
 }
 
 function isoDate(date: Date): string {
     return date.toISOString().slice(0, 10);
 }
 
-function slugify(value: string): string {
-    return value.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+export function slugify(value: string): string {
+    return value
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/&/g, 'and')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
 }
 
 // ── site model ──────────────────────────────────────────────
@@ -194,7 +211,7 @@ function buildSiteModel(siteConfig: any, options: { origin?: string; contactEmai
     };
 }
 
-// ── artwork ─────────────────────────────────────────────────
+// ── artwork (layered editorial illustrations with atmospheric depth) ───────
 
 const ART_CACHE = new Map<string, string>();
 
@@ -209,95 +226,159 @@ function createArtworkSvg(art: ArtSpec, seedKey: string): string {
     const W = 1600;
     const H = 1000;
     const shapes: string[] = [];
-    let background = `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${d}"/><stop offset="0.55" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
+    let background = `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${d}"/><stop offset="0.52" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
 
     switch (art.variant) {
         case 'dusk': {
-            const sunX = between(880, 1280);
-            const sunY = between(250, 380);
-            shapes.push(`<circle cx="${sunX}" cy="${sunY}" r="420" fill="${d}" opacity="0.45" filter="url(#haze)"/>`);
-            shapes.push(`<circle cx="${sunX}" cy="${sunY}" r="120" fill="${d}" opacity="0.92" filter="url(#soft)"/>`);
-            const layers: Array<[number, string, number, string]> = [[600, b, 0.5, 'url(#soft)'], [700, c, 0.68, 'url(#mid)'], [820, c, 0.95, '']];
-            for (const [base, color, opacity, filter] of layers) {
-                const p1 = base - between(20, 90);
-                const p2 = base + between(-40, 50);
-                const p3 = base - between(10, 70);
-                shapes.push(`<path d="M0 ${base} C ${W * 0.2} ${p1}, ${W * 0.38} ${p2}, ${W * 0.55} ${base - 20} S ${W * 0.85} ${p3}, ${W} ${base + 10} V ${H} H 0 Z" fill="${color}" opacity="${opacity}"${filter ? ` filter="${filter}"` : ''}/>`);
+            const sunX = between(960, 1260);
+            const sunY = between(240, 340);
+            // Sky glow and crisp low sun disc
+            shapes.push(`<circle cx="${sunX}" cy="${sunY}" r="360" fill="${d}" opacity="0.48" filter="url(#haze)"/>`);
+            shapes.push(`<circle cx="${sunX}" cy="${sunY}" r="92" fill="${d}" opacity="0.96"/>`);
+            // Horizon mist band
+            shapes.push(`<rect x="0" y="540" width="${W}" height="140" fill="${d}" opacity="0.22" filter="url(#soft)"/>`);
+            // Four stepped ridge/roofline planes (atmospheric depth: far pale -> near sharp)
+            const ridges: Array<[number, string, number, string]> = [
+                [580, a, 0.72, 'url(#fine)'],
+                [660, b, 0.84, ''],
+                [760, c, 0.92, ''],
+                [850, c, 1, ''],
+            ];
+            for (const [base, color, opacity, filter] of ridges) {
+                const p1 = base - between(18, 72);
+                const p2 = base + between(-28, 36);
+                const p3 = base - between(12, 58);
+                shapes.push(`<path d="M0 ${base} C ${W * 0.22} ${p1}, ${W * 0.4} ${p2}, ${W * 0.58} ${base - 14} S ${W * 0.84} ${p3}, ${W} ${base + 8} V ${H} H 0 Z" fill="${color}" opacity="${opacity}"${filter ? ` filter="${filter}"` : ''}/>`);
             }
+            // Quiet reflective water band
+            shapes.push(`<rect x="${sunX - 180}" y="868" width="360" height="4" rx="2" fill="${d}" opacity="0.55"/>`);
+            shapes.push(`<rect x="${sunX - 110}" y="886" width="220" height="3" rx="2" fill="${d}" opacity="0.35"/>`);
             break;
         }
         case 'window': {
-            background = `<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
-            const wx = between(240, 560);
-            const wy = between(110, 170);
-            const ww = between(500, 600);
-            const wh = between(520, 600);
-            shapes.push(`<circle cx="${wx + ww / 2}" cy="${wy + wh / 2}" r="520" fill="${d}" opacity="0.28" filter="url(#haze)"/>`);
-            shapes.push(`<rect x="${wx}" y="${wy}" width="${ww}" height="${wh}" fill="${d}" opacity="0.94" filter="url(#mid)"/>`);
-            shapes.push(`<rect x="${wx + ww / 2 - 9}" y="${wy}" width="18" height="${wh}" fill="${c}" opacity="0.85" filter="url(#fine)"/>`);
-            shapes.push(`<rect x="${wx}" y="${wy + wh * 0.42}" width="${ww}" height="16" fill="${c}" opacity="0.85" filter="url(#fine)"/>`);
-            shapes.push(`<path d="M${wx} ${wy + wh + 40} L${wx + ww} ${wy + wh + 40} L${W} ${H} L${wx + 120} ${H} Z" fill="${d}" opacity="0.32" filter="url(#soft)"/>`);
-            shapes.push(`<rect x="0" y="${wy + wh + 24}" width="${W}" height="22" fill="${c}" opacity="0.6" filter="url(#fine)"/>`);
-            shapes.push(`<ellipse cx="${wx + ww + 150}" cy="${wy + wh - 20}" rx="120" ry="160" fill="${a}" opacity="0.5" filter="url(#soft)"/>`);
+            background = `<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="0.65" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient>`;
+            const wx = between(300, 480);
+            const wy = between(96, 138);
+            const ww = between(540, 620);
+            const wh = between(500, 560);
+            // Architectural wall shadow + recessed reveal
+            shapes.push(`<rect x="${wx - 22}" y="${wy - 18}" width="${ww + 44}" height="${wh + 36}" fill="${c}" opacity="0.45"/>`);
+            // Sunlit window aperture
+            shapes.push(`<rect x="${wx}" y="${wy}" width="${ww}" height="${wh}" fill="${d}"/>`);
+            // Subtle exterior sky-to-foliage horizon inside window
+            shapes.push(`<rect x="${wx}" y="${wy + Math.round(wh * 0.62)}" width="${ww}" height="${Math.round(wh * 0.38)}" fill="${a}" opacity="0.58"/>`);
+            // Crisp mullion bars + sunlit edge highlight
+            shapes.push(`<rect x="${wx + Math.round(ww * 0.5) - 9}" y="${wy}" width="18" height="${wh}" fill="${c}"/>`);
+            shapes.push(`<rect x="${wx + Math.round(ww * 0.5) + 9}" y="${wy}" width="3" height="${wh}" fill="${d}" opacity="0.5"/>`);
+            shapes.push(`<rect x="${wx}" y="${wy + Math.round(wh * 0.44)}" width="${ww}" height="16" fill="${c}"/>`);
+            // Cast diagonal daylight onto table/floor
+            shapes.push(`<polygon points="${wx},${wy + wh + 26} ${wx + ww},${wy + wh + 26} ${wx + ww + 280},${H} ${wx + 180},${H}" fill="${d}" opacity="0.28"/>`);
+            // Sill ledge with contact shadow
+            shapes.push(`<rect x="0" y="${wy + wh + 18}" width="${W}" height="18" fill="${c}" opacity="0.82"/>`);
+            shapes.push(`<rect x="0" y="${wy + wh + 14}" width="${W}" height="4" fill="${d}" opacity="0.32"/>`);
+            // Ceramic vessel silhouette on sill for scale
+            const vx = wx + ww + 120;
+            const vy = wy + wh + 16;
+            shapes.push(`<ellipse cx="${vx + 22}" cy="${vy + 6}" rx="68" ry="12" fill="#000" opacity="0.22" filter="url(#fine)"/>`);
+            shapes.push(`<path d="M${vx - 44} ${vy} C ${vx - 54} ${vy - 70}, ${vx - 34} ${vy - 125}, ${vx - 20} ${vy - 150} H ${vx + 20} C ${vx + 34} ${vy - 125}, ${vx + 54} ${vy - 70}, ${vx + 44} ${vy} Z" fill="${b}"/>`);
+            shapes.push(`<path d="M${vx - 32} ${vy - 18} C ${vx - 38} ${vy - 70}, ${vx - 26} ${vy - 118}, ${vx - 16} ${vy - 142}" stroke="${d}" stroke-width="5" fill="none" opacity="0.45"/>`);
             break;
         }
         case 'street': {
-            background = `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${d}"/><stop offset="0.45" stop-color="${a}"/><stop offset="1" stop-color="${c}"/></linearGradient>`;
-            let x = -40;
-            while (x < W) {
-                const width = between(150, 290);
-                const top = between(150, 420);
-                const color = rand() > 0.5 ? b : c;
-                shapes.push(`<rect x="${x}" y="${top}" width="${width}" height="${680 - top}" fill="${color}" opacity="${(0.55 + rand() * 0.35).toFixed(2)}" filter="url(#mid)"/>`);
-                shapes.push(`<rect x="${x}" y="690" width="${width}" height="${between(160, 280)}" fill="${color}" opacity="0.22" filter="url(#soft)"/>`);
-                x += width + between(-20, 30);
+            background = `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${d}"/><stop offset="0.52" stop-color="${a}"/><stop offset="1" stop-color="${c}"/></linearGradient>`;
+            // Distant soft skyline
+            let bx = -20;
+            while (bx < W) {
+                const bw = between(120, 240);
+                const bt = between(220, 440);
+                shapes.push(`<rect x="${bx}" y="${bt}" width="${bw}" height="${680 - bt}" fill="${b}" opacity="0.48"/>`);
+                bx += bw + between(8, 28);
             }
-            for (let i = 0; i < 14; i += 1) {
-                const radius = between(10, 46);
-                shapes.push(`<circle cx="${between(40, W - 40)}" cy="${between(380, 900)}" r="${radius}" fill="${rand() > 0.4 ? d : a}" opacity="${(0.25 + rand() * 0.45).toFixed(2)}" filter="url(#${radius > 30 ? 'mid' : 'fine'})"/>`);
+            // Foreground crisp facades with warm lit windows
+            let fx = -30;
+            while (fx < W) {
+                const fw = between(170, 300);
+                const ft = between(160, 400);
+                const fc = rand() > 0.45 ? c : b;
+                shapes.push(`<rect x="${fx}" y="${ft}" width="${fw}" height="${690 - ft}" fill="${fc}" opacity="0.92"/>`);
+                shapes.push(`<rect x="${fx}" y="${ft}" width="5" height="${690 - ft}" fill="${d}" opacity="0.16"/>`);
+                // Crisp window grid on facade
+                for (let wy = ft + 44; wy < 620; wy += 56) {
+                    for (let wx = fx + 26; wx < fx + fw - 38; wx += 48) {
+                        if (rand() > 0.52) {
+                            shapes.push(`<rect x="${wx}" y="${wy}" width="22" height="30" fill="${d}" opacity="${(0.22 + rand() * 0.55).toFixed(2)}"/>`);
+                        }
+                    }
+                }
+                fx += fw + between(14, 42);
+            }
+            // Wet street plane + reflected light streaks
+            shapes.push(`<rect x="0" y="688" width="${W}" height="312" fill="${c}" opacity="0.94"/>`);
+            shapes.push(`<line x1="0" y1="690" x2="${W}" y2="690" stroke="${d}" stroke-width="2" opacity="0.35"/>`);
+            for (let i = 0; i < 12; i += 1) {
+                const rx = between(60, W - 140);
+                const rw = between(30, 110);
+                const ry = between(715, 930);
+                shapes.push(`<rect x="${rx}" y="${ry}" width="${rw}" height="6" rx="3" fill="${d}" opacity="${(0.14 + rand() * 0.28).toFixed(2)}" filter="url(#fine)"/>`);
             }
             break;
         }
         case 'still': {
-            background = `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${d}"/><stop offset="1" stop-color="${a}"/></linearGradient>`;
-            shapes.push(`<rect x="0" y="640" width="${W}" height="${H - 640}" fill="${a}" opacity="0.9"/>`);
-            shapes.push(`<rect x="0" y="628" width="${W}" height="24" fill="${c}" opacity="0.18" filter="url(#fine)"/>`);
-            const objects = [between(300, 420), between(700, 860), between(1100, 1250)];
-            objects.forEach((cx, index) => {
-                const radius = [150, 115, 90][index];
-                const color = [c, b, d][index];
-                shapes.push(`<ellipse cx="${cx + 40}" cy="${720}" rx="${radius * 1.2}" ry="${radius * 0.28}" fill="#000" opacity="0.22" filter="url(#soft)"/>`);
-                if (index === 0) {
-                    shapes.push(`<path d="M${cx - radius} 600 A ${radius} ${radius * 0.9} 0 0 0 ${cx + radius} 600 Z" fill="${color}" opacity="0.92" filter="url(#fine)"/>`);
-                    shapes.push(`<ellipse cx="${cx}" cy="600" rx="${radius}" ry="${radius * 0.22}" fill="${d}" opacity="0.5" filter="url(#fine)"/>`);
-                } else {
-                    shapes.push(`<circle cx="${cx}" cy="${700 - radius}" r="${radius}" fill="${color}" opacity="0.95" filter="url(#fine)"/>`);
-                    shapes.push(`<circle cx="${cx - radius * 0.35}" cy="${700 - radius * 1.35}" r="${radius * 0.3}" fill="#fff" opacity="0.28" filter="url(#mid)"/>`);
-                }
-            });
-            shapes.push(`<circle cx="160" cy="80" r="520" fill="#fff" opacity="0.32" filter="url(#haze)"/>`);
+            background = `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${d}"/><stop offset="0.64" stop-color="${a}"/><stop offset="1" stop-color="${a}"/></linearGradient>`;
+            // Table plane + crisp edge
+            shapes.push(`<rect x="0" y="636" width="${W}" height="${H - 636}" fill="${a}"/>`);
+            shapes.push(`<rect x="0" y="634" width="${W}" height="4" fill="${c}" opacity="0.22"/>`);
+            // Soft directional morning light from upper-left
+            shapes.push(`<circle cx="220" cy="110" r="480" fill="#fff" opacity="0.32" filter="url(#haze)"/>`);
+            const x1 = between(340, 440);
+            const x2 = between(760, 880);
+            const x3 = between(1120, 1230);
+            // Contact & cast shadows (upper-left light -> lower-right shadow)
+            shapes.push(`<ellipse cx="${x1 + 56}" cy="708" rx="185" ry="28" fill="#000" opacity="0.2" filter="url(#mid)"/>`);
+            shapes.push(`<ellipse cx="${x2 + 44}" cy="706" rx="120" ry="22" fill="#000" opacity="0.18" filter="url(#mid)"/>`);
+            shapes.push(`<ellipse cx="${x3 + 36}" cy="704" rx="92" ry="18" fill="#000" opacity="0.16" filter="url(#mid)"/>`);
+            // Ceramic bowl
+            shapes.push(`<path d="M${x1 - 155} 588 A 155 128 0 0 0 ${x1 + 155} 588 Z" fill="${c}"/>`);
+            shapes.push(`<ellipse cx="${x1}" cy="588" rx="155" ry="24" fill="${d}" opacity="0.72"/>`);
+            shapes.push(`<ellipse cx="${x1}" cy="590" rx="134" ry="16" fill="${b}" opacity="0.36"/>`);
+            // Tall stoneware pitcher
+            shapes.push(`<path d="M${x2 - 86} 700 L${x2 - 70} 446 C ${x2 - 66} 418, ${x2 - 36} 404, ${x2} 404 C ${x2 + 36} 404, ${x2 + 66} 418, ${x2 + 70} 446 L${x2 + 86} 700 Z" fill="${b}"/>`);
+            shapes.push(`<path d="M${x2 - 54} 454 L${x2 - 64} 676" stroke="${d}" stroke-width="10" stroke-linecap="round" opacity="0.34"/>`);
+            // Citrus fruit accent
+            shapes.push(`<circle cx="${x3}" cy="628" r="76" fill="${d}"/>`);
+            shapes.push(`<circle cx="${x3}" cy="628" r="76" fill="${c}" opacity="0.22"/>`);
+            shapes.push(`<circle cx="${x3 - 26}" cy="602" r="20" fill="#fff" opacity="0.38" filter="url(#fine)"/>`);
             break;
         }
         case 'garden': {
-            shapes.push(`<circle cx="${between(500, 1100)}" cy="${between(180, 320)}" r="460" fill="${d}" opacity="0.6" filter="url(#haze)"/>`);
-            for (let i = 0; i < 30; i += 1) {
-                const edge = rand();
-                const cxPos = edge < 0.35 ? between(-80, 420) : edge < 0.7 ? between(1180, 1680) : between(0, W);
-                const cyPos = edge < 0.7 ? between(-60, 900) : between(-120, 200);
-                shapes.push(`<circle cx="${cxPos}" cy="${cyPos}" r="${between(70, 200)}" fill="${rand() > 0.45 ? b : c}" opacity="${(0.45 + rand() * 0.45).toFixed(2)}" filter="url(#soft)"/>`);
+            background = `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${d}"/><stop offset="0.58" stop-color="${a}"/><stop offset="1" stop-color="${c}"/></linearGradient>`;
+            shapes.push(`<circle cx="${between(640, 1080)}" cy="${between(170, 290)}" r="380" fill="${d}" opacity="0.58" filter="url(#haze)"/>`);
+            // Layered botanical canopy arches (back -> front)
+            for (let i = 0; i < 16; i += 1) {
+                const side = i % 2 === 0 ? between(-60, 520) : between(1080, 1660);
+                const cyPos = between(-40, 620);
+                const rad = between(90, 220);
+                shapes.push(`<circle cx="${side}" cy="${cyPos}" r="${rad}" fill="${i % 3 === 0 ? b : c}" opacity="${(0.32 + (i / 16) * 0.56).toFixed(2)}" filter="url(#fine)"/>`);
             }
-            shapes.push(`<rect x="0" y="${between(800, 860)}" width="${W}" height="220" fill="${c}" opacity="0.45" filter="url(#soft)"/>`);
+            // Quiet path + stone bench silhouette
+            shapes.push(`<path d="M0 780 Q ${W * 0.5} 730 ${W} 790 V ${H} H 0 Z" fill="${c}" opacity="0.88"/>`);
+            shapes.push(`<path d="M${W * 0.36} ${H} Q ${W * 0.48} 820 ${W * 0.56} 758 L${W * 0.61} 758 Q ${W * 0.58} 840 ${W * 0.68} ${H} Z" fill="${d}" opacity="0.45"/>`);
             break;
         }
         case 'night':
         default: {
-            background = `<radialGradient id="bg" cx="0.5" cy="0.6" r="0.8"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${a}"/></radialGradient>`;
-            shapes.push(`<circle cx="${between(500, 1100)}" cy="${between(400, 640)}" r="520" fill="${b}" opacity="0.22" filter="url(#haze)"/>`);
-            for (let i = 0; i < 30; i += 1) {
-                const radius = between(14, 92);
-                const palette = [b, d, c, b];
-                shapes.push(`<circle cx="${between(0, W)}" cy="${between(120, 920)}" r="${radius}" fill="${palette[i % palette.length]}" opacity="${(0.2 + rand() * 0.6).toFixed(2)}" filter="url(#${radius > 50 ? 'soft' : 'mid'})"/>`);
+            background = `<radialGradient id="bg" cx="0.5" cy="0.42" r="0.78"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${a}"/></radialGradient>`;
+            // Warm architectural gallery pools of light
+            const beamXs = [between(320, 440), between(740, 860), between(1140, 1280)];
+            for (const bx of beamXs) {
+                shapes.push(`<polygon points="${bx - 36},0 ${bx + 36},0 ${bx + 240},760 ${bx - 240},760" fill="${b}" opacity="0.16" filter="url(#soft)"/>`);
+                shapes.push(`<rect x="${bx - 88}" y="220" width="176" height="248" fill="${d}" opacity="0.14"/>`);
+                shapes.push(`<rect x="${bx - 76}" y="232" width="152" height="224" fill="${b}" opacity="0.34"/>`);
+                shapes.push(`<circle cx="${bx}" cy="84" r="14" fill="${d}" opacity="0.88" filter="url(#fine)"/>`);
             }
+            // Timber gallery floor + soft reflections
+            shapes.push(`<rect x="0" y="754" width="${W}" height="246" fill="${a}" opacity="0.92"/>`);
+            shapes.push(`<line x1="0" y1="754" x2="${W}" y2="754" stroke="${d}" stroke-width="2" opacity="0.22"/>`);
             break;
         }
     }
@@ -306,12 +387,12 @@ function createArtworkSvg(art: ArtSpec, seedKey: string): string {
         `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">`,
         '<defs>',
         background,
-        '<filter id="fine" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="3"/></filter>',
-        '<filter id="mid" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="12"/></filter>',
-        '<filter id="soft" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="34"/></filter>',
-        '<filter id="haze" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="90"/></filter>',
-        `<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="${hashString(seedKey) % 997}" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 0.16"/></feComponentTransfer></filter>`,
-        '<radialGradient id="vignette" cx="0.5" cy="0.5" r="0.75"><stop offset="0.55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.32"/></radialGradient>',
+        '<filter id="fine" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="2.5"/></filter>',
+        '<filter id="mid" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="10"/></filter>',
+        '<filter id="soft" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="28"/></filter>',
+        '<filter id="haze" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="82"/></filter>',
+        `<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="${hashString(seedKey) % 997}" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 0.08"/></feComponentTransfer></filter>`,
+        '<radialGradient id="vignette" cx="0.5" cy="0.5" r="0.78"><stop offset="0.6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.24"/></radialGradient>',
         '</defs>',
         `<rect width="${W}" height="${H}" fill="url(#bg)"/>`,
         ...shapes,
@@ -325,9 +406,9 @@ function createArtworkSvg(art: ArtSpec, seedKey: string): string {
 }
 
 const THEME_COLORS: Record<string, { light: string; dark: string; mark: string; markInk: string }> = {
-    corporate: { light: '#f6f1e8', dark: '#151311', mark: '#a23b2a', markInk: '#fbf6ee' },
-    blog: { light: '#fbfbf9', dark: '#111314', mark: '#1f2328', markInk: '#fbfbf9' },
-    nginx: { light: '#f4f3ee', dark: '#0f1411', mark: '#2f6b4f', markInk: '#f4f3ee' },
+    corporate: { light: '#f6f7f5', dark: '#111316', mark: '#9b2c22', markInk: '#fbfbfa' },
+    blog: { light: '#f8f9f8', dark: '#101214', mark: '#181b1f', markInk: '#f8f9f8' },
+    nginx: { light: '#f5f7f6', dark: '#0e1411', mark: '#1f5c3f', markInk: '#f5f7f6' },
 };
 
 function createFaviconSvg(templateName: string, title: string): string {
@@ -349,75 +430,82 @@ const BASE_CSS = `
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-behavior: smooth; }
 body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 16px/1.7 var(--font-body); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 [data-lang][hidden] { display: none !important; }
-a { color: inherit; text-decoration: none; transition: color 0.15s ease; }
+a { color: inherit; text-decoration: none; transition: color 0.16s cubic-bezier(0.22, 1, 0.36, 1); }
 a:hover { color: var(--accent); }
-a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
 img { display: block; max-width: 100%; height: auto; }
-h1, h2, h3, h4 { margin: 0; font-family: var(--font-display); color: var(--ink); font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; }
-p { margin: 0; }
-.@main { flex: 1; padding-bottom: 72px; }
+h1, h2, h3, h4 { margin: 0; font-family: var(--font-display); color: var(--ink); font-weight: 700; line-height: 1.22; letter-spacing: -0.015em; text-wrap: balance; }
+p { margin: 0; text-wrap: pretty; }
+.@skip { position: absolute; left: 16px; top: -64px; z-index: 40; padding: 10px 16px; border-radius: 6px; background: var(--ink); color: var(--bg); font: 600 14px/1 var(--font-ui); }
+.@skip:focus { top: 16px; }
+.@sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.@main { flex: 1; padding-bottom: 80px; }
 .@wrap { width: min(100% - 40px, var(--max)); margin-inline: auto; }
-.@lang { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; }
-.@lang button { appearance: none; border: 0; background: transparent; color: var(--muted); font: 500 12px/1 var(--font-ui); padding: 6px 10px; border-radius: 999px; cursor: pointer; }
+.@lang { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+.@lang button { appearance: none; border: 0; background: transparent; color: var(--muted); font: 500 12.5px/1 var(--font-ui); min-height: 28px; padding: 6px 11px; border-radius: 999px; cursor: pointer; transition: background-color 0.16s ease, color 0.16s ease; }
+.@lang button:hover { color: var(--ink); }
 .@lang button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
 .@media { position: relative; display: block; overflow: hidden; border-radius: var(--radius); background: var(--line); }
-.@media img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; transition: transform 0.6s ease; }
+.@media img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1); }
 .@media::after { content: ""; position: absolute; inset: 0; background: var(--image-scrim); pointer-events: none; }
-a.@media:hover img { transform: scale(1.025); }
-.@kicker { display: inline-block; margin-bottom: 10px; font: 600 12px/1.2 var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
-.@byline { font: 13px/1.6 var(--font-ui); color: var(--muted); }
-.@byline > span + span::before { content: "·"; margin: 0 8px; opacity: 0.6; }
+a.@media:hover img { transform: scale(1.024); }
+.@section-link { font-weight: 600; color: var(--accent); }
+.@byline { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; font: 13.5px/1.6 var(--font-ui); color: var(--muted); }
+.@byline > span + span::before { content: "·"; margin: 0 8px; opacity: 0.55; }
 .@dek { color: var(--muted); }
-.@section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 0 0 22px; padding-bottom: 12px; border-bottom: 1px solid var(--ink); font: 700 13px/1.2 var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; }
-.@section-title a { font-weight: 500; color: var(--muted); letter-spacing: 0.02em; text-transform: none; }
+.@section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 0 0 24px; padding-bottom: 12px; border-bottom: 1px solid var(--ink); font: 650 14px/1.3 var(--font-ui); letter-spacing: 0.01em; }
+.@section-title a { display: inline-flex; align-items: center; min-height: 28px; font-weight: 500; font-size: 13.5px; color: var(--muted); }
+.@section-title a:hover { color: var(--accent); }
 .@rows { list-style: none; margin: 0; padding: 0; }
-.@rows li { display: grid; grid-template-columns: 112px 1fr auto; gap: 18px; align-items: baseline; padding: 14px 0; border-bottom: 1px solid var(--line); }
-.@rows time { font: 13px/1.4 var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.@rows li { display: grid; grid-template-columns: 112px 1fr auto; gap: 18px; align-items: baseline; padding: 15px 0; border-bottom: 1px solid var(--line); }
+.@rows time { font: 13px/1.4 var(--font-ui); color: var(--muted); font-variant-numeric: tabular-nums; }
 .@rows a { font-family: var(--font-display); font-size: 18px; font-weight: 600; }
-.@rows .@tag { font: 12px/1.4 var(--font-ui); color: var(--muted); }
-.@article { max-width: 760px; margin-top: 56px; }
+.@rows .@tag { font: 13px/1.4 var(--font-ui); color: var(--muted); }
+.@article { max-width: 760px; margin-top: 52px; }
 .@article-head { margin-bottom: 32px; }
-.@article-title { font-size: clamp(32px, 5vw, 48px); line-height: 1.15; margin-bottom: 18px; }
-.@article .@dek { font-size: 20px; line-height: 1.6; margin-bottom: 20px; }
+.@article-title { font-size: clamp(32px, 4.8vw, 48px); line-height: 1.14; margin-bottom: 16px; }
+.@article .@dek { font-size: 19px; line-height: 1.62; margin-bottom: 18px; }
 .@figure { margin: 0 0 40px; }
 .@figure .@media img { aspect-ratio: 16 / 10; }
-.@figure figcaption { margin-top: 10px; font: 13px/1.6 var(--font-ui); color: var(--muted); }
-.@prose { font-family: var(--font-prose, var(--font-body)); font-size: 18px; line-height: 1.85; }
-.@prose p + p { margin-top: 1.2em; }
+.@figure figcaption { margin-top: 10px; font: 13.5px/1.6 var(--font-ui); color: var(--muted); }
+.@prose { font-family: var(--font-prose, var(--font-body)); font-size: 18px; line-height: 1.85; max-width: 66ch; }
+.@prose p + p { margin-top: 1.25em; }
 .@facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 0 0 36px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--line); }
 .@facts div { padding: 14px 16px; background: var(--surface); }
-.@facts dt { font: 600 11px/1.3 var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.@facts dt { font: 600 12px/1.35 var(--font-ui); color: var(--muted); margin-bottom: 4px; }
 .@facts dd { margin: 0; font: 600 15px/1.5 var(--font-ui); }
-.@tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 40px; }
-.@tags span { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; font: 13px/1.5 var(--font-ui); color: var(--muted); }
-.@pager { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--line); }
-.@pager a { display: block; }
-.@pager small { display: block; margin-bottom: 4px; font: 12px/1.4 var(--font-ui); color: var(--muted); letter-spacing: 0.04em; }
+.@tags { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--line); font: 13.5px/1.5 var(--font-ui); color: var(--muted); }
+.@pager { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 44px; padding-top: 24px; border-top: 1px solid var(--line); }
+.@pager a { display: block; padding: 6px 0; }
+.@pager small { display: block; margin-bottom: 4px; font: 13px/1.4 var(--font-ui); color: var(--muted); }
 .@pager strong { font-family: var(--font-display); font-size: 17px; line-height: 1.4; }
 .@pager .@next { text-align: right; }
 .@related { margin-top: 72px; }
 .@cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
 .@card h3 { font-size: 20px; line-height: 1.35; margin: 14px 0 8px; }
-.@card .@dek { font-size: 15px; line-height: 1.6; margin-bottom: 10px; }
-.@page-head { margin: 56px auto 36px; max-width: 760px; }
+.@card .@dek { font-size: 15px; line-height: 1.62; margin-bottom: 10px; }
+.@page-head { margin: 52px auto 36px; max-width: 760px; }
 .@page-head h1 { font-size: clamp(30px, 4.5vw, 42px); margin-bottom: 12px; }
 .@page-head p { color: var(--muted); font-size: 17px; }
 .@narrow { max-width: 760px; }
 .@archive-month { margin-top: 40px; }
-.@archive-month h2 { font: 600 14px/1.3 var(--font-ui); color: var(--muted); letter-spacing: 0.04em; margin-bottom: 4px; }
-.@missing { max-width: 640px; margin: 96px auto 64px; text-align: center; }
-.@missing .@code { font: 600 13px/1 var(--font-mono); letter-spacing: 0.3em; color: var(--accent); margin-bottom: 18px; }
+.@archive-month h2 { font: 600 15px/1.35 var(--font-ui); color: var(--muted); margin-bottom: 6px; }
+.@missing { max-width: 640px; margin: 88px auto 64px; text-align: center; }
 .@missing h1 { font-size: clamp(30px, 5vw, 44px); margin-bottom: 14px; }
 .@missing p { color: var(--muted); font-size: 17px; }
+.@missing .@code { font: 600 13px/1.4 var(--font-mono); letter-spacing: 0.2em; color: var(--accent); margin-bottom: 14px; }
 .@actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 28px; }
-.@button { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 20px; border-radius: 999px; border: 1px solid var(--ink); font: 600 14px/1 var(--font-ui); }
+.@button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 22px; border-radius: 999px; border: 1px solid var(--ink); font: 600 14px/1 var(--font-ui); transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease; }
 .@button-solid { background: var(--ink); color: var(--bg); }
 .@button-solid:hover { color: var(--bg); opacity: 0.88; }
 .@foot { margin-top: auto; border-top: 1px solid var(--line); padding: 40px 0 48px; font: 14px/1.7 var(--font-ui); color: var(--muted); }
 .@foot-inner { display: grid; grid-template-columns: 1.4fr 1fr; gap: 24px 48px; }
 .@foot strong { display: block; color: var(--ink); font-family: var(--font-display); font-size: 18px; margin-bottom: 6px; }
-.@foot nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 22px; align-self: start; }
-.@fine { grid-column: 1 / -1; padding-top: 20px; border-top: 1px solid var(--line); font-size: 13px; }
+.@foot nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 22px; align-self: start; }
+.@foot nav a { display: inline-flex; align-items: center; min-height: 32px; }
+.@fine { grid-column: 1 / -1; padding-top: 20px; border-top: 1px solid var(--line); font-size: 13px; text-wrap: pretty; }
+.@fine-contact { white-space: nowrap; }
+[aria-current="page"] { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 1.5px; }
 @media (max-width: 860px) {
   .@cards { grid-template-columns: 1fr 1fr; gap: 28px 20px; }
   .@foot-inner { grid-template-columns: 1fr; }
@@ -428,123 +516,192 @@ a.@media:hover img { transform: scale(1.025); }
 }
 @media (max-width: 600px) {
   .@cards { grid-template-columns: 1fr; }
-  .@rows li { grid-template-columns: 1fr; gap: 2px; }
+  .@rows li { grid-template-columns: 1fr; gap: 4px; }
   .@rows .@tag { display: none; }
   .@facts { grid-template-columns: 1fr; }
   .@pager { grid-template-columns: 1fr; }
   .@pager .@next { text-align: left; }
-  .@article { margin-top: 36px; }
+  .@article { margin-top: 32px; }
   .@prose { font-size: 17px; }
+  .@fine-contact { white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+  a.@media:hover img { transform: none; }
 }
 `;
 
 const THEME_CSS: Record<string, string> = {
     corporate: `
-:root { --bg: #f6f1e8; --surface: #fffdf8; --ink: #1d1a16; --muted: #6b6258; --line: rgba(29, 26, 22, 0.14); --accent: #a23b2a;
+:root { --bg: #f6f7f5; --surface: #ffffff; --ink: #17181b; --muted: #525760; --line: rgba(23, 24, 27, 0.13); --accent: #9b2c22;
   --font-body: var(--font-serif); --font-display: var(--font-serif); --font-prose: var(--font-serif); --radius: 2px; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #151311; --surface: #1c1a17; --ink: #ece6dc; --muted: #a49b8f; --line: rgba(236, 230, 220, 0.14); --accent: #e07a5f;
+  :root { --bg: #111316; --surface: #181b20; --ink: #eef0f3; --muted: #98a1ac; --line: rgba(238, 240, 243, 0.14); --accent: #e57a67;
     --image-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.18)); }
 }
-.@mast-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); font: 12px/1.4 var(--font-ui); color: var(--muted); letter-spacing: 0.04em; }
-.@mast-brand { padding: 34px 0 26px; text-align: center; }
-.@brand { display: inline-block; font-family: var(--font-serif); font-size: clamp(38px, 7vw, 72px); font-weight: 700; letter-spacing: -0.02em; line-height: 1; }
-.@tagline { margin-top: 12px; font-style: italic; color: var(--muted); font-size: 16px; }
-.@nav { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 28px; padding: 12px 0; border-top: 3px double var(--ink); border-bottom: 1px solid var(--ink); font: 600 13px/1.6 var(--font-ui); letter-spacing: 0.06em; }
-.@lead { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px; align-items: center; padding: 44px 0; border-bottom: 1px solid var(--line); }
-.@lead-title { font-size: clamp(32px, 4.4vw, 50px); line-height: 1.12; margin-bottom: 18px; }
-.@lead .@dek { font-size: 19px; line-height: 1.6; margin-bottom: 18px; }
-.@grid { padding: 40px 0; border-bottom: 1px solid var(--line); }
+.@mast-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); font: 13px/1.4 var(--font-ui); color: var(--muted); }
+.@mast-brand { padding: 30px 0 24px; text-align: center; }
+.@brand { display: inline-block; font-family: var(--font-serif); font-size: clamp(36px, 6.2vw, 68px); font-weight: 700; letter-spacing: -0.025em; line-height: 1.04; }
+.@tagline { margin-top: 10px; color: var(--muted); font: 15.5px/1.55 var(--font-body); }
+html[lang="en-US"] .@tagline { font-style: italic; }
+.@nav { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 28px; padding: 10px 0; border-top: 3px double var(--ink); border-bottom: 1px solid var(--ink); font: 600 14px/1.4 var(--font-ui); }
+.@nav a { display: inline-flex; align-items: center; min-height: 32px; }
+/* Taste 'field' asymmetric broadsheet lead: text column + anchored index opposite primary plate */
+.@field { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 36px 44px; align-items: stretch; padding: 44px 0; border-bottom: 1px solid var(--line); }
+.@field-copy { display: flex; flex-direction: column; justify-content: space-between; gap: 28px; min-width: 0; }
+.@field-copy > div:first-child { margin-top: -10px; }
+.@lead-title { font-size: clamp(32px, 4.2vw, 48px); line-height: 1.12; margin-bottom: 16px; }
+.@field .@dek { font-size: 18px; line-height: 1.62; margin-bottom: 18px; }
+.@field-index { border-top: 1px solid var(--line); padding-top: 16px; }
+.@field-index-label { font: 600 12.5px/1.3 var(--font-ui); color: var(--muted); margin-bottom: 10px; }
+.@field-index ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.@field-index li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 15px; }
+.@field-index li a { font-weight: 600; }
+.@field-index li span { font: 12.5px/1.4 var(--font-ui); color: var(--muted); white-space: nowrap; }
+.@field-plate { display: flex; flex-direction: column; justify-content: flex-start; }
+.@field-plate .@media img { aspect-ratio: 16 / 10; }
+.@field-caption { margin-top: 10px; font: 13px/1.55 var(--font-ui); color: var(--muted); }
+/* Asymmetric 2-over-1 editorial spread (breaks equal 3-card grid monotony) */
+.@spread { padding: 44px 0; border-bottom: 1px solid var(--line); }
+.@spread-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 36px; align-items: start; }
+.@spread-feature h3 { font-size: clamp(24px, 2.8vw, 30px); line-height: 1.25; margin: 16px 0 10px; }
+.@spread-feature .@dek { font-size: 16px; line-height: 1.65; margin-bottom: 12px; }
+.@spread-stack { display: flex; flex-direction: column; gap: 24px; }
+.@spread-item { display: grid; grid-template-columns: 164px minmax(0, 1fr); gap: 18px; align-items: start; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.@spread-item:last-child { padding-bottom: 0; border-bottom: 0; }
+.@spread-item h3 { font-size: 19px; line-height: 1.32; margin-bottom: 8px; }
+.@spread-item .@dek { font-size: 14.5px; line-height: 1.58; margin-bottom: 8px; }
 .@split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 56px; padding-top: 44px; }
 .@stream article { display: grid; grid-template-columns: 220px 1fr; gap: 24px; padding: 22px 0; border-bottom: 1px solid var(--line); }
 .@stream article:first-of-type { padding-top: 0; }
 .@stream h3 { font-size: 22px; margin-bottom: 8px; }
-.@stream .@dek { font-size: 15px; margin-bottom: 8px; }
+.@stream .@dek { font-size: 15.5px; margin-bottom: 10px; }
 .@picks { list-style: none; margin: 0; padding: 0; counter-reset: pick; }
-.@picks li { counter-increment: pick; display: grid; grid-template-columns: 36px 1fr; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
-.@picks li::before { content: counter(pick); font: italic 700 26px/1 var(--font-serif); color: var(--accent); }
-.@picks a { font-weight: 600; font-size: 17px; line-height: 1.4; }
-.@note { margin-top: 36px; padding: 22px; background: var(--surface); border: 1px solid var(--line); }
+.@picks li { counter-increment: pick; display: grid; grid-template-columns: 32px 1fr; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.@picks li::before { content: counter(pick); font: 700 22px/1.1 var(--font-serif); color: var(--accent); font-variant-numeric: tabular-nums; }
+.@picks a { font-weight: 600; font-size: 17px; line-height: 1.4; display: inline-block; margin-bottom: 4px; }
+.@note { margin-top: 32px; padding: 22px; background: var(--surface); border: 1px solid var(--line); }
+.@note strong { display: block; font-size: 16px; }
 .@note p { font-size: 15px; color: var(--muted); margin: 8px 0 14px; }
-.@note a { font: 600 13px/1 var(--font-ui); color: var(--accent); }
-@media (max-width: 860px) {
-  .@lead, .@split { grid-template-columns: 1fr; gap: 28px; }
-  .@stream article { grid-template-columns: 140px 1fr; gap: 16px; }
+.@note a { display: inline-flex; align-items: center; min-height: 32px; font: 600 13.5px/1 var(--font-ui); color: var(--accent); }
+@media (max-width: 900px) {
+  .@field, .@spread-grid, .@split { grid-template-columns: 1fr; gap: 28px; }
+  .@field-plate { order: -1; }
+  .@stream article { grid-template-columns: 160px 1fr; gap: 16px; }
 }
 @media (max-width: 600px) {
-  .@mast-top > span { font-size: 11px; }
-  .@nav { justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; white-space: nowrap; gap: 22px; scrollbar-width: none; }
-  .@stream article { grid-template-columns: 1fr; }
+  .@mast-top > span { font-size: 12px; }
+  .@nav { justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; white-space: nowrap; gap: 20px; scrollbar-width: none; }
+  .@nav a { min-height: 40px; }
+  .@spread-item, .@stream article { grid-template-columns: 1fr; gap: 14px; }
 }
 `,
     blog: `
-:root { --bg: #fbfbf9; --surface: #ffffff; --ink: #1f2328; --muted: #59636e; --line: #e6e6e1; --accent: #2f6f62; --max: 880px; --radius: 6px;
+:root { --bg: #f8f9f8; --surface: #ffffff; --ink: #181b1f; --muted: #59636e; --line: #e2e5e3; --accent: #1d5d51; --max: 960px; --radius: 4px;
   --font-body: var(--font-ui); --font-display: var(--font-ui); --font-prose: var(--font-ui); }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #111314; --surface: #181b1c; --ink: #e6e8e6; --muted: #9aa3a0; --line: #262a2b; --accent: #7cc4b2;
+  :root { --bg: #101214; --surface: #171a1d; --ink: #e8ecea; --muted: #9aa3a0; --line: #252a2d; --accent: #74c2b1;
     --image-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.02), rgba(0, 0, 0, 0.16)); }
 }
-.@bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 28px 0; border-bottom: 1px solid var(--line); }
-.@brand { display: inline-flex; align-items: center; gap: 14px; }
-.@avatar { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--ink); color: var(--bg); font: 600 18px/1 var(--font-ui); }
-.@brand strong { display: block; font-size: 17px; font-weight: 650; line-height: 1.2; }
-.@brand small { display: block; font-size: 13px; color: var(--muted); }
-.@nav { display: flex; align-items: center; gap: 22px; font-size: 14px; color: var(--muted); }
+.@bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 24px 0; border-bottom: 1px solid var(--line); }
+.@brand { display: inline-flex; align-items: baseline; gap: 10px; }
+.@brand strong { font-size: 18px; font-weight: 720; letter-spacing: -0.02em; line-height: 1.2; }
+.@brand small { font-size: 13px; color: var(--muted); }
+.@bar-end { display: flex; align-items: center; gap: 22px; }
+.@nav { display: flex; align-items: center; gap: 20px; font-size: 14px; color: var(--muted); }
+.@nav a { display: inline-flex; align-items: center; min-height: 32px; }
 .@nav a:hover { color: var(--ink); }
-.@intro { padding: 56px 0 24px; }
-.@intro p { font-size: clamp(22px, 3.2vw, 28px); line-height: 1.5; font-weight: 500; letter-spacing: -0.01em; max-width: 680px; }
-.@posts { margin-top: 16px; }
-.@post { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 32px; align-items: center; padding: 30px 0; border-top: 1px solid var(--line); }
-.@post .@meta { font: 13px/1.5 var(--font-mono); color: var(--muted); margin-bottom: 8px; }
-.@post h2 { font-size: 24px; font-weight: 650; margin-bottom: 8px; }
-.@post .@dek { font-size: 16px; }
+/* Taste 'mosaic' contact-sheet opening: two offset film frames bridged by the display statement */
+.@mosaic { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) minmax(0, 3fr); gap: 24px 28px; padding: 40px 0 48px; align-items: center; }
+.@mosaic-top { grid-column: 1 / 3; }
+.@mosaic-meta { grid-column: 3 / 4; align-self: end; font: 13.5px/1.6 var(--font-ui); color: var(--muted); }
+.@mosaic-meta strong { display: block; color: var(--ink); font-size: 15px; margin-bottom: 4px; }
+.@mosaic-title { grid-column: 1 / -1; font-size: clamp(28px, 4vw, 44px); font-weight: 680; line-height: 1.22; letter-spacing: -0.025em; max-width: 24ch; padding: 8px 0; }
+.@mosaic-context { grid-column: 1 / 2; align-self: start; font-size: 15px; color: var(--muted); line-height: 1.65; }
+.@mosaic-context a { display: inline-flex; align-items: center; min-height: 32px; margin-top: 10px; font-weight: 600; color: var(--accent); }
+.@mosaic-bottom { grid-column: 2 / 4; }
+.@posts { margin-top: 8px; }
+.@post { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 36px; align-items: center; padding: 30px 0; border-top: 1px solid var(--line); }
+.@post h3 { font-size: 24px; font-weight: 660; margin-bottom: 10px; }
+.@post .@dek { font-size: 16px; margin-bottom: 12px; }
+.@post .@meta { font: 13px/1.5 var(--font-ui); color: var(--muted); font-variant-numeric: tabular-nums; }
 .@article-title { font-weight: 700; letter-spacing: -0.02em; }
-.@kicker { color: var(--muted); }
-@media (max-width: 680px) {
-  .@bar { flex-wrap: wrap; padding: 20px 0; }
+@media (max-width: 720px) {
+  .@bar { flex-wrap: wrap; padding: 18px 0; gap: 14px; }
+  .@bar-end { width: 100%; justify-content: space-between; padding-top: 10px; border-top: 1px solid var(--line); }
   .@nav { gap: 16px; }
+  .@nav a { min-height: 36px; }
+  .@mosaic { grid-template-columns: 1fr; gap: 18px; padding: 28px 0 36px; }
+  .@mosaic-top { grid-column: auto; margin-right: 10vw; }
+  .@mosaic-meta, .@mosaic-title, .@mosaic-context { grid-column: auto; }
+  .@mosaic-title { font-size: 23px; max-width: none; }
+  .@mosaic-bottom { grid-column: auto; margin-left: 14vw; }
   .@post { grid-template-columns: 1fr; gap: 16px; }
   .@post .@media { order: -1; }
 }
 `,
     nginx: `
-:root { --bg: #f4f3ee; --surface: #ffffff; --ink: #17201b; --muted: #5d6a62; --line: rgba(23, 32, 27, 0.12); --accent: #2f6b4f; --accent-soft: #e3eee6; --warm: #c8682a; --radius: 10px;
+:root { --bg: #f5f7f6; --surface: #ffffff; --ink: #132019; --muted: #4e5e54; --line: rgba(19, 32, 25, 0.12); --accent: #1f5c3f; --accent-soft: #e2efe7; --warm: #9b4312; --radius: 8px;
   --font-body: var(--font-ui); --font-display: var(--font-ui); --font-prose: var(--font-ui); }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0f1411; --surface: #161d19; --ink: #e5ece7; --muted: #9db0a5; --line: rgba(229, 236, 231, 0.12); --accent: #7fc4a0; --accent-soft: rgba(127, 196, 160, 0.14); --warm: #e9965c;
+  :root { --bg: #0e1411; --surface: #151e19; --ink: #e6efe9; --muted: #99aea2; --line: rgba(230, 239, 233, 0.13); --accent: #7ec49f; --accent-soft: rgba(126, 196, 159, 0.14); --warm: #ea9a64;
     --image-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.02), rgba(0, 0, 0, 0.2)); }
 }
-.@bar { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid var(--line); }
+.@bar { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
 .@bar-inner { display: flex; align-items: center; gap: 28px; min-height: 64px; }
-.@brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 750; font-size: 17px; letter-spacing: -0.01em; }
-.@mark { width: 26px; height: 26px; border-radius: 8px; background: var(--accent); box-shadow: inset -8px -8px 0 color-mix(in srgb, var(--warm) 80%, transparent); }
-.@nav { display: flex; gap: 20px; font-size: 14px; color: var(--muted); margin-right: auto; }
-.@hero { padding: 64px 0 40px; }
-.@eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 600 13px/1 var(--font-ui); margin-bottom: 18px; }
-.@hero h1 { font-size: clamp(36px, 6vw, 64px); line-height: 1.05; letter-spacing: -0.03em; margin-bottom: 16px; }
-.@hero p { font-size: 18px; color: var(--muted); max-width: 640px; }
-.@events { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 24px; }
+/* Flush wordmark aligns cleanly to 0px against the page H1 left edge */
+.@brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 760; font-size: 17px; letter-spacing: -0.015em; white-space: nowrap; }
+.@brand-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--accent); flex: none; }
+.@nav { display: flex; align-items: center; gap: 20px; font-size: 14px; color: var(--muted); margin-right: auto; }
+.@nav a { display: inline-flex; align-items: center; min-height: 36px; white-space: nowrap; }
+.@nav a:hover { color: var(--ink); }
+/* Taste 'horizon' editorial opening: monumental weekend dates opposite lead weekend photograph */
+.@horizon { padding: 48px 0 44px; border-bottom: 1px solid var(--line); }
+.@horizon-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 36px 44px; align-items: end; }
+.@horizon-copy { display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
+.@horizon-copy h1 { font-size: clamp(38px, 5.4vw, 62px); line-height: 1.04; letter-spacing: -0.03em; }
+.@horizon-copy p { font-size: 17px; color: var(--muted); max-width: 44ch; line-height: 1.62; }
+.@horizon-edition { font: 500 13.5px/1.4 var(--font-ui); color: var(--muted); }
+.@ts-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 22px; margin-top: 6px; border-radius: 999px; background: var(--accent); color: #ffffff; font: 600 14.5px/1 var(--font-ui); transition: opacity 0.16s ease, transform 0.16s ease; }
+.@ts-btn:hover { color: #ffffff; opacity: 0.9; transform: translateY(-1px); }
+@media (prefers-color-scheme: dark) {
+  .@ts-btn { color: #0b1610; }
+  .@ts-btn:hover { color: #0b1610; }
+}
+.@horizon-lead { display: flex; flex-direction: column; gap: 12px; }
+.@horizon-caption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 14px; font: 13.5px/1.5 var(--font-ui); color: var(--muted); }
+.@horizon-caption a { font-size: 16px; font-weight: 680; color: var(--ink); }
+.@horizon-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font: 13px/1.5 var(--font-ui); color: var(--muted); padding-top: 8px; border-top: 1px solid var(--line); }
+.@horizon-facts span strong { color: var(--ink); font-weight: 600; margin-inline-start: 6px; }
+.@events-wrap { margin-top: 44px; }
+.@events { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+.@event { display: grid; grid-template-columns: minmax(0, 1fr); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; transition: border-color 0.18s ease, transform 0.18s ease; }
+.@event:hover { border-color: var(--accent); transform: translateY(-2px); }
+.@event .@media { border-radius: 0; }
+.@event-body { display: flex; flex-direction: column; gap: 10px; padding: 20px 22px 22px; }
+.@event h3 { font-size: 21px; line-height: 1.3; }
+.@event .@dek { font-size: 15px; line-height: 1.6; }
+.@event dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: auto 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13.5px; }
+.@event dt { color: var(--muted); }
+.@event dd { margin: 0; font-weight: 600; }
+.@event dd a { color: var(--warm); }
 .@feature { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 40px; align-items: center; }
 .@feature h3 { font-size: clamp(24px, 3vw, 32px); margin: 0 0 12px; }
 .@feature .@dek { font-size: 17px; margin-bottom: 14px; }
-.@event { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; transition: transform 0.2s ease, box-shadow 0.2s ease; }
-.@event:hover { transform: translateY(-2px); box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.35); }
-.@event .@media { border-radius: 0; }
-.@event-body { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px 20px; flex: 1; }
-.@event h3 { font-size: 19px; }
-.@badge { align-self: flex-start; padding: 4px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 600 12px/1.3 var(--font-ui); }
-.@event dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: auto 0 0; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 13px; }
-.@event dt { color: var(--muted); }
-.@event dd { margin: 0; font-weight: 600; }
 .@block { margin-top: 56px; }
 .@section-title { border-bottom-color: var(--line); }
 .@facts { border-radius: var(--radius); }
-.@kicker { color: var(--warm); }
-@media (max-width: 640px) {
-  .@events, .@feature { grid-template-columns: 1fr; gap: 20px; }
-  .@nav { display: none; }
-  .@bar-inner { justify-content: space-between; }
-  .@hero { padding: 40px 0 28px; }
+.@section-link { color: var(--warm); }
+@media (max-width: 860px) {
+  .@horizon-grid, .@feature { grid-template-columns: 1fr; gap: 24px; }
+  .@events { grid-template-columns: 1fr; gap: 20px; }
+}
+@media (max-width: 720px) {
+  .@bar-inner { flex-wrap: wrap; gap: 0; padding-top: 10px; min-height: 56px; justify-content: space-between; }
+  .@nav { order: 3; width: 100%; margin: 10px 0 0; padding: 6px 0; border-top: 1px solid var(--line); overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; gap: 18px; }
+  .@nav a { min-height: 40px; }
+  .@horizon { padding: 28px 0 32px; }
 }
 `,
 };
@@ -552,19 +709,25 @@ const THEME_CSS: Record<string, string> = {
 // ── layout ──────────────────────────────────────────────────
 
 const UI = {
+    skip: t('跳至正文', 'Skip to content'),
     home: t('首页', 'Home'),
     archive: t('归档', 'Archive'),
     about: t('关于', 'About'),
+    inThisIssue: t('本期刊载', 'In this issue'),
+    featured: t('本期精选', 'Featured stories'),
     latest: t('最新文章', 'Latest'),
+    recentNotes: t('近期影像笔记', 'Recent notebooks'),
     picks: t('编辑推荐', 'Editors\' picks'),
     readMore: t('继续阅读', 'Keep reading'),
     allPosts: t('全部文章', 'All posts'),
     newer: t('较新的一篇', 'Newer'),
     older: t('较早的一篇', 'Older'),
+    section: t('栏目', 'Section'),
     when: t('时间', 'When'),
     where: t('地点', 'Where'),
     price: t('费用', 'Price'),
     contact: t('来信', 'Write to us'),
+    contactPrefix: t('来信：', 'Write to us: '),
     notFoundTitle: t('页面不存在', 'Page not found'),
     notFoundCopy: t('你要找的页面可能已经移动、更名或被删除。', 'The page you are looking for may have moved, been renamed or removed.'),
     backHome: t('返回首页', 'Back to home'),
@@ -585,29 +748,37 @@ function langSwitch(): string {
         + '</div>';
 }
 
-function navLinks(site: SiteModel, includeSections: boolean): string {
-    const links = [`<a href="/">${bi(UI.home)}</a>`];
+function navLink(href: string, label: Bilingual, currentPath: string): string {
+    const active = currentPath === href ? ' aria-current="page"' : '';
+    return `<a href="${href}"${active}>${bi(label)}</a>`;
+}
+
+function navLinks(site: SiteModel, includeSections: boolean, currentPath: string, includeHome = true): string {
+    const links: string[] = [];
+    if (includeHome) {
+        links.push(navLink('/', UI.home, currentPath));
+    }
     if (includeSections) {
         for (const section of site.content.sections) {
-            links.push(`<a href="/section/${slugify(section.en)}">${bi(section)}</a>`);
+            links.push(navLink(`/section/${slugify(section.en)}`, section, currentPath));
         }
     }
-    links.push(`<a href="/archive">${bi(UI.archive)}</a>`, `<a href="/about">${bi(UI.about)}</a>`);
+    links.push(navLink('/archive', UI.archive, currentPath), navLink('/about', UI.about, currentPath));
     return links.join('');
 }
 
-function renderHeader(site: SiteModel): string {
+function renderHeader(site: SiteModel, currentPath: string): string {
     const title = escapeHtml(site.title);
     if (site.templateName === 'blog') {
         return `<header class="${cx('wrap bar')}">`
-            + `<a class="${cx('brand')}" href="/"><span class="${cx('avatar')}" aria-hidden="true">${escapeHtml(site.content.articles[0]?.author.en.charAt(0) || 'C')}</span><span><strong>${title}</strong><small>${bi(site.content.kicker)}</small></span></a>`
-            + `<nav class="${cx('nav')}" aria-label="Main">${navLinks(site, false)}${langSwitch()}</nav>`
+            + `<a class="${cx('brand')}" href="/"><strong>${title}</strong><small>${bi(site.content.kicker)}</small></a>`
+            + `<div class="${cx('bar-end')}"><nav class="${cx('nav')}" aria-label="Main">${navLinks(site, false, currentPath)}</nav>${langSwitch()}</div>`
             + '</header>';
     }
     if (site.templateName === 'nginx') {
         return `<header class="${cx('bar')}"><div class="${cx('wrap bar-inner')}">`
-            + `<a class="${cx('brand')}" href="/"><span class="${cx('mark')}" aria-hidden="true"></span>${title}</a>`
-            + `<nav class="${cx('nav')}" aria-label="Main">${navLinks(site, true).replace(`<a href="/">${bi(UI.home)}</a>`, '')}</nav>`
+            + `<a class="${cx('brand')}" href="/">${title}<span class="${cx('brand-dot')}" aria-hidden="true"></span></a>`
+            + `<nav class="${cx('nav')}" aria-label="Main">${navLinks(site, true, currentPath, false)}</nav>`
             + langSwitch()
             + '</div></header>';
     }
@@ -616,14 +787,14 @@ function renderHeader(site: SiteModel): string {
     return `<header>`
         + `<div class="${cx('wrap mast-top')}"><span>${bi(issue)} · ${bi(date)}</span>${langSwitch()}</div>`
         + `<div class="${cx('wrap mast-brand')}"><a class="${cx('brand')}" href="/">${title}</a><p class="${cx('tagline')}">${bi(site.content.tagline)}</p></div>`
-        + `<nav class="${cx('wrap nav')}" aria-label="Main">${navLinks(site, true)}</nav>`
+        + `<nav class="${cx('wrap nav')}" aria-label="Main">${navLinks(site, true, currentPath)}</nav>`
         + '</header>';
 }
 
 function renderFooter(site: SiteModel): string {
     const year = site.now.getUTCFullYear();
     const contact = site.contactEmail
-        ? ` · ${bi(UI.contact)} <a href="mailto:${escapeHtml(site.contactEmail)}">${escapeHtml(site.contactEmail)}</a>`
+        ? ` · <span class="${cx('fine-contact')}">${bi(UI.contact)} <a href="mailto:${escapeHtml(site.contactEmail)}">${escapeHtml(site.contactEmail)}</a></span>`
         : '';
     return `<footer class="${cx('foot')}"><div class="${cx('wrap foot-inner')}">`
         + `<div><strong>${escapeHtml(site.title)}</strong>${bi(site.content.tagline, { tag: 'p' })}</div>`
@@ -637,12 +808,17 @@ const LANGUAGE_SCRIPT = `(() => {
   const root = document.documentElement;
   const items = document.querySelectorAll('[data-lang]');
   const buttons = document.querySelectorAll('[data-lang-button]');
+  const imgs = document.querySelectorAll('img[data-alt-zh]');
   const apply = (lang) => {
     const next = lang === 'en-US' ? 'en-US' : 'zh-CN';
     root.lang = next;
     const title = root.getAttribute(next === 'en-US' ? 'data-title-en' : 'data-title-zh');
     if (title) document.title = title;
     items.forEach((item) => { item.hidden = item.getAttribute('data-lang') !== next; });
+    imgs.forEach((img) => {
+      const alt = img.getAttribute(next === 'en-US' ? 'data-alt-en' : 'data-alt-zh');
+      if (alt !== null) img.alt = alt;
+    });
     buttons.forEach((button) => button.setAttribute('aria-pressed', String(button.getAttribute('data-lang-button') === next)));
   };
   let initial = null;
@@ -702,7 +878,8 @@ ${canonical}
 <style>${css}</style>
 </head>
 <body class="${cx(`page theme-${site.templateName}`)}">
-${renderHeader(site)}
+<a class="${cx('skip')}" href="#main">${bi(UI.skip)}</a>
+${renderHeader(site, page.path)}
 <main id="main" class="${cx('main')}">
 ${page.body}
 </main>
@@ -715,14 +892,19 @@ ${renderFooter(site)}
 // ── page fragments ──────────────────────────────────────────
 
 function image(article: DatedArticle, { eager = false, link = true } = {}): string {
-    const img = `<img src="${article.image}" alt="${escapeHtml(article.title.zh)}" width="1600" height="1000"${eager ? '' : ' loading="lazy"'} decoding="async" />`;
-    return link
-        ? `<a class="${cx('media')}" href="${article.url}" tabindex="-1" aria-hidden="true">${img}</a>`
-        : `<div class="${cx('media')}">${img}</div>`;
+    if (link) {
+        const img = `<img src="${article.image}" alt="" width="1600" height="1000"${eager ? '' : ' loading="lazy"'} decoding="async" />`;
+        return `<a class="${cx('media')}" href="${article.url}" tabindex="-1" aria-hidden="true">${img}</a>`;
+    }
+    const img = `<img src="${article.image}" alt="${escapeHtml(article.caption.zh)}" data-alt-zh="${escapeHtml(article.caption.zh)}" data-alt-en="${escapeHtml(article.caption.en)}" width="1600" height="1000"${eager ? '' : ' loading="lazy"'} decoding="async" />`;
+    return `<div class="${cx('media')}">${img}</div>`;
 }
 
-function byline(article: DatedArticle, { author = true } = {}): string {
-    const parts = [];
+function byline(article: DatedArticle, { author = true, section = false } = {}): string {
+    const parts: string[] = [];
+    if (section) {
+        parts.push(`<span><a class="${cx('section-link')}" href="/section/${article.sectionSlug}">${bi(article.section)}</a></span>`);
+    }
     if (author) parts.push(`<span>${bi(article.author)}</span>`);
     parts.push(`<span><time datetime="${isoDate(article.date)}">${bi(formatDate(article.date))}</time></span>`);
     parts.push(`<span>${bi(minutesLabel(article.minutes))}</span>`);
@@ -733,7 +915,7 @@ function card(article: DatedArticle): string {
     return `<article class="${cx('card')}">${image(article)}`
         + `<h3><a href="${article.url}">${bi(article.title)}</a></h3>`
         + `<p class="${cx('dek')}">${bi(article.dek)}</p>`
-        + `${byline(article, { author: false })}</article>`;
+        + `${byline(article, { author: false, section: true })}</article>`;
 }
 
 function rows(articles: DatedArticle[]): string {
@@ -746,35 +928,57 @@ function rows(articles: DatedArticle[]): string {
 
 function renderMagazineHome(site: SiteModel): string {
     const [lead, ...rest] = site.articles;
-    const grid = rest.slice(0, 3);
+    const spreadLead = rest[0];
+    const spreadSide = rest.slice(1, 3);
     const stream = site.articles.slice(4);
     const rand = createRandom(site.seed);
-    const picks = [...site.articles].sort(() => rand() - 0.5).slice(0, 3);
-    return `<section class="${cx('wrap lead')}">${image(lead, { eager: true })}`
-        + `<div><a class="${cx('kicker')}" href="/section/${lead.sectionSlug}">${bi(lead.section)}</a>`
-        + `<h1 class="${cx('lead-title')}"><a href="${lead.url}">${bi(lead.title)}</a></h1>`
-        + `<p class="${cx('dek')}">${bi(lead.dek)}</p>${byline(lead)}</div></section>`
-        + `<section class="${cx('wrap grid')}"><div class="${cx('cards')}">${grid.map(card).join('')}</div></section>`
+    const picks = shuffleDeterministic(site.articles, rand).slice(0, 3);
+
+    return `<section class="${cx('wrap field')}">`
+        + `<div class="${cx('field-copy')}">`
+        + `<div><h1 class="${cx('lead-title')}"><a href="${lead.url}">${bi(lead.title)}</a></h1>`
+        + `<p class="${cx('dek')}">${bi(lead.dek)}</p>${byline(lead, { section: true })}</div>`
+        + `<div class="${cx('field-index')}"><p class="${cx('field-index-label')}">${bi(UI.inThisIssue)}</p><ul>`
+        + rest.slice(0, 3).map((item) => `<li><a href="${item.url}">${bi(item.title)}</a><span>${bi(item.section)}</span></li>`).join('')
+        + '</ul></div></div>'
+        + `<div class="${cx('field-plate')}">${image(lead, { eager: true })}<p class="${cx('field-caption')}">${bi(lead.caption)}</p></div>`
+        + '</section>'
+        + (spreadLead
+            ? `<section class="${cx('wrap spread')}"><h2 class="${cx('section-title')}">${bi(UI.featured)}<a href="/archive">${bi(UI.allPosts)}</a></h2>`
+            + `<div class="${cx('spread-grid')}">`
+            + `<article class="${cx('spread-feature')}">${image(spreadLead)}<h3><a href="${spreadLead.url}">${bi(spreadLead.title)}</a></h3><p class="${cx('dek')}">${bi(spreadLead.dek)}</p>${byline(spreadLead, { section: true })}</article>`
+            + `<div class="${cx('spread-stack')}">`
+            + spreadSide.map((item) => `<article class="${cx('spread-item')}">${image(item)}<div><h3><a href="${item.url}">${bi(item.title)}</a></h3><p class="${cx('dek')}">${bi(item.dek)}</p>${byline(item, { author: false, section: true })}</div></article>`).join('')
+            + '</div></div></section>'
+            : '')
         + `<section class="${cx('wrap split')}">`
-        + `<div><h2 class="${cx('section-title')}">${bi(UI.latest)}<a href="/archive">${bi(UI.allPosts)} →</a></h2><div class="${cx('stream')}">`
+        + `<div><h2 class="${cx('section-title')}">${bi(UI.latest)}<a href="/archive">${bi(UI.allPosts)}</a></h2><div class="${cx('stream')}">`
         + stream.map((article) => `<article>${image(article)}<div>`
-            + `<a class="${cx('kicker')}" href="/section/${article.sectionSlug}">${bi(article.section)}</a>`
             + `<h3><a href="${article.url}">${bi(article.title)}</a></h3>`
-            + `<p class="${cx('dek')}">${bi(article.dek)}</p>${byline(article)}</div></article>`).join('')
+            + `<p class="${cx('dek')}">${bi(article.dek)}</p>${byline(article, { section: true })}</div></article>`).join('')
         + '</div></div>'
         + `<aside><h2 class="${cx('section-title')}">${bi(UI.picks)}</h2><ol class="${cx('picks')}">`
         + picks.map((article) => `<li><div><a href="${article.url}">${bi(article.title)}</a>${byline(article, { author: false })}</div></li>`).join('')
-        + `</ol><div class="${cx('note')}"><strong>${bi(site.content.kicker)}</strong>${bi(t(site.content.about.zh[0], site.content.about.en[0]), { tag: 'p' })}<a href="/about">${bi(site.content.aboutTitle)} →</a></div></aside>`
+        + `</ol><div class="${cx('note')}"><strong>${bi(site.content.kicker)}</strong>${bi(t(site.content.about.zh[0], site.content.about.en[0]), { tag: 'p' })}<a href="/about">${bi(site.content.aboutTitle)}</a></div></aside>`
         + '</section>';
 }
 
 function renderBlogHome(site: SiteModel): string {
-    return `<section class="${cx('wrap intro')}">${bi(site.content.tagline, { tag: 'p' })}</section>`
-        + `<section class="${cx('wrap posts')}">`
+    const first = site.articles[0];
+    const second = site.articles[1] || first;
+    return `<section class="${cx('wrap mosaic')}">`
+        + `<div class="${cx('mosaic-top')}">${image(first, { eager: true })}</div>`
+        + `<div class="${cx('mosaic-meta')}"><strong><a href="${first.url}">${bi(first.title)}</a></strong><p>${bi(first.caption)}</p></div>`
+        + `<h1 class="${cx('mosaic-title')}">${bi(site.content.tagline)}</h1>`
+        + `<div class="${cx('mosaic-context')}">${bi(formatPostCount(site.articles.length), { tag: 'p' })}<a href="/archive">${bi(UI.browseArchive)}</a></div>`
+        + `<div class="${cx('mosaic-bottom')}">${image(second, { eager: true })}</div>`
+        + '</section>'
+        + `<section class="${cx('wrap posts')}"><h2 class="${cx('section-title')}">${bi(UI.recentNotes)}<a href="/archive">${bi(UI.archive)}</a></h2>`
         + site.articles.map((article, index) => `<article class="${cx('post')}"><div>`
-            + `<p class="${cx('meta')}"><time datetime="${isoDate(article.date)}">${isoDate(article.date)}</time> · ${article.tags.map((tag) => `#${bi(tag)}`).join(' ')}</p>`
-            + `<h2><a href="${article.url}">${bi(article.title)}</a></h2>`
-            + `<p class="${cx('dek')}">${bi(article.dek)}</p></div>${image(article, { eager: index < 2 })}</article>`).join('')
+            + `<h3><a href="${article.url}">${bi(article.title)}</a></h3>`
+            + `<p class="${cx('dek')}">${bi(article.dek)}</p>`
+            + `<p class="${cx('meta')}"><time datetime="${isoDate(article.date)}">${isoDate(article.date)}</time> · ${article.tags.map((tag) => bi(tag)).join(' · ')}</p>`
+            + `</div>${image(article, { eager: index < 2 })}</article>`).join('')
         + '</section>';
 }
 
@@ -795,21 +999,35 @@ function renderGuideHome(site: SiteModel): string {
     );
     const events = site.articles.filter((article) => article.event);
     const guides = site.articles.filter((article) => !article.event);
-    return `<section class="${cx('hero')}"><div class="${cx('wrap')}">`
-        + `<p class="${cx('eyebrow')}">${bi(t(`第 ${site.issueNumber} 期`, `Edition ${site.issueNumber}`))} · ${bi(t('周末', 'Weekend'))}</p>`
-        + `<h1>${bi(range)}</h1>${bi(site.content.tagline, { tag: 'p' })}</div></section>`
-        + `<section class="${cx('wrap')}"><h2 class="${cx('section-title')}">${bi(UI.thisWeekend)}<a href="/archive">${bi(UI.archive)} →</a></h2><div class="${cx('events')}">`
-        + events.map((article, index) => `<article class="${cx('event')}">${image(article, { eager: index < 3 })}<div class="${cx('event-body')}">`
-            + `<span class="${cx('badge')}">${bi(article.section)}</span>`
+    const [leadEvent, ...restEvents] = events.length > 0 ? events : site.articles;
+    const gridEvents = restEvents.length > 0 ? restEvents : events;
+
+    return `<section class="${cx('horizon')}"><div class="${cx('wrap horizon-grid')}">`
+        + `<div class="${cx('horizon-copy')}">`
+        + `<h1>${bi(range)}</h1>`
+        + `${bi(site.content.tagline, { tag: 'p' })}`
+        + `<p class="${cx('horizon-edition')}">${bi(site.content.kicker)} · ${bi(t(`第 ${site.issueNumber} 期`, `Edition ${site.issueNumber}`))}</p>`
+        + `<a class="${cx('ts-btn')}" href="/archive">${bi(UI.browseArchive)}</a>`
+        + '</div>'
+        + (leadEvent
+            ? `<div class="${cx('horizon-lead')}">${image(leadEvent, { eager: true })}<div class="${cx('horizon-caption')}"><a href="${leadEvent.url}">${bi(leadEvent.title)}</a><span>${bi(leadEvent.caption)}</span></div>`
+                + (leadEvent.event
+                    ? `<div class="${cx('horizon-facts')}"><span>${bi(UI.when)}<strong>${bi(leadEvent.event.when)}</strong></span><span>${bi(UI.where)}<strong>${bi(leadEvent.event.venue)}</strong></span><span>${bi(UI.price)}<strong>${bi(leadEvent.event.price)}</strong></span></div>`
+                    : '')
+                + '</div>'
+            : '')
+        + '</div></section>'
+        + `<section class="${cx('wrap events-wrap')}"><h2 class="${cx('section-title')}">${bi(UI.thisWeekend)}<a href="/archive">${bi(UI.archive)}</a></h2><div class="${cx('events')}">`
+        + gridEvents.map((article, index) => `<article class="${cx('event')}">${image(article, { eager: index < 2 })}<div class="${cx('event-body')}">`
             + `<h3><a href="${article.url}">${bi(article.title)}</a></h3>`
             + `<p class="${cx('dek')}">${bi(article.dek)}</p>`
-            + `<dl><dt>${bi(UI.when)}</dt><dd>${bi(article.event!.when)}</dd><dt>${bi(UI.where)}</dt><dd>${bi(article.event!.venue)}</dd><dt>${bi(UI.price)}</dt><dd>${bi(article.event!.price)}</dd></dl>`
+            + `<dl><dt>${bi(UI.section)}</dt><dd><a href="/section/${article.sectionSlug}">${bi(article.section)}</a></dd><dt>${bi(UI.when)}</dt><dd>${bi(article.event!.when)}</dd><dt>${bi(UI.where)}</dt><dd>${bi(article.event!.venue)}</dd><dt>${bi(UI.price)}</dt><dd>${bi(article.event!.price)}</dd></dl>`
             + '</div></article>').join('')
         + '</div></section>'
         + (guides.length
             ? `<section class="${cx('wrap block')}"><h2 class="${cx('section-title')}">${bi(UI.moreGuides)}</h2>${guides.length >= 3
                 ? `<div class="${cx('cards')}">${guides.map(card).join('')}</div>`
-                : guides.map((article) => `<article class="${cx('feature')}">${image(article)}<div><span class="${cx('kicker')}">${bi(article.section)}</span><h3><a href="${article.url}">${bi(article.title)}</a></h3><p class="${cx('dek')}">${bi(article.dek)}</p>${byline(article)}</div></article>`).join('')}</section>`
+                : guides.map((article) => `<article class="${cx('feature')}">${image(article)}<div><h3><a href="${article.url}">${bi(article.title)}</a></h3><p class="${cx('dek')}">${bi(article.dek)}</p>${byline(article, { section: true })}</div></article>`).join('')}</section>`
             : '');
 }
 
@@ -822,17 +1040,17 @@ function renderArticle(site: SiteModel, article: DatedArticle): string {
         ? `<dl class="${cx('facts')}"><div><dt>${bi(UI.when)}</dt><dd>${bi(article.event.when)}</dd></div><div><dt>${bi(UI.where)}</dt><dd>${bi(article.event.venue)}</dd></div><div><dt>${bi(UI.price)}</dt><dd>${bi(article.event.price)}</dd></div></dl>`
         : '';
     return `<article class="${cx('wrap article')}">`
-        + `<header class="${cx('article-head')}"><a class="${cx('kicker')}" href="/section/${article.sectionSlug}">${bi(article.section)}</a>`
+        + `<header class="${cx('article-head')}">`
         + `<h1 class="${cx('article-title')}">${bi(article.title)}</h1>`
-        + `<p class="${cx('dek')}">${bi(article.dek)}</p>${byline(article)}</header>`
+        + `<p class="${cx('dek')}">${bi(article.dek)}</p>${byline(article, { section: true })}</header>`
         + `<figure class="${cx('figure')}">${image(article, { eager: true, link: false })}<figcaption>${bi(article.caption)}</figcaption></figure>`
         + facts
         + `<div class="${cx('prose')}"><div data-lang="zh-CN">${article.body.zh.map((p) => `<p>${escapeHtml(p)}</p>`).join('')}</div>`
         + `<div data-lang="en-US" hidden>${article.body.en.map((p) => `<p>${escapeHtml(p)}</p>`).join('')}</div></div>`
         + `<div class="${cx('tags')}">${article.tags.map((tag) => `<span>${bi(tag)}</span>`).join('')}</div>`
         + `<nav class="${cx('pager')}" aria-label="Posts">`
-        + (newer ? `<a href="${newer.url}"><small>← ${bi(UI.newer)}</small><strong>${bi(newer.title)}</strong></a>` : '<span></span>')
-        + (older ? `<a class="${cx('next')}" href="${older.url}"><small>${bi(UI.older)} →</small><strong>${bi(older.title)}</strong></a>` : '<span></span>')
+        + (newer ? `<a href="${newer.url}"><small><span aria-hidden="true">← </span>${bi(UI.newer)}</small><strong>${bi(newer.title)}</strong></a>` : '<span></span>')
+        + (older ? `<a class="${cx('next')}" href="${older.url}"><small>${bi(UI.older)}<span aria-hidden="true"> →</span></small><strong>${bi(older.title)}</strong></a>` : '<span></span>')
         + '</nav></article>'
         + `<section class="${cx('wrap related')}"><h2 class="${cx('section-title')}">${bi(UI.readMore)}</h2><div class="${cx('cards')}">${related.map(card).join('')}</div></section>`;
 }
@@ -852,7 +1070,7 @@ function renderArchive(site: SiteModel, articles: DatedArticle[], heading: Bilin
 
 function renderAbout(site: SiteModel): string {
     const contact = site.contactEmail
-        ? `<p>${bi(UI.contact)}：<a href="mailto:${escapeHtml(site.contactEmail)}">${escapeHtml(site.contactEmail)}</a></p>`
+        ? `<p>${bi(UI.contactPrefix)}<a href="mailto:${escapeHtml(site.contactEmail)}">${escapeHtml(site.contactEmail)}</a></p>`
         : '';
     return `<section class="${cx('wrap page-head')}"><h1>${bi(site.content.aboutTitle)}</h1>${bi(site.content.kicker, { tag: 'p' })}</section>`
         + `<section class="${cx('wrap narrow prose')}"><div data-lang="zh-CN">${site.content.about.zh.map((p) => `<p>${escapeHtml(p)}</p>`).join('')}</div>`
@@ -974,7 +1192,7 @@ export function renderCamouflageResponse(options: RenderModelOptions = {}): Camo
             title: UI.archive,
             description: tagline,
             path: '/archive',
-            body: renderArchive(site, site.articles, UI.archive, t(`共 ${site.articles.length} 篇文章`, `${site.articles.length} posts`)),
+            body: renderArchive(site, site.articles, UI.archive, formatPostCount(site.articles.length)),
         });
     }
 
@@ -984,14 +1202,25 @@ export function renderCamouflageResponse(options: RenderModelOptions = {}): Camo
 
     if (pathname.startsWith('/section/')) {
         const sectionSlug = pathname.slice('/section/'.length);
-        const section = site.content.sections.find((item) => slugify(item.en) === sectionSlug);
+        const section = site.content.sections.find((item) => (
+            slugify(item.en) === sectionSlug
+            || item.en.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') === sectionSlug
+        ));
         if (section) {
-            const articles = site.articles.filter((article) => article.sectionSlug === sectionSlug);
+            const canonicalSlug = slugify(section.en);
+            const articles = site.articles.filter((article) => article.sectionSlug === canonicalSlug);
             return html(200, {
                 title: section,
                 description: tagline,
-                path: pathname,
-                body: renderArchive(site, articles, section, articles.length ? t(`${articles.length} 篇文章`, `${articles.length} posts`) : t('这个栏目暂时还没有文章。', 'Nothing in this section yet.')),
+                path: `/section/${canonicalSlug}`,
+                body: renderArchive(
+                    site,
+                    articles,
+                    section,
+                    articles.length
+                        ? t(`${articles.length} 篇文章`, articles.length === 1 ? '1 post' : `${articles.length} posts`)
+                        : t('这个栏目暂时还没有文章。', 'Nothing in this section yet.'),
+                ),
             });
         }
     }
@@ -1040,7 +1269,7 @@ export function applyCamouflageResponseHeaders(res: Response, cacheControl: stri
     res.setHeader('Cache-Control', cacheControl);
     res.setHeader('Content-Security-Policy', CAMOUFLAGE_CONTENT_SECURITY_POLICY);
     // Drop headers that would identify an application rather than a static site.
-    for (const header of ['X-Powered-By', 'X-Request-Id', 'Access-Control-Allow-Credentials', 'Access-Control-Allow-Origin', 'Vary']) {
+    for (const header of ['X-Powered-By', 'X-Request-Id', 'X-Robots-Tag', 'Access-Control-Allow-Credentials', 'Access-Control-Allow-Origin', 'Vary']) {
         res.removeHeader(header);
     }
     return res;

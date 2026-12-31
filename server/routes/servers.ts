@@ -24,6 +24,7 @@ import { countryCodeToFlag, inferCountryCodeFromText, normalizeCountryCode } fro
 import { pingServer } from '../lib/probe.js';
 import { fetchServerLogPayload as fetchServerLogResult, normalizeLogCount as normalizeRequestedLogCount, normalizeLogSource as normalizeRequestedLogSource } from '../services/panelLogsService.js';
 import { invalidatePublicSubCache } from './subscriptions.js';
+import inboundPortProbeService from '../lib/inboundPortProbeService.js';
 
 const router = Router();
 
@@ -1056,6 +1057,7 @@ router.delete('/:id', operatorOrAbove, (req, res) => {
     invalidateServerPanelSnapshotCache(serverId);
     evictServerDashboardCaches(serverId);
     evictServerStatusCaches(serverId);
+    inboundPortProbeService.pruneServer(serverId);
     invalidatePublicSubCache();
     appendSecurityAudit('server_deleted', req, { serverId, affectedPolicies, affectedGroups, removedExtraClients });
     res.json({

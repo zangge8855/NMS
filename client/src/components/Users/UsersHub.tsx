@@ -318,7 +318,20 @@ function formatExpiryPresetLabel(days: number, locale: string) {
     if (locale === 'en-US') {
         return days === 365 ? '+1y' : `+${days}d`;
     }
-    return days === 365 ? '+1年' : `+${days}天`;
+    return days === 365 ? '+1 年' : `+${days} 天`;
+}
+
+function formatRuleTemplateOptionLabel(tpl: { id: string; name: string }, locale: string) {
+    if (locale === 'en-US') {
+        if (tpl.id === 'smart-routing') return 'Smart Routing (Region + AI/Streaming)';
+        if (tpl.id === 'global') return 'Global Proxy';
+        if (tpl.id === 'direct-nodes') return 'Minimal Auto-Select';
+    } else {
+        if (tpl.id === 'smart-routing') return '智能分流（地区 + AI/流媒体）';
+        if (tpl.id === 'global') return '全局代理';
+        if (tpl.id === 'direct-nodes') return '纯净节点（自动测速）';
+    }
+    return tpl.name || tpl.id;
 }
 
 function getDefaultGuestNote(locale: string) {
@@ -2761,16 +2774,23 @@ export default function UsersHub() {
             </div>
 
             {canMutate && groupModalOpen && (
-                <ModalShell isOpen={groupModalOpen} onClose={closeGroupModal} isDirty={groupFormDirty} closeRef={groupCloseRef}>
+                <ModalShell isOpen={groupModalOpen} onClose={groupSaving ? () => {} : closeGroupModal} isDirty={groupFormDirty} closeRef={groupCloseRef}>
                     <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
                         <div className="modal-header">
                             <div className="modal-title-group">
                                 <h3 className="modal-title">{editingGroup ? t('pages.usersHub.groups.modal.titleEdit') : t('pages.usersHub.groups.modal.titleNew')}</h3>
                                 <ModalDirtyBadge show={groupFormDirty} />
                             </div>
-                            <button type="button" className="modal-close" onClick={() => (groupCloseRef.current ? groupCloseRef.current() : closeGroupModal())} aria-label={t('pages.usersHub.groups.modal.close')} title={t('pages.usersHub.groups.modal.close')}><HiOutlineXMark /></button>
+                            <button type="button" className="modal-close" onClick={() => (groupCloseRef.current ? groupCloseRef.current() : closeGroupModal())} disabled={groupSaving} aria-label={t('pages.usersHub.groups.modal.close')} title={t('pages.usersHub.groups.modal.close')}><HiOutlineXMark /></button>
                         </div>
-                        <form onSubmit={submitGroup} onChange={() => setGroupFormDirty(true)}>
+                        <form
+                            onSubmit={submitGroup}
+                            onChange={(e) => {
+                                const target = e.target as HTMLInputElement | null;
+                                if (target?.name === 'usersHubGroupMemberQuery') return;
+                                setGroupFormDirty(true);
+                            }}
+                        >
                             <div className="modal-body">
                                 <div className="grid-auto-280-tight">
                                     <div className="form-group">
@@ -2949,7 +2969,7 @@ export default function UsersHub() {
                                             >
                                                 <option value="">{locale === 'en-US' ? 'Follow system default' : '跟随系统默认'}</option>
                                                 {ruleTemplateOptions.map((tpl) => (
-                                                    <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
+                                                    <option key={tpl.id} value={tpl.id}>{formatRuleTemplateOptionLabel(tpl, locale)}</option>
                                                 ))}
                                             </select>
                                         </div>
@@ -2969,7 +2989,7 @@ export default function UsersHub() {
 
             {/* Create User Modal */}
             {canMutate && createOpen && (
-                <ModalShell isOpen={createOpen} onClose={closeCreateModal} isDirty={createFormDirty} closeRef={createCloseRef}>
+                <ModalShell isOpen={createOpen} onClose={createSaving ? () => {} : closeCreateModal} isDirty={createFormDirty} closeRef={createCloseRef}>
                     <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
                         <div className="modal-header">
                             <div className="modal-title-group">
@@ -3070,7 +3090,10 @@ export default function UsersHub() {
                                         <button
                                             type="button"
                                             className="btn btn-secondary btn-sm btn-icon"
-                                            onClick={() => setCreatePassword(generateSecurePassword())}
+                                            onClick={() => {
+                                                setCreateFormDirty(true);
+                                                setCreatePassword(generateSecurePassword());
+                                            }}
                                             title={t('comp.users.genPassword')}
                                             aria-label={t('comp.users.genPassword')}
                                         >
@@ -3105,7 +3128,7 @@ export default function UsersHub() {
 
             {/* Edit User Modal */}
             {editOpen && editUser && canManageUserTarget(actorRole, editUser.role) && (
-                <ModalShell isOpen={editOpen} onClose={closeEditModal} isDirty={editFormDirty} closeRef={editCloseRef}>
+                <ModalShell isOpen={editOpen} onClose={editSaving ? () => {} : closeEditModal} isDirty={editFormDirty} closeRef={editCloseRef}>
                     <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
                         <div className="modal-header">
                             <div className="modal-title-group">
@@ -3225,7 +3248,12 @@ export default function UsersHub() {
                                         <button
                                             type="button"
                                             className="btn btn-secondary btn-sm btn-icon"
-                                            onClick={() => { const p = generateSecurePassword(); setEditPassword(p); setShowEditPassword(true); }}
+                                            onClick={() => {
+                                                const p = generateSecurePassword();
+                                                setEditFormDirty(true);
+                                                setEditPassword(p);
+                                                setShowEditPassword(true);
+                                            }}
                                             title={t('comp.users.genPassword')}
                                             aria-label={t('comp.users.genPassword')}
                                         >
@@ -3504,7 +3532,7 @@ export default function UsersHub() {
                                                         >
                                                             <option value="">{locale === 'en-US' ? 'Follow group / system default' : '跟随分组 / 系统默认'}</option>
                                                             {ruleTemplateOptions.map((tpl) => (
-                                                                <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
+                                                                <option key={tpl.id} value={tpl.id}>{formatRuleTemplateOptionLabel(tpl, locale)}</option>
                                                             ))}
                                                         </select>
                                                     </div>
@@ -3937,8 +3965,8 @@ export default function UsersHub() {
                         ) : (
                             <>
                                 <div className="modal-body space-y-4 pt-2 animate-fade-in">
-                                    <div className="p-4 rounded-xl bg-success/10 border border-success/30 text-success text-xs font-semibold flex items-center gap-2">
-                                        <HiOutlineCheck className="w-5 h-5 shrink-0" />
+                                    <div className="p-4 rounded-xl bg-surface-panel border border-stroke-soft text-primary text-xs font-semibold flex items-center gap-2">
+                                        <span className="status-dot is-online shrink-0" aria-hidden="true" />
                                         <span>{locale === 'en-US' ? 'Guest pass created' : '访客账号已生成'}</span>
                                     </div>
 
@@ -3953,7 +3981,13 @@ export default function UsersHub() {
                                             <div className="space-y-1.5 pt-1">
                                                 <div className="text-muted font-semibold">{locale === 'en-US' ? 'Subscription URL' : '订阅链接'}</div>
                                                 <div className="flex gap-2">
-                                                    <input name="usersHubGuestResultSubscriptionUrl" className="form-input font-mono text-xs" value={guestResult.subscriptionUrl} readOnly />
+                                                    <input
+                                                        name="usersHubGuestResultSubscriptionUrl"
+                                                        aria-label={locale === 'en-US' ? 'Subscription URL' : '订阅链接'}
+                                                        className="form-input font-mono text-xs"
+                                                        value={guestResult.subscriptionUrl}
+                                                        readOnly
+                                                    />
                                                     <button
                                                         type="button"
                                                         className="btn btn-secondary btn-sm shrink-0"
@@ -3982,7 +4016,7 @@ export default function UsersHub() {
                                         </div>
                                         <div className="flex justify-between py-1">
                                             <span className="text-muted">{locale === 'en-US' ? 'Expires At' : '有效期至'}</span>
-                                            <span className="font-mono text-warning font-semibold">{formatDateOnly(guestResult.expiresAt)}</span>
+                                            <span className="font-mono text-warning font-semibold">{formatDateOnly(guestResult.expiresAt, locale)}</span>
                                         </div>
                                     </div>
                                 </div>
@@ -3993,8 +4027,8 @@ export default function UsersHub() {
                                         className="btn btn-secondary"
                                         onClick={async () => {
                                             const copyText = locale === 'en-US'
-                                                ? `[NMS Guest Pass]\nSubscription URL: ${guestResult.subscriptionUrl || 'See panel'}\nID: ${guestResult.username}\nTraffic Limit: ${guestResult.trafficLimitGb}GB\nExpires At: ${guestResult.expiresAt}\n(Subscription access only; panel login is disabled.)`
-                                                : `【NMS 临时访客节点】\n订阅链接: ${guestResult.subscriptionUrl || '见管理面板'}\n识别码: ${guestResult.username}\n流量上限: ${guestResult.trafficLimitGb}GB\n有效期至: ${guestResult.expiresAt}\n(仅限客户端导入订阅，无法登录后台)`;
+                                                ? `[NMS Guest Pass]\nSubscription URL: ${guestResult.subscriptionUrl || 'See panel'}\nID: ${guestResult.username}\nTraffic Limit: ${guestResult.trafficLimitGb} GB\nExpires At: ${guestResult.expiresAt}\n(Subscription access only; panel login is disabled.)`
+                                                : `【NMS 临时访客节点】\n订阅链接：${guestResult.subscriptionUrl || '见管理面板'}\n识别码：${guestResult.username}\n流量上限：${guestResult.trafficLimitGb} GB\n有效期至：${guestResult.expiresAt}\n（仅限客户端导入订阅，无法登录后台）`;
                                             const ok = await copyToClipboard(copyText);
                                             if (ok) {
                                                 toast.success(locale === 'en-US' ? 'Guest pass copied' : '已复制访客信息');

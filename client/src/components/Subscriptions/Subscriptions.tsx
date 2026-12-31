@@ -533,6 +533,7 @@ export default function Subscriptions() {
     const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'distribution' | 'templates' | 'failover'>(
         () => resolveWorkspaceTab(queryWorkspaceTab)
     );
+    const [templatesDirty, setTemplatesDirty] = useState(false);
     const [previewAsUser, setPreviewAsUser] = useState(false);
     const bootstrapRef = useRef(readSubscriptionsSnapshot());
     const hasHydratedLiveRef = useRef(false);
@@ -772,7 +773,19 @@ export default function Subscriptions() {
     const previewAsUserRef = useRef(previewAsUser);
     previewAsUserRef.current = previewAsUser;
 
-    const handleWorkspaceTabChange = (nextTab: 'distribution' | 'templates' | 'failover') => {
+    const handleWorkspaceTabChange = async (nextTab: 'distribution' | 'templates' | 'failover') => {
+        if (activeWorkspaceTab === 'templates' && nextTab !== 'templates' && templatesDirty) {
+            const ok = await confirmAction({
+                title: locale === 'en-US' ? 'Unsaved rule template changes' : '规则模板尚未保存',
+                message: locale === 'en-US'
+                    ? 'The Rule Templates tab has unsaved edits. Switch tabs and discard them?'
+                    : '「规则模板」标签页存在未保存的编辑内容，切换页面将丢弃修改，是否继续？',
+                confirmText: t('comp.common.discardChanges'),
+                tone: 'warning',
+            });
+            if (!ok) return;
+            setTemplatesDirty(false);
+        }
         setActiveWorkspaceTab(nextTab);
         const nextParams = new URLSearchParams(searchParams);
         if (nextTab === 'distribution') {
@@ -1328,7 +1341,7 @@ export default function Subscriptions() {
                         className="sub-workspace-tabs"
                         role="tablist"
                         aria-label={locale === 'en-US' ? 'Subscription workspaces' : '订阅管理工作区'}
-                        onKeyDown={(e) => handleRovingTabKeyDown(e, staffWorkspaceTabs, activeWorkspaceTab, handleWorkspaceTabChange)}
+                        onKeyDown={(e) => handleRovingTabKeyDown(e, staffWorkspaceTabs, activeWorkspaceTab, (nextId) => { void handleWorkspaceTabChange(nextId); })}
                     >
                         {staffWorkspaceTabs.map((tab) => {
                             const isActive = activeWorkspaceTab === tab.id;
@@ -1339,9 +1352,10 @@ export default function Subscriptions() {
                                     type="button"
                                     role="tab"
                                     aria-selected={isActive}
+                                    aria-controls={`sub-workspace-panel-${tab.id}`}
                                     tabIndex={isActive ? 0 : -1}
                                     className={`sub-workspace-tab${isActive ? ' is-active' : ''}`}
-                                    onClick={() => handleWorkspaceTabChange(tab.id)}
+                                    onClick={() => { void handleWorkspaceTabChange(tab.id); }}
                                 >
                                     {tab.icon}
                                     <span>{tab.label}</span>
@@ -1352,11 +1366,12 @@ export default function Subscriptions() {
                 )}
 
                 {isStaff && activeWorkspaceTab === 'templates' ? (
-                    <div role="tabpanel" aria-labelledby="sub-workspace-tab-templates">
+                    <div id="sub-workspace-panel-templates" role="tabpanel" aria-labelledby="sub-workspace-tab-templates">
                         <Suspense fallback={<div className="card p-6 text-sm text-muted">{locale === 'en-US' ? 'Loading rule templates...' : '正在加载规则模板...'}</div>}>
                             <SubscriptionRuleTemplatesPanel
                                 previewEmail={normalizedEmail}
                                 canEdit={isAdmin}
+                                onDirtyChange={setTemplatesDirty}
                                 onTemplatesChanged={() => {
                                     if (normalizedEmailRef.current) {
                                         loadSubscriptionRef.current(normalizedEmailRef.current, {
@@ -1370,13 +1385,17 @@ export default function Subscriptions() {
                         </Suspense>
                     </div>
                 ) : isStaff && activeWorkspaceTab === 'failover' ? (
-                    <div role="tabpanel" aria-labelledby="sub-workspace-tab-failover">
+                    <div id="sub-workspace-panel-failover" role="tabpanel" aria-labelledby="sub-workspace-tab-failover">
                         <Suspense fallback={<div className="card p-6 text-sm text-muted">{locale === 'en-US' ? 'Loading port failover status...' : '正在加载端口探测状态...'}</div>}>
                             <SubscriptionFailoverPanel canProbe={canResetSubscriptionLink} />
                         </Suspense>
                     </div>
                 ) : (
-                <>
+                <div
+                    id="sub-workspace-panel-distribution"
+                    role={isStaff ? 'tabpanel' : undefined}
+                    aria-labelledby={isStaff ? 'sub-workspace-tab-distribution' : undefined}
+                >
                 {isStaff && (
                     <ListToolbar
                         className="card mb-8 subscriptions-toolbar"
@@ -1795,7 +1814,7 @@ export default function Subscriptions() {
                         </div>
                     )}
                 </div>
-                </>
+                </div>
                 )}
             </div>
             <ModalShell isOpen={qrModalOpen} onClose={() => setQrModalOpen(false)}>

@@ -401,3 +401,56 @@ test('userLifecycleService reports evaluation.dryRun accurately on manual live r
     assert.equal(firstResult.summary.disabledExpired, 1);
 });
 
+test('userLifecycleService preserves state when all nodes fail and allows recovery trigger to retry exhausted pending actions', async () => {
+    const nowMs = Date.parse('2026-05-10T12:00:00Z');
+    let failServer = true;
+
+    const ctx = createMemoryDeps({
+        now: () => nowMs,
+        automationConfig: { lifecycleDryRunOnly: false },
+        users: [
+            { id: 'u-fail', username: 'failUser', email: 'fail@example.com', role: 'user', enabled: true },
+        ],
+        policies: {
+            'fail@example.com': {
+                expiryTime: nowMs - 1000,
+                trafficLimitBytes: 0,
+                updatedAt: '2026-04-01T00:00:00Z',
+            },
+        },
+        snapshots: [
+            {
+                server: { id: 'srv-1' },
+                inbounds: [{
+                    id: 1,
+                    settings: JSON.stringify({ clients: [{ email: 'fail@example.com', enable: true }] }),
+                    clientStats: [{ id: 1, email: 'fail@example.com', up: 10, down: 10, enable: true }],
+                }],
+            },
+        ],
+    });
+    ctx.deps.setClientEnabledOnServer = async (server, email, enabled) => {
+        if (failServer) {
+            throw new Error('panel offline');
+        }
+        ctx.toggleCalls.push({ serverId: server.id, email, enabled });
+    };
+
+    const svc = new UserLifecycleService(ctx.deps);
+    const failedRun = await svc.run({ dryRun: false, trigger: 'manual' });
+    assert.equal(failedRun.summary.disabledExpired, 0);
+    assert.equal(failedRun.summary.pendingQueued, 1);
+    assert.equal(Boolean(ctx.stateStore.getUserState('u-fail')?.autoDisabled), false);
+
+    // Exhaust attempts on the pending action, then verify trigger='recovery' still replays once node recovers
+    const pendingList = ctx.stateStore.listPendingActions();
+    assert.equal(pendingList.length, 1);
+    pendingList[0].attempts = 99;
+    failServer = false;
+
+    const recoveryRun = await svc.run({ dryRun: false, trigger: 'recovery', replayPendingOnly: true });
+    assert.equal(recoveryRun.summary.replayedSucceeded, 1);
+    assert.equal(ctx.stateStore.listPendingActions().length, 0);
+    assert.equal(ctx.toggleCalls.length, 1);
+});
+

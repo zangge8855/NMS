@@ -1085,6 +1085,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
     );
 
     const updateSettingsJson = (updater) => {
+        setIsDirty(true);
         setSettings((prev) => {
             const draft = parseJsonObject(prev, protocolDefaultSettings);
             updater(draft);
@@ -1093,6 +1094,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
     };
 
     const updateStreamJson = (updater) => {
+        setIsDirty(true);
         setStreamSettings((prev) => {
             const draft = parseJsonObject(prev, createDefaultStream(simpleStream.network, simpleStream.security));
             updater(draft);
@@ -1678,6 +1680,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
             const keys = await fetchRealityKeyPair(preferredServerId);
             if (!keys?.privateKey || !keys?.publicKey) return;
 
+            setIsDirty(true);
             setSimpleStream(prev => ({
                 ...prev,
                 realityPrivateKey: keys.privateKey,
@@ -1698,6 +1701,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
 
     const generateShortId = async () => {
         const sid = Array.from({ length: 8 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+        setIsDirty(true);
         setSimpleStream(prev => ({ ...prev, realityShortId: sid, realityPreserveEmptyShortId: false }));
     };
 
@@ -1762,6 +1766,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
             const keys = await fetchMlkemKeyPair(preferredServerId);
             if (!keys?.privateKey || !keys?.publicKey) return;
 
+            setIsDirty(true);
             setSimpleStream(prev => ({
                 ...prev,
                 realityPrivateKey: keys.privateKey,
@@ -3945,7 +3950,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
                                             <span className="form-label">Reality Settings</span>
                                             <div className="flex gap-2">
                                                 <button type="button" className="btn btn-secondary btn-sm" onClick={generateMlkemKeys} title="ML-KEM-768 Post-Quantum Key">{deepCopy.genMlkemCert}</button>
-                                                <button type="button" className="btn btn-primary btn-sm" onClick={generateRealityKeys}>{deepCopy.generateKeys}</button>
+                                                <button type="button" className="btn btn-secondary btn-sm" onClick={generateRealityKeys}>{deepCopy.generateKeys}</button>
                                             </div>
                                         </div>
 

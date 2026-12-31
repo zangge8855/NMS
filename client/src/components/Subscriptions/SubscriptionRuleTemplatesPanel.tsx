@@ -51,6 +51,37 @@ const DEFAULT_REGIONS: RegionGroup[] = [
     { id: 'eu', name: '🇪🇺 欧洲节点', pattern: '🇬🇧|🇩🇪|🇫🇷|🇳🇱|🇪🇺|英|德|法|荷|UK|DE|FR|NL|Europe|Frankfurt|London|Amsterdam' },
 ];
 
+const BUILTIN_TEMPLATE_EN_COPY: Record<string, { name: string; description: string }> = {
+    'smart-routing': {
+        name: 'Smart Routing',
+        description: 'Direct CN traffic, proxy international traffic, with region and service groups.',
+    },
+    global: {
+        name: 'Global Proxy',
+        description: 'Route all traffic through the selected proxy group without CN split rules.',
+    },
+    'direct-nodes': {
+        name: 'Minimal Auto-Select',
+        description: 'Keep only auto-selected proxy nodes without extra routing rule sets.',
+    },
+};
+
+function getLocalizedTemplateName(tpl: { id?: string; builtin?: boolean; name?: string } | null | undefined, isEn: boolean): string {
+    if (!tpl) return '';
+    if (isEn && tpl.builtin && tpl.id && BUILTIN_TEMPLATE_EN_COPY[tpl.id]) {
+        return BUILTIN_TEMPLATE_EN_COPY[tpl.id].name;
+    }
+    return String(tpl.name || '');
+}
+
+function getLocalizedTemplateDescription(tpl: { id?: string; builtin?: boolean; description?: string; basePreset?: string } | null | undefined, isEn: boolean): string {
+    if (!tpl) return '';
+    if (isEn && tpl.builtin && tpl.id && BUILTIN_TEMPLATE_EN_COPY[tpl.id]) {
+        return BUILTIN_TEMPLATE_EN_COPY[tpl.id].description;
+    }
+    return String(tpl.description || tpl.basePreset || '');
+}
+
 function createEmptyDraft(): Omit<RuleTemplate, 'id'> & { id?: string } {
     return {
         name: '',
@@ -76,16 +107,21 @@ function createEmptyDraft(): Omit<RuleTemplate, 'id'> & { id?: string } {
 export interface SubscriptionRuleTemplatesPanelProps {
     previewEmail?: string;
     canEdit?: boolean;
+    onDirtyChange?: (dirty: boolean) => void;
     onTemplatesChanged?: () => void;
 }
 
 export default function SubscriptionRuleTemplatesPanel({
     previewEmail = '',
     canEdit = false,
+    onDirtyChange,
     onTemplatesChanged,
 }: SubscriptionRuleTemplatesPanelProps) {
     const { locale } = useI18n();
     const isEn = locale === 'en-US';
+    const localeRef = useRef(locale);
+    localeRef.current = locale;
+    const previewSeqRef = useRef(0);
     const confirmAction = useConfirm();
 
     const [loading, setLoading] = useState(true);
@@ -124,6 +160,14 @@ export default function SubscriptionRuleTemplatesPanel({
 
     const currentSnapshot = serializeEditorState(draft, directRulesText, proxyRulesText);
     const isDirty = savedSnapshot !== '' && currentSnapshot !== savedSnapshot;
+
+    useEffect(() => {
+        onDirtyChange?.(isDirty);
+    }, [isDirty, onDirtyChange]);
+
+    useEffect(() => () => {
+        onDirtyChange?.(false);
+    }, [onDirtyChange]);
 
     // Live Preview State
     const [previewFormat, setPreviewFormat] = useState<'clash' | 'singbox' | 'surge'>('clash');
@@ -167,11 +211,12 @@ export default function SubscriptionRuleTemplatesPanel({
                 hydrateEditor(found);
             }
         } catch (err) {
-            toast.error(getErrorMessage(err, isEn ? 'Failed to load rule templates' : '加载订阅规则模板失败', locale));
+            const activeLocale = localeRef.current;
+            toast.error(getErrorMessage(err, activeLocale === 'en-US' ? 'Failed to load rule templates' : '加载订阅规则模板失败', activeLocale));
         } finally {
             setLoading(false);
         }
-    }, [hydrateEditor, isEn, locale]);
+    }, [hydrateEditor]);
 
     useEffect(() => {
         void loadTemplates();
@@ -266,7 +311,13 @@ export default function SubscriptionRuleTemplatesPanel({
         try {
             await api.put(`/subscriptions/rule-templates/${encodeURIComponent(tplId)}`, { isDefault: true });
             toast.success(isEn ? 'Default template updated' : '已设为全局默认规则模板');
-            await loadTemplates(tplId);
+            if (isDirty) {
+                // Preserve unsaved editor changes while updating the default badge in place
+                setTemplates((prev) => prev.map((item) => ({ ...item, isDefault: item.id === tplId })));
+                setDraft((prev: any) => (prev?.id === tplId ? { ...prev, isDefault: true } : prev));
+            } else {
+                await loadTemplates(tplId);
+            }
             onTemplatesChanged?.();
         } catch (err) {
             toast.error(getErrorMessage(err, isEn ? 'Failed to set default template' : '设置默认模板失败', locale));
@@ -294,6 +345,7 @@ export default function SubscriptionRuleTemplatesPanel({
     };
 
     const handlePreviewCompile = async (fmt = previewFormat) => {
+        const seq = ++previewSeqRef.current;
         setPreviewLoading(true);
         try {
             const res = await api.post('/subscriptions/rule-templates/preview', {
@@ -302,11 +354,15 @@ export default function SubscriptionRuleTemplatesPanel({
                 template: buildPayload(),
                 previewAsUser: true,
             });
+            if (seq !== previewSeqRef.current) return;
             setPreviewResult(res.data?.obj || null);
         } catch (err) {
+            if (seq !== previewSeqRef.current) return;
             toast.error(getErrorMessage(err, isEn ? 'Failed to compile preview' : '编译规则预览失败', locale));
         } finally {
-            setPreviewLoading(false);
+            if (seq === previewSeqRef.current) {
+                setPreviewLoading(false);
+            }
         }
     };
 
@@ -343,13 +399,13 @@ export default function SubscriptionRuleTemplatesPanel({
                                         onClick={() => void handleSelect(tpl)}
                                     >
                                         <div className="rule-template-item-head">
-                                            <span className="rule-template-item-name">{tpl.name}</span>
+                                            <span className="rule-template-item-name">{getLocalizedTemplateName(tpl, isEn)}</span>
                                             <div className="rule-template-item-badges">
                                                 {tpl.isDefault && <span className="badge badge-success">{isEn ? 'Default' : '默认'}</span>}
                                                 {tpl.builtin && <span className="badge badge-neutral">{isEn ? 'Built-in' : '内置'}</span>}
                                             </div>
                                         </div>
-                                        <span className="rule-template-item-desc">{tpl.description || tpl.basePreset}</span>
+                                        <span className="rule-template-item-desc">{getLocalizedTemplateDescription(tpl, isEn)}</span>
                                     </button>
                                 );
                             })}
@@ -367,7 +423,7 @@ export default function SubscriptionRuleTemplatesPanel({
                                 <h2 className="card-title">
                                     {isCreating
                                         ? (isEn ? 'Create Custom Rule Template' : '新建自定义规则模板')
-                                        : (draft.name || (isEn ? 'Rule Template' : '规则模板详情'))}
+                                        : (getLocalizedTemplateName(draft, isEn) || (isEn ? 'Rule Template' : '规则模板详情'))}
                                 </h2>
                                 {isDirty && (
                                     <span className="modal-dirty-badge" role="status">
@@ -432,7 +488,7 @@ export default function SubscriptionRuleTemplatesPanel({
                                     id="rule-tpl-name"
                                     className="form-input"
                                     required
-                                    value={draft.name || ''}
+                                    value={isBuiltinEditing ? getLocalizedTemplateName(draft, isEn) : (draft.name || '')}
                                     disabled={isBuiltinEditing || !canEdit}
                                     placeholder={isEn ? 'e.g. Office Smart Split' : '例如：团队办公智能分流'}
                                     onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -459,7 +515,7 @@ export default function SubscriptionRuleTemplatesPanel({
                             <input
                                 id="rule-tpl-desc"
                                 className="form-input"
-                                value={draft.description || ''}
+                                value={isBuiltinEditing ? getLocalizedTemplateDescription(draft, isEn) : (draft.description || '')}
                                 disabled={isBuiltinEditing || !canEdit}
                                 placeholder={isEn ? 'Short note shown to operators and end users' : '简要说明该规则模板的适用场景'}
                                 onChange={(e) => setDraft({ ...draft, description: e.target.value })}

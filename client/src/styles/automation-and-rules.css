@@ -233,6 +233,11 @@
   background: var(--surface-hover);
 }
 
+.sub-workspace-tab:focus-visible {
+  outline: 2px solid var(--focus-ring-border, var(--signal));
+  outline-offset: 2px;
+}
+
 .sub-workspace-tab.is-active {
   background: transparent;
   color: var(--text-primary);
@@ -290,6 +295,11 @@
   background: var(--surface-hover);
 }
 
+.rule-template-item:focus-visible {
+  outline: 2px solid var(--focus-ring-border, var(--signal));
+  outline-offset: 2px;
+}
+
 .rule-template-item.is-selected {
   border-color: var(--signal);
   background: var(--accent-primary-bg);
@@ -341,6 +351,11 @@
   white-space: pre;
 }
 
+.rule-preview-code:focus-visible {
+  outline: 2px solid var(--focus-ring-border, var(--signal));
+  outline-offset: 2px;
+}
+
 .rule-expert-details {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-control, 8px);
@@ -353,6 +368,12 @@
   font-size: 13px;
   font-weight: 560;
   color: var(--text-primary);
+}
+
+.rule-expert-details summary:focus-visible {
+  outline: 2px solid var(--focus-ring-border, var(--signal));
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .sub-availability-pill {

@@ -113,7 +113,7 @@ function normalizeUsername(value: any): string {
 }
 
 export default function AccountCenter() {
-    const { user, patchUser } = useAuth();
+    const { user, patchUser, updateToken } = useAuth();
     const { locale, t } = useI18n();
     const copy = useMemo(() => getAccountCopy(locale), [locale]);
     const [username, setUsername] = useState('');
@@ -259,10 +259,16 @@ export default function AccountCenter() {
 
         setPasswordSaving(true);
         try {
-            await api.put('/auth/change-password', {
+            const res = await api.put('/auth/change-password', {
                 oldPassword: currentPassword,
                 newPassword: nextPassword,
             });
+            if (res.data?.token) {
+                updateToken(String(res.data.token), { persistent: res.data?.persistent });
+            }
+            if (res.data?.user) {
+                patchUser(res.data.user);
+            }
             setOldPassword('');
             setNewPassword('');
             setConfirmPassword('');

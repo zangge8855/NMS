@@ -7,6 +7,7 @@ import {
 import toast from 'react-hot-toast';
 import api from '../../api/client';
 import { useI18n } from '../../contexts/LanguageContext';
+import EmptyState from '../UI/EmptyState';
 import { formatDateTime, getErrorMessage } from '../../utils/format';
 
 export interface SubscriptionFailoverPanelProps {
@@ -200,11 +201,18 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                             <span>{isEn ? 'Loading port probe results...' : '正在加载端口探测结果...'}</span>
                         </div>
                     ) : filteredItems.length === 0 ? (
-                        <div className="text-sm text-muted">
-                            {items.length === 0
-                                ? (isEn ? 'No probe results yet. Click "Probe Ports Now" to run an immediate check.' : '暂无探测记录，点击右上角「立即执行端口探测」即可发起首次检查。')
-                                : (isEn ? 'No inbound ports match this filter.' : '当前筛选条件下无匹配入站端口。')}
-                        </div>
+                        <EmptyState
+                            size="compact"
+                            hideIcon
+                            title={items.length === 0
+                                ? (isEn ? 'No probe results yet' : '暂无端口探测记录')
+                                : (isEn ? 'No matching inbound ports' : '当前筛选条件下无匹配入站端口')}
+                            subtitle={items.length === 0
+                                ? (canProbe
+                                    ? (isEn ? 'Use "Probe Ports Now" above to run the first check and populate the failover matrix.' : '点击上方「立即执行端口探测」即可发起首次检查。')
+                                    : (isEn ? 'Probe results will appear here once the scheduled monitor completes a check.' : '等待定时巡检完成首次探测后，结果将显示在此处。'))
+                                : (isEn ? 'Try switching the status filter back to all inbounds.' : '可切换上方状态筛选以查看全部入站端口。')}
+                        />
                     ) : (
                         <div
                             className="auto-table-wrap"
@@ -228,7 +236,7 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                                             <td className="font-medium text-sm">{item.serverName}</td>
                                             <td>
                                                 <div className="text-sm">{item.remark || `#${item.inboundId}`}</div>
-                                                <div className="text-xs text-muted uppercase">{item.protocol}</div>
+                                                <div className="text-xs text-muted">{item.protocol}</div>
                                             </td>
                                             <td className="text-xs font-mono">
                                                 {formatEndpoint(item.host, item.port)}

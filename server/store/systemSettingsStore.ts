@@ -99,12 +99,28 @@ const GEO_PROVIDERS = new Set<string>(['ip_api', 'ipip_myip']);
 const WEBHOOK_CHANNELS = new Set<string>(['bark', 'discord', 'feishu', 'lark', 'wechat', 'wechatwork', 'custom']);
 const WEBHOOK_EVENT_KEYS = ['nodeOffline', 'trafficAlert', 'certExpiring'];
 const CAMOUFLAGE_TEMPLATES = new Set<string>(['corporate', 'nginx', 'blog']);
-const RESERVED_SITE_ACCESS_PATHS = ['/api', '/assets', '/ws'];
+const RESERVED_SITE_ACCESS_PATHS = [
+    '/api',
+    '/assets',
+    '/ws',
+    '/archive',
+    '/about',
+    '/section',
+    '/stories',
+    '/posts',
+    '/guides',
+    '/media',
+    '/feed.xml',
+    '/sitemap.xml',
+    '/favicon.svg',
+    '/favicon.ico',
+    '/robots.txt',
+];
 const LEGACY_AUDIT_IP_GEO_PROVIDER = 'ipip_myip';
 const LEGACY_AUDIT_IP_GEO_ENDPOINT = 'http://myip.ipip.net/?ip={ip}';
 const DEFAULT_CAMOUFLAGE_TEMPLATE = 'corporate';
 const DEFAULT_CAMOUFLAGE_TITLE = 'City Field Notes';
-const LEGACY_TECH_CAMOUFLAGE_TITLE_PATTERN = /\b(?:edge\s+precision\s+systems|edge\s+precision|precision\s+systems)\b/i;
+const LEGACY_TECH_CAMOUFLAGE_TITLE_PATTERN = /(?:edge\s+precision\s+systems|edge\s+precision|precision\s+systems|\bnms\b|\bv2ray\b|\bxray\b|\btrojan\b|\bshadowsocks\b|\bvmess\b|\bvless\b|\bclash\b|\bsing-box\b|\bgost\b|\bproxy\b|\bvpn\b|\bagent\b|\btunnel\b|\bgateway\b|\bdns\b|\bnode\b|\bserver\b|\bops\b|\bsupport\b|\bnetwork\b|\bpanel\b|\bsystem\b|\badmin\b|\bconsole\b|\bdashboard\b|\bsub\b|\bsubscription\b|\bsubscribe\b|\btoken\b|\binbound\b|\btelegram\b|\b3x-ui\b|\bx-ui\b|\baudit\b|订阅|节点|面板|代理|审计|入站|后台|运维|服务器|真实入口|访问路径)/i;
 const DEFAULT_DAILY_BACKUP_TIME = '09:00';
 const TELEGRAM_TOKEN_ENC_ALGO = 'aes-256-gcm';
 const TELEGRAM_TOKEN_ENC_PREFIX = 'nms-tg:v1';
@@ -679,9 +695,11 @@ export class SystemSettingsStore {
 
     _normalizeSite(input: any = {}, fallback: any): any {
         const accessPath = normalizeSiteAccessPath(input.accessPath, fallback.accessPath);
+        const safeAccessPath = isReservedSiteAccessPath(accessPath) ? fallback.accessPath : accessPath;
+        const rawCamouflageEnabled = normalizeBoolean(input.camouflageEnabled, fallback.camouflageEnabled);
         return {
-            accessPath: isReservedSiteAccessPath(accessPath) ? fallback.accessPath : accessPath,
-            camouflageEnabled: normalizeBoolean(input.camouflageEnabled, fallback.camouflageEnabled),
+            accessPath: safeAccessPath,
+            camouflageEnabled: safeAccessPath === '/' ? false : rawCamouflageEnabled,
             camouflageTemplate: normalizeCamouflageTemplate(input.camouflageTemplate, fallback.camouflageTemplate),
             camouflageTitle: normalizeCamouflageTitle(input.camouflageTitle, fallback.camouflageTitle),
         };
@@ -1420,7 +1438,7 @@ export class SystemSettingsStore {
                 throw new Error('site.accessPath must be a valid path');
             }
             if (isReservedSiteAccessPath(normalizedAccessPath)) {
-                throw new Error('site.accessPath cannot use /api, /assets or /ws');
+                throw new Error('site.accessPath cannot use reserved system or public camouflage paths');
             }
         }
         const candidate = {

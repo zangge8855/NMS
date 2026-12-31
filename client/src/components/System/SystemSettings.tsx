@@ -173,6 +173,7 @@ function buildDraft(source = null) {
             sendEmergencyAlerts: settings.telegram?.sendEmergencyAlerts !== false,
         },
         webhook: {
+            enabled: settings.webhook?.enabled === true,
             channel: toText(settings.webhook?.channel, 'bark'),
             url: toText(settings.webhook?.url, ''),
             barkKey: toText(settings.webhook?.barkKey, ''),
@@ -487,6 +488,7 @@ export default function SystemSettings() {
 
     const [loading, setLoading] = useState(() => (isAdmin ? !settingsBootstrapRef.current?.settings : true));
     const [saving, setSaving] = useState(false);
+    const [automationDirty, setAutomationDirty] = useState(false);
     const [settings, setSettings] = useState(() => settingsBootstrapRef.current?.settings || null);
     const [draft, setDraft] = useState(() => buildDraft(settingsBootstrapRef.current?.settings || null));
     const [dbLoading, setDbLoading] = useState(false);
@@ -646,8 +648,9 @@ export default function SystemSettings() {
         access: dirtySectionMap.site || dirtySectionMap.registration || dirtySectionMap.subscription,
         policy: dirtySectionMap.security || dirtySectionMap.audit || dirtySectionMap.auditIpGeo,
         operations: dirtySectionMap.telegram || dirtySectionMap.webhook,
+        automation: automationDirty,
         backup: false,
-    }), [dirtySectionMap]);
+    }), [automationDirty, dirtySectionMap]);
     const dirtyWorkspaceIds = useMemo(() => (
         Object.entries(workspaceDirtyMap)
             .filter(([, isDirty]) => isDirty)
@@ -1118,8 +1121,19 @@ export default function SystemSettings() {
         noticeDraft.includeDisabled,
     ]);
 
-    const setRequestedView = (nextTab) => {
+    const setRequestedView = async (nextTab) => {
         const resolvedTab = resolveSettingsTab(nextTab);
+        const nextSectionId = resolveWorkspaceSection(resolvedTab);
+        if (activeWorkspaceSectionId === 'automation' && nextSectionId !== 'automation' && automationDirty) {
+            const ok = await confirmAction({
+                title: t('pages.settings.unsavedAutomationTitle'),
+                message: t('pages.settings.unsavedAutomationMessage'),
+                confirmText: t('comp.common.discardChanges'),
+                tone: 'warning',
+            });
+            if (!ok) return;
+            setAutomationDirty(false);
+        }
         const nextParams = new URLSearchParams(searchParams);
         if (resolvedTab === DEFAULT_SETTINGS_TAB) {
             nextParams.delete('tab');
@@ -1236,6 +1250,10 @@ export default function SystemSettings() {
 
     const saveSettings = async () => {
         if (!isAdmin) return;
+        if (draft.site.camouflageEnabled && siteAccessPath === '/') {
+            toast.error(t('pages.settings.camouflageRequiresNonRootPath'));
+            return;
+        }
         if (accessDangerState.requiresConfirmation) {
             setDangerConfirmOpen(true);
             return;
@@ -1849,7 +1867,6 @@ export default function SystemSettings() {
                         <div className="settings-access-stack">
                             <div className="settings-form-cluster settings-form-cluster--entry">
                                 <div className="settings-form-cluster-head">
-                                    <div className="settings-form-cluster-eyebrow">{t("pages.settings.entryPath")}</div>
                                     <div className="settings-form-cluster-title">{t("pages.settings.accessPath")}</div>
                                 </div>
                                 <div className="form-group mb-0">
@@ -1878,7 +1895,6 @@ export default function SystemSettings() {
                             </div>
                             <div className="settings-form-cluster settings-form-cluster--camouflage">
                                 <div className="settings-form-cluster-head">
-                                    <div className="settings-form-cluster-eyebrow">{t("pages.settings.camouflagePageLabel")}</div>
                                     <div className="settings-form-cluster-title">{t("pages.settings.templateAndTitleLabel")}</div>
                                 </div>
                                 <div className="settings-field-grid settings-field-grid--compact">
@@ -1922,7 +1938,6 @@ export default function SystemSettings() {
                         <div className="settings-access-stack">
                             <div className="settings-form-cluster settings-form-cluster--address">
                                 <div className="settings-form-cluster-head">
-                                    <div className="settings-form-cluster-eyebrow">{t("pages.settings.subscriptionPublicLabel")}</div>
                                     <div className="settings-form-cluster-title">{t("pages.settings.subscriptionExternalLabel")}</div>
                                 </div>
                                 <div className="form-group mb-0">
@@ -1940,7 +1955,6 @@ export default function SystemSettings() {
                             </div>
                             <div className="settings-form-cluster settings-form-cluster--address">
                                 <div className="settings-form-cluster-head">
-                                    <div className="settings-form-cluster-eyebrow">{t("pages.settings.externalConverterLabel")}</div>
                                     <div className="settings-form-cluster-title">{t("pages.settings.externalConverterTitle")}</div>
                                 </div>
                                 <div className="form-group mb-0">
@@ -2040,7 +2054,6 @@ export default function SystemSettings() {
                         <div className="settings-access-stack">
                             <div className="settings-form-cluster">
                                 <div className="settings-form-cluster-head">
-                                    <div className="settings-form-cluster-eyebrow">{t("pages.settings.registerModeLabel")}</div>
                                     <div className="settings-form-cluster-title">{t("pages.settings.registerModeLabel")}</div>
                                 </div>
                                 <div className="settings-toggle-strip">
@@ -2060,7 +2073,6 @@ export default function SystemSettings() {
                             </div>
                             <div className="settings-form-cluster settings-invite-workbench">
                                 <div className="settings-form-cluster-head">
-                                    <div className="settings-form-cluster-eyebrow">{t("pages.settings.issueInviteLabel")}</div>
                                     <div className="settings-form-cluster-title">{t("pages.settings.generateAndSendWorkbench")}</div>
                                     <div className="settings-form-cluster-note">{t("pages.settings.putDirectGenerationDesignatedEmailS")}</div>
                                 </div>
@@ -2214,8 +2226,7 @@ export default function SystemSettings() {
 
                         <div className="settings-form-cluster">
                             <div className="settings-form-cluster-head">
-                                <div className="settings-form-cluster-eyebrow">{t("pages.settings.inviteCodesLedger")}</div>
-                                <div className="settings-form-cluster-title">{t("pages.settings.ledgerAndRecords")}</div>
+                                <div className="settings-form-cluster-title">{t("pages.settings.inviteCodesLedger")}</div>
                                 <div className="settings-form-cluster-note">
                                     {t('pages.settings.inviteLedgerNote', {
                                         active: inviteAvailableRecords.length,
@@ -2352,7 +2363,6 @@ export default function SystemSettings() {
                     <div className="settings-inline-grid settings-inline-grid--policy">
                         <div className="settings-form-cluster">
                             <div className="settings-form-cluster-head">
-                                <div className="settings-form-cluster-eyebrow">{t("pages.settings.riskControlPolicy")}</div>
                                 <div className="settings-form-cluster-title">{t("pages.settings.highRiskAuditWindow")}</div>
                             </div>
                             <div className="settings-toggle-strip">
@@ -2390,7 +2400,6 @@ export default function SystemSettings() {
 
                         <div className="settings-form-cluster">
                             <div className="settings-form-cluster-head">
-                                <div className="settings-form-cluster-eyebrow">{t("pages.settings.geoEnhancement")}</div>
                                 <div className="settings-form-cluster-title">{t("pages.settings.geoSupplement")}</div>
                             </div>
                             <div className="settings-toggle-strip">
@@ -2467,10 +2476,9 @@ export default function SystemSettings() {
                             <div className="settings-ops-card-main">
                                 <div className="settings-form-cluster-head settings-ops-card-head">
                                     <div className="settings-ops-card-kicker">
-                                        <div className="settings-form-cluster-eyebrow">{t("pages.settings.emailLink")}</div>
                                         <span className={`badge ${emailStatus?.configured ? 'badge-success' : 'badge-warning'}`}>{emailConfiguredLabel}</span>
                                     </div>
-                                    <div className="settings-form-cluster-title">{t("pages.settings.testSmtp")}</div>
+                                    <div className="settings-form-cluster-title">{t("pages.settings.emailLink")}</div>
                                     <div className="settings-form-cluster-note">{t("pages.settings.verifyTheSmtpConfigurationAndEmailL")}</div>
                                 </div>
                                 <div className="settings-ops-meta-grid">
@@ -2495,7 +2503,6 @@ export default function SystemSettings() {
                             <div className="settings-ops-card-main">
                                 <div className="settings-form-cluster-head settings-ops-card-head">
                                     <div className="settings-ops-card-kicker">
-                                        <div className="settings-form-cluster-eyebrow">{t("pages.settings.changeNoticeBtn")}</div>
                                         <span className={`badge ${emailStatus?.configured ? 'badge-info' : 'badge-warning'}`}>
                                             {emailStatus?.configured ? t('pages.settings.canBeSent') : t('pages.settings.smtpToBeConfigured')}
                                         </span>
@@ -2530,7 +2537,6 @@ export default function SystemSettings() {
                             <div className="settings-ops-card-main">
                                 <div className="settings-form-cluster-head settings-ops-card-head">
                                     <div className="settings-ops-card-kicker">
-                                        <div className="settings-form-cluster-eyebrow">{t("pages.settings.nodeInspectionLabel")}</div>
                                         <span className={`badge ${monitorIncidentCount > 0 ? 'badge-warning' : 'badge-success'}`}>
                                             {monitorIncidentCount > 0 ? t('pages.settings.thereIsAnAbnormality') : t('pages.settings.stableCondition')}
                                         </span>
@@ -2773,6 +2779,17 @@ export default function SystemSettings() {
                     />
 
                     <form onSubmit={(event) => event.preventDefault()}>
+                        <div className="settings-toggle-strip mb-4">
+                            <SettingsToggleCard
+                                compact
+                                checked={draft.webhook.enabled}
+                                onChange={(e) => patchField('webhook', 'enabled', e.target.checked)}
+                                label={t('pages.settings.webhookEnabledToggle')}
+                                description={t('pages.settings.webhookEnabledDesc')}
+                                activeLabel={t('pages.settings.enabled')}
+                                inactiveLabel={t('pages.settings.disabled')}
+                            />
+                        </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div className="form-group">
                                 <label className="form-label font-semibold" htmlFor="settings-webhook-channel">{t('pages.settings.webhookChannel')}</label>
@@ -3560,8 +3577,8 @@ export default function SystemSettings() {
             subtitle: t('pages.settings.automationSubtitle'),
             summary: t('pages.settings.automationSummary'),
             content: (
-                <Suspense fallback={<div className="card"><div className="card-body text-sm text-muted">Loading...</div></div>}>
-                    <AutomationSettingsTab />
+                <Suspense fallback={<div className="card"><div className="card-body text-sm text-muted">{t('comp.common.loading')}</div></div>}>
+                    <AutomationSettingsTab onDirtyChange={setAutomationDirty} />
                 </Suspense>
             ),
             heroMode: 'hidden',

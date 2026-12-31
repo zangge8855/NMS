@@ -147,13 +147,14 @@ async function defaultTcpProbe(
         return { ok: false, latencyMs: -1, error: 'Invalid target host or port' };
     }
 
-    let connectAddress = cleanHost;
+    const candidateAddresses: string[] = [];
     if (!config.servers?.allowPrivateServerUrl) {
         const literalFamily = net.isIP(cleanHost);
         if (literalFamily !== 0) {
             if (isReservedOrPrivateIp(cleanHost)) {
                 return { ok: false, latencyMs: -1, error: 'Private IP blocked by SSRF policy' };
             }
+            candidateAddresses.push(cleanHost);
         } else {
             if (isBlockedInternalHostname(cleanHost)) {
                 return { ok: false, latencyMs: -1, error: 'Internal hostname blocked by SSRF policy' };
@@ -168,39 +169,59 @@ async function defaultTcpProbe(
                     if (!addr || net.isIP(addr) === 0 || isReservedOrPrivateIp(addr)) {
                         return { ok: false, latencyMs: -1, error: 'Resolved private IP blocked by SSRF policy' };
                     }
+                    if (!candidateAddresses.includes(addr)) {
+                        candidateAddresses.push(addr);
+                    }
                 }
-                connectAddress = stripIpv6Brackets(String(records[0].address || '').trim());
             } catch (err: any) {
                 return { ok: false, latencyMs: -1, error: err?.message || 'DNS resolution failed' };
             }
         }
+    } else {
+        candidateAddresses.push(cleanHost);
     }
 
-    const start = Date.now();
-    return new Promise((resolve) => {
-        const socket = new net.Socket();
-        let settled = false;
-        const finish = (ok: boolean, error = '') => {
-            if (settled) return;
-            settled = true;
-            try { socket.destroy(); } catch { /* ignore */ }
-            resolve({
-                ok,
-                latencyMs: ok ? Math.max(1, Date.now() - start) : -1,
-                error: ok ? '' : error,
-            });
-        };
+    const probeSingleAddress = (connectAddress: string, budgetMs: number): Promise<{ ok: boolean; latencyMs: number; error?: string }> => {
+        const start = Date.now();
+        return new Promise((resolve) => {
+            const socket = new net.Socket();
+            let settled = false;
+            const finish = (ok: boolean, error = '') => {
+                if (settled) return;
+                settled = true;
+                try { socket.destroy(); } catch { /* ignore */ }
+                resolve({
+                    ok,
+                    latencyMs: ok ? Math.max(1, Date.now() - start) : -1,
+                    error: ok ? '' : error,
+                });
+            };
 
-        socket.setTimeout(Math.max(500, timeoutMs));
-        socket.once('connect', () => finish(true));
-        socket.once('timeout', () => finish(false, `TCP connect timed out (${timeoutMs}ms)`));
-        socket.once('error', (err: any) => finish(false, err?.code || err?.message || 'TCP connect error'));
-        try {
-            socket.connect(port, connectAddress);
-        } catch (err: any) {
-            finish(false, err?.message || 'TCP connect failed');
-        }
-    });
+            socket.setTimeout(Math.max(500, budgetMs));
+            socket.once('connect', () => finish(true));
+            socket.once('timeout', () => finish(false, `TCP connect timed out (${budgetMs}ms)`));
+            socket.once('error', (err: any) => finish(false, err?.code || err?.message || 'TCP connect error'));
+            try {
+                socket.connect(port, connectAddress);
+            } catch (err: any) {
+                finish(false, err?.message || 'TCP connect failed');
+            }
+        });
+    };
+
+    const totalBudgetMs = Math.max(500, timeoutMs);
+    const deadline = Date.now() + totalBudgetMs;
+    let lastResult: { ok: boolean; latencyMs: number; error?: string } = { ok: false, latencyMs: -1, error: 'TCP connect failed' };
+    for (let i = 0; i < candidateAddresses.length; i += 1) {
+        const remaining = deadline - Date.now();
+        if (i > 0 && remaining < 250) break;
+        const perAttemptTimeout = candidateAddresses.length > 1
+            ? Math.max(500, Math.floor(Math.max(remaining, 500) / (candidateAddresses.length - i)))
+            : totalBudgetMs;
+        lastResult = await probeSingleAddress(candidateAddresses[i], perAttemptTimeout);
+        if (lastResult.ok) return lastResult;
+    }
+    return lastResult;
 }
 
 async function runWithConcurrency<T, R>(
@@ -225,6 +246,8 @@ export class InboundPortProbeService {
     deps: InboundPortProbeDeps;
     running: boolean;
     inFlight: boolean;
+    inFlightPromise: Promise<{ summary: PortProbeSummary; items: InboundProbeItem[] }> | null;
+    onStateChanged: (() => void) | null;
     timer: NodeJS.Timeout | null;
     bootTimer: NodeJS.Timeout | null;
     currentIntervalMs: number;
@@ -237,6 +260,8 @@ export class InboundPortProbeService {
         this.deps = deps;
         this.running = false;
         this.inFlight = false;
+        this.inFlightPromise = null;
+        this.onStateChanged = null;
         this.timer = null;
         this.bootTimer = null;
         this.currentIntervalMs = 120 * 1000;
@@ -244,6 +269,25 @@ export class InboundPortProbeService {
         this.circuitBreakerOpen = false;
         this.lastRunAt = null;
         this.lastFailureRatio = 0;
+    }
+
+    setStateChangedListener(listener: (() => void) | null): void {
+        this.onStateChanged = listener;
+    }
+
+    pruneServer(serverId: string): void {
+        const prefix = `${String(serverId || '').trim()}:`;
+        if (prefix === ':') return;
+        let removed = false;
+        for (const key of Array.from(this.itemsByKey.keys())) {
+            if (key.startsWith(prefix)) {
+                this.itemsByKey.delete(key);
+                removed = true;
+            }
+        }
+        if (removed) {
+            this.onStateChanged?.();
+        }
     }
 
     _getDeps() {
@@ -273,9 +317,24 @@ export class InboundPortProbeService {
     }
 
     async probeAll(options: { force?: boolean } = {}): Promise<{ summary: PortProbeSummary; items: InboundProbeItem[] }> {
-        if (this.inFlight && !options.force) {
-            return this.getStatus();
+        if (this.inFlightPromise) {
+            if (!options.force) {
+                return this.getStatus();
+            }
+            await this.inFlightPromise.catch(() => {});
         }
+        const run = this._runProbeAll();
+        this.inFlightPromise = run;
+        try {
+            return await run;
+        } finally {
+            if (this.inFlightPromise === run) {
+                this.inFlightPromise = null;
+            }
+        }
+    }
+
+    async _runProbeAll(): Promise<{ summary: PortProbeSummary; items: InboundProbeItem[] }> {
         this.inFlight = true;
         try {
             const d = this._getDeps();
@@ -443,6 +502,9 @@ export class InboundPortProbeService {
             }
 
             this.itemsByKey = nextMap;
+            if (nextCircuitOpen !== prevCircuitOpen || newlyExcluded.length > 0 || newlyRecovered.length > 0) {
+                this.onStateChanged?.();
+            }
 
             // Emit aggregated / deduplicated failover alerts
             if (nextCircuitOpen && !prevCircuitOpen) {

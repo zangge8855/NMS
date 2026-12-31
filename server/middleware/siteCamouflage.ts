@@ -12,10 +12,11 @@ function resolveHost(req: Request): string {
 
 function resolveOrigin(req: Request, host: string): string {
     if (!host) return '';
-    const forwarded = String(req.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-    const protocol = forwarded === 'https' || forwarded === 'http'
-        ? forwarded
-        : (req.secure ? 'https' : (req.protocol || 'http'));
+    // Rely on Express's trust-proxy-aware req.protocol / req.secure rather than
+    // trusting raw spoofable X-Forwarded-Proto headers directly.
+    const protocol = req.secure
+        ? 'https'
+        : (req.protocol === 'https' || req.protocol === 'http' ? req.protocol : 'http');
     return `${protocol}://${host}`;
 }
 

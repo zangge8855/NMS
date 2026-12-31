@@ -55,6 +55,7 @@ import { pickRequestText } from '../lib/requestLocale.js';
 import { countryCodeToFlag, formatFlaggedLabel } from '../lib/countryFlag.js';
 
 const router = Router();
+inboundPortProbeService.setStateChangedListener(() => invalidatePublicSubCache());
 
 function canOperatorManageSubscriptionTarget(requestedEmail: string): boolean {
     const normalized = normalizeEmail(requestedEmail);
@@ -1705,8 +1706,9 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
     const automationCfg = typeof systemSettingsStore.getAutomation === 'function'
         ? systemSettingsStore.getAutomation()
         : {};
-    const hideMaintenance = applyFailover && automationCfg.failoverHideMaintenanceNodes !== false;
-    const excludedInboundKeys = applyFailover ? inboundPortProbeService.getExcludedInboundKeys() : new Set<string>();
+    const failoverActive = applyFailover && automationCfg.failoverEnabled !== false;
+    const hideMaintenance = failoverActive && automationCfg.failoverHideMaintenanceNodes !== false;
+    const excludedInboundKeys = failoverActive ? inboundPortProbeService.getExcludedInboundKeys() : new Set<string>();
 
     const clusterStatus = getCachedClusterStatusSnapshot()?.items || [];
     const statusByServerId = new Map<string, any>();
@@ -1731,23 +1733,25 @@ async function computeMergedLinksByEmail(normalizedEmail, mode, requestedServerI
         if (h === UNREACHABLE) unreachableServerIds.add(srv.id);
     });
 
+    const requestedMatches = requestedServerId
+        ? allServers.filter((item) => item.id === requestedServerId)
+        : allServers;
+    const serverNotFound = Boolean(requestedServerId && requestedMatches.length === 0);
+
     let excludedByHealth = 0;
     let excludedByMaintenance = 0;
-    const scopedServers = requestedServerId
-        ? allServers.filter((item) => item.id === requestedServerId)
-        : allServers.filter((item) => {
-            if (unreachableServerIds.has(item.id)) {
-                excludedByHealth += 1;
-                return false;
-            }
-            if (hideMaintenance && maintenanceServerIds.has(item.id)) {
-                excludedByMaintenance += 1;
-                return false;
-            }
-            return true;
-        });
+    const scopedServers = requestedMatches.filter((item) => {
+        if (failoverActive && unreachableServerIds.has(item.id)) {
+            excludedByHealth += 1;
+            return false;
+        }
+        if (hideMaintenance && maintenanceServerIds.has(item.id)) {
+            excludedByMaintenance += 1;
+            return false;
+        }
+        return true;
+    });
     const servers = sortServersForSubscription(scopedServers);
-    const serverNotFound = requestedServerId && servers.length === 0;
     const requestedBlockedByPolicy = requestedServerId
         && (
             policyServerScopeMode === 'none'
@@ -4709,6 +4713,7 @@ function sanitizeProfileTitleHeader(value: unknown): string {
 
 const EMPTY_CLASH_POLICY_YAML = 'proxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n';
 const EMPTY_SINGBOX_POLICY_JSON = '{"outbounds":[{"type":"direct","tag":"DIRECT"}]}';
+const EMPTY_SURGE_POLICY_CONF = '[General]\nloglevel = notify\n\n[Rule]\nFINAL,DIRECT\n';
 
 function buildPolicyBlockedPayload(format: string) {
     if (format === 'clash') {
@@ -4721,6 +4726,12 @@ function buildPolicyBlockedPayload(format: string) {
         return {
             contentType: 'application/json; charset=utf-8',
             body: EMPTY_SINGBOX_POLICY_JSON,
+        };
+    }
+    if (format === 'surge') {
+        return {
+            contentType: 'text/plain; charset=utf-8',
+            body: EMPTY_SURGE_POLICY_CONF,
         };
     }
     const emptyPayload = buildSubscriptionPayload([]);
@@ -5412,7 +5423,13 @@ router.get('/rule-templates', authMiddleware, (req: any, res) => {
             },
         });
     }
-    const email = normalizeEmail(req.user?.subscriptionEmail || req.user?.email);
+    const storedUser = req.user?.userId ? userStore.getById(req.user.userId) : null;
+    const email = normalizeEmail(
+        storedUser?.subscriptionEmail
+        || storedUser?.email
+        || req.user?.subscriptionEmail
+        || req.user?.email
+    );
     const effectivePolicy = email ? resolveEffectivePolicyForEmail(email) : null;
     const boundId = effectivePolicy?.subscriptionRuleTemplateId || '';
     return res.json({

@@ -21,7 +21,7 @@ const env = {
     ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || REVIEW_CREDENTIALS.admin.password,
 };
 
-const child = spawn(process.execPath, ['index.js'], {
+const child = spawn(process.execPath, ['--import', 'tsx', 'index.ts'], {
     cwd: serverDir,
     env,
     stdio: 'inherit',

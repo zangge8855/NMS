@@ -634,8 +634,22 @@ router.post('/backup/local/:filename/restore', adminOnly, async (req, res) => {
         });
     }
 
+    const allowLegacyUnencrypted = normalizeBoolean(
+        req.body?.allowLegacyUnencrypted ?? req.query?.allowLegacyUnencrypted,
+        false
+    );
+
     try {
-        const output = await restoreLocalBackupArchive(req.params.filename, { keys });
+        const output = await restoreLocalBackupArchive(req.params.filename, { keys, allowLegacyUnencrypted });
+        invalidatePublicSubCache();
+        invalidateServerPanelSnapshotCache();
+        telegramAlertService.reloadSettings({ deferMissedRun: true });
+        if (userLifecycleService.running) {
+            userLifecycleService.restart();
+        }
+        if (inboundPortProbeService.running) {
+            inboundPortProbeService.restart();
+        }
         appendSecurityAudit('system_backup_restored_local', req, {
             filename: String(req.params.filename || '').trim(),
             sourceCreatedAt: output.meta?.sourceCreatedAt || '',
@@ -740,6 +754,15 @@ router.post('/backup/restore', adminOnly, handleBackupUpload, async (req, res) =
             keys,
             allowLegacyUnencrypted,
         });
+        invalidatePublicSubCache();
+        invalidateServerPanelSnapshotCache();
+        telegramAlertService.reloadSettings({ deferMissedRun: true });
+        if (userLifecycleService.running) {
+            userLifecycleService.restart();
+        }
+        if (inboundPortProbeService.running) {
+            inboundPortProbeService.restart();
+        }
         appendSecurityAudit('system_backup_restored', req, {
             filename: String(req.file.originalname || '').trim(),
             sourceCreatedAt: output.meta?.sourceCreatedAt || '',

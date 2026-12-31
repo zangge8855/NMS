@@ -163,8 +163,9 @@ describe('NotificationBell', () => {
         await user.click(screen.getByRole('button', { name: '通知' }));
 
         expect(screen.queryByRole('button', { name: '全部已读' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: '查看通知: 节点告警' })).not.toBeInTheDocument();
 
-        await user.click(screen.getByRole('button', { name: '查看通知: 节点告警' }));
+        await user.click(screen.getByText('节点告警'));
         expect(markRead).not.toHaveBeenCalled();
 
         await user.click(screen.getByRole('button', { name: '查看节点' }));

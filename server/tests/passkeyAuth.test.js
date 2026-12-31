@@ -205,4 +205,36 @@ describe('Passkey Authentication Endpoints', () => {
         assert.equal(details.expectedOrigins.includes('https://evil.example.net'), false);
         assert.equal(details.expectedOrigins.includes('http://evil-proxy.example.net'), false);
     });
+
+    it('PUT /api/auth/change-password mints a fresh usable token for the caller after bumping tokenVersion', async () => {
+        const res = await invokeApp(app, {
+            method: 'PUT',
+            url: '/api/auth/change-password',
+            headers: { Authorization: `Bearer ${userToken}` },
+            body: {
+                oldPassword: 'Password123!',
+                newPassword: 'NewPassword456!',
+            },
+        });
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.json.success, true);
+        assert.ok(typeof res.json.token === 'string' && res.json.token.length > 20);
+        assert.notEqual(res.json.token, userToken);
+
+        // Old token is revoked by tokenVersion bump; new token works immediately
+        const oldMe = await invokeApp(app, {
+            method: 'GET',
+            url: '/api/auth/passkey/list',
+            headers: { Authorization: `Bearer ${userToken}` },
+        });
+        assert.equal(oldMe.statusCode, 401);
+
+        const newMe = await invokeApp(app, {
+            method: 'GET',
+            url: '/api/auth/passkey/list',
+            headers: { Authorization: `Bearer ${res.json.token}` },
+        });
+        assert.equal(newMe.statusCode, 200);
+        userToken = res.json.token;
+    });
 });

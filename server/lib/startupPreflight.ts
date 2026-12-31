@@ -32,6 +32,8 @@ const CORE_RUNTIME_FILES = [
     { key: 'client_entitlement_overrides', file: 'client_entitlement_overrides.json' },
     { key: 'invite_codes', file: 'invite_codes.json' },
     { key: 'certificates', file: 'certificates.json' },
+    { key: 'lifecycle_state', file: 'lifecycle_state.json' },
+    { key: 'subscription_rule_templates', file: 'subscription_rule_templates.json' },
 ];
 
 function hasNonEmptyValue(value: unknown): boolean {

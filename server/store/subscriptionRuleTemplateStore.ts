@@ -149,7 +149,7 @@ function normalizeMultilineText(value: unknown, maxLen = MAX_OVERRIDE_LENGTH): s
 function normalizeRuleEntryList(input: unknown): string[] {
     const rawList = Array.isArray(input)
         ? input
-        : (typeof input === 'string' ? input.split(/[\r\n,]+/) : []);
+        : (typeof input === 'string' ? input.split(/[\r\n]+/) : []);
     const result: string[] = [];
     const seen = new Set<string>();
     for (const entry of rawList) {
@@ -175,6 +175,10 @@ function normalizeRegionGroups(input: unknown, fallbackDefault = false): RegionG
         const name = normalizeText((entry as any).name, 48);
         const pattern = normalizeText((entry as any).pattern, 240);
         if (!name || !pattern) continue;
+        // Reject obviously nested-quantifier ReDoS patterns before compiling
+        if (/\([^)]*[+*][^)]*\)[+*?]|\(\?:[^)]*[+*][^)]*\)[+*?]/.test(pattern)) {
+            throw new Error(`Unsafe region group regex pattern for "${name}": nested quantifiers are not allowed`);
+        }
         try {
             // Validate regex compiles cleanly
             new RegExp(pattern, 'i');
@@ -424,10 +428,10 @@ class SubscriptionRuleTemplateStore {
 
     listPublicForEndUser(boundTemplateId = ''): SubscriptionRuleTemplate[] {
         const normalizedBound = normalizeText(boundTemplateId, 64);
+        const effectiveBound = normalizedBound || this.getDefaultTemplateId();
         return this.listAll().filter((tpl) => (
             tpl.allowEndUserSelect === true
-            || tpl.isDefault === true
-            || (normalizedBound && tpl.id === normalizedBound)
+            || tpl.id === effectiveBound
         ));
     }
 
@@ -557,7 +561,6 @@ class SubscriptionRuleTemplateStore {
 
     importState(snapshot: any): void {
         this.data = this._normalizeData(snapshot || {});
-        this._save();
     }
 
     resetForTests(): void {

@@ -122,12 +122,16 @@ function toSingboxRuleObjects(rules: ParsedCustomRule[], outbound: string, isV11
     const suffixes: string[] = [];
     const keywords: string[] = [];
     const cidrs: string[] = [];
+    const geoips: string[] = [];
+    const geosites: string[] = [];
 
     for (const r of rules) {
         if (r.kind === 'domain') domains.push(r.value);
         else if (r.kind === 'domain_suffix') suffixes.push(r.value.startsWith('.') ? r.value : `.${r.value}`);
         else if (r.kind === 'domain_keyword') keywords.push(r.value);
         else if (r.kind === 'ip_cidr') cidrs.push(r.value);
+        else if (r.kind === 'geoip') geoips.push(r.value.toLowerCase());
+        else if (r.kind === 'geosite') geosites.push(r.value.toLowerCase());
     }
 
     const out: any[] = [];
@@ -136,6 +140,20 @@ function toSingboxRuleObjects(rules: ParsedCustomRule[], outbound: string, isV11
     if (suffixes.length > 0) out.push({ domain_suffix: suffixes, ...baseAction });
     if (keywords.length > 0) out.push({ domain_keyword: keywords, ...baseAction });
     if (cidrs.length > 0) out.push({ ip_cidr: cidrs, ...baseAction });
+    if (geoips.length > 0) {
+        if (isV112) {
+            out.push({ rule_set: geoips.map((code) => `geoip-${code}`), ...baseAction });
+        } else {
+            out.push({ geoip: geoips, ...baseAction });
+        }
+    }
+    if (geosites.length > 0) {
+        if (isV112) {
+            out.push({ rule_set: geosites.map((tag) => `geosite-${tag}`), ...baseAction });
+        } else {
+            out.push({ geosite: geosites, ...baseAction });
+        }
+    }
     return out;
 }
 
@@ -168,76 +186,120 @@ function parseSimpleYamlScalar(raw: string): any {
     return trimmed;
 }
 
+function sanitizeSurgeGroupName(name: string): string {
+    return String(name || '').replace(/[,=\r\n]/g, ' ').replace(/\s+/g, ' ').trim() || 'Region';
+}
+
 /**
  * Lightweight, safe YAML snippet parser for Mihomo expert overrides:
- * supports top-level scalar/object keys, nested 2-space maps, and string lists (such as `rules:`).
+ * supports nested maps of arbitrary depth, scalar lists, and list-of-objects.
  */
 export function parseSimpleMihomoOverrideYaml(yamlText: string): Record<string, any> {
     const text = String(yamlText || '').trim();
     if (!text) return {};
-    const result: Record<string, any> = {};
-    const lines = text.split(/\r?\n/);
-
-    let currentTopKey = '';
-    let currentSubKey = '';
-
-    for (const rawLine of lines) {
+    const rawLines = text.split(/\r?\n/);
+    const tokens: Array<{ indent: number; content: string }> = [];
+    for (const rawLine of rawLines) {
         const trimmed = rawLine.trim();
         if (!trimmed || trimmed.startsWith('#')) continue;
-        const indent = rawLine.length - rawLine.trimStart().length;
-
-        if (indent === 0) {
-            currentSubKey = '';
-            const colonIdx = trimmed.indexOf(':');
-            if (colonIdx <= 0) continue;
-            const key = trimmed.slice(0, colonIdx).trim();
-            const valPart = trimmed.slice(colonIdx + 1).trim();
-            currentTopKey = key;
-            if (valPart) {
-                result[key] = parseSimpleYamlScalar(valPart);
-                currentTopKey = '';
-            } else {
-                result[key] = null;
-            }
-            continue;
-        }
-
-        if (!currentTopKey) continue;
-
-        if (trimmed.startsWith('- ')) {
-            const itemVal = parseSimpleYamlScalar(trimmed.slice(2));
-            if (currentSubKey && result[currentTopKey] && typeof result[currentTopKey] === 'object' && !Array.isArray(result[currentTopKey])) {
-                if (!Array.isArray(result[currentTopKey][currentSubKey])) {
-                    result[currentTopKey][currentSubKey] = [];
-                }
-                result[currentTopKey][currentSubKey].push(itemVal);
-            } else {
-                if (!Array.isArray(result[currentTopKey])) {
-                    result[currentTopKey] = [];
-                }
-                result[currentTopKey].push(itemVal);
-            }
-            continue;
-        }
-
-        const colonIdx = trimmed.indexOf(':');
-        if (colonIdx > 0) {
-            const subKey = trimmed.slice(0, colonIdx).trim();
-            const valPart = trimmed.slice(colonIdx + 1).trim();
-            if (!result[currentTopKey] || typeof result[currentTopKey] !== 'object' || Array.isArray(result[currentTopKey])) {
-                result[currentTopKey] = {};
-            }
-            if (valPart) {
-                result[currentTopKey][subKey] = parseSimpleYamlScalar(valPart);
-                currentSubKey = '';
-            } else {
-                result[currentTopKey][subKey] = [];
-                currentSubKey = subKey;
-            }
-        }
+        tokens.push({
+            indent: rawLine.length - rawLine.trimStart().length,
+            content: trimmed,
+        });
     }
 
-    return result;
+    function parseBlock(startIndex: number, minIndent: number): { value: any; nextIndex: number } {
+        if (startIndex >= tokens.length || tokens[startIndex].indent < minIndent) {
+            return { value: null, nextIndex: startIndex };
+        }
+        const blockIndent = tokens[startIndex].indent;
+        const isSeq = tokens[startIndex].content === '-' || tokens[startIndex].content.startsWith('- ');
+
+        if (isSeq) {
+            const arr: any[] = [];
+            let i = startIndex;
+            while (i < tokens.length && tokens[i].indent === blockIndent && (tokens[i].content === '-' || tokens[i].content.startsWith('- '))) {
+                const rest = tokens[i].content.slice(1).trim();
+                i += 1;
+                if (!rest) {
+                    if (i < tokens.length && tokens[i].indent > blockIndent) {
+                        const child = parseBlock(i, blockIndent + 1);
+                        arr.push(child.value);
+                        i = child.nextIndex;
+                    } else {
+                        arr.push(null);
+                    }
+                    continue;
+                }
+                const colonIdx = rest.indexOf(':');
+                const looksLikeInlineMap = colonIdx > 0 && !rest.startsWith('"') && !rest.startsWith("'") && !/^[A-Z0-9_-]+,/.test(rest);
+                if (looksLikeInlineMap) {
+                    const key = rest.slice(0, colonIdx).trim();
+                    const valPart = rest.slice(colonIdx + 1).trim();
+                    const obj: Record<string, any> = {};
+                    if (valPart) {
+                        obj[key] = parseSimpleYamlScalar(valPart);
+                    } else if (i < tokens.length && tokens[i].indent > blockIndent) {
+                        const child = parseBlock(i, blockIndent + 1);
+                        obj[key] = child.value;
+                        i = child.nextIndex;
+                    } else {
+                        obj[key] = null;
+                    }
+                    // Consume sibling map keys indented deeper than `-`
+                    while (i < tokens.length && tokens[i].indent > blockIndent) {
+                        const sib = tokens[i];
+                        const sibColon = sib.content.indexOf(':');
+                        if (sibColon <= 0) break;
+                        const sibKey = sib.content.slice(0, sibColon).trim();
+                        const sibVal = sib.content.slice(sibColon + 1).trim();
+                        i += 1;
+                        if (sibVal) {
+                            obj[sibKey] = parseSimpleYamlScalar(sibVal);
+                        } else if (i < tokens.length && tokens[i].indent > sib.indent) {
+                            const child = parseBlock(i, sib.indent + 1);
+                            obj[sibKey] = child.value;
+                            i = child.nextIndex;
+                        } else {
+                            obj[sibKey] = null;
+                        }
+                    }
+                    arr.push(obj);
+                } else {
+                    arr.push(parseSimpleYamlScalar(rest));
+                }
+            }
+            return { value: arr, nextIndex: i };
+        }
+
+        const obj: Record<string, any> = {};
+        let i = startIndex;
+        while (i < tokens.length && tokens[i].indent === blockIndent) {
+            const line = tokens[i].content;
+            if (line.startsWith('- ')) break;
+            const colonIdx = line.indexOf(':');
+            if (colonIdx <= 0) {
+                i += 1;
+                continue;
+            }
+            const key = line.slice(0, colonIdx).trim();
+            const valPart = line.slice(colonIdx + 1).trim();
+            i += 1;
+            if (valPart) {
+                obj[key] = parseSimpleYamlScalar(valPart);
+            } else if (i < tokens.length && tokens[i].indent > blockIndent) {
+                const child = parseBlock(i, blockIndent + 1);
+                obj[key] = child.value;
+                i = child.nextIndex;
+            } else {
+                obj[key] = null;
+            }
+        }
+        return { value: obj, nextIndex: i };
+    }
+
+    const parsed = parseBlock(0, 0).value;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
 }
 
 function deepMergeObjects(target: Record<string, any>, patch: Record<string, any>): Record<string, any> {
@@ -290,6 +352,9 @@ export function applyRuleTemplateToMihomoConfig(
         : [];
     const regionNames = regions.map((r) => r.name);
 
+    const basePreset = template.basePreset || 'smart-routing';
+    const proxyRuleTarget = basePreset === 'direct-nodes' ? 'AUTO' : 'PROXY';
+
     const directRules = (template.customDirectRules || [])
         .map(parseCustomRuleToken)
         .filter((item): item is ParsedCustomRule => item !== null)
@@ -298,9 +363,8 @@ export function applyRuleTemplateToMihomoConfig(
     const proxyRules = (template.customProxyRules || [])
         .map(parseCustomRuleToken)
         .filter((item): item is ParsedCustomRule => item !== null)
-        .map((r) => toMihomoRuleLine(r, 'PROXY'));
+        .map((r) => toMihomoRuleLine(r, proxyRuleTarget));
 
-    const basePreset = template.basePreset || 'smart-routing';
     if (basePreset === 'global') {
         config['proxy-groups'] = [
             { name: 'PROXY', type: 'select', proxies: [...regionNames, ...proxyNames] },
@@ -437,7 +501,7 @@ export function applyRuleTemplateToSingboxConfig(
         }
     }
 
-    if (Array.isArray(config.inbounds) && template.builtin === false) {
+    if (Array.isArray(config.inbounds) && (template.builtin === false || template.enableTun === true)) {
         const hasTun = config.inbounds.some((i: any) => i?.type === 'tun');
         if (!template.enableTun && hasTun) {
             config.inbounds = config.inbounds.filter((i: any) => i?.type !== 'tun');
@@ -460,7 +524,9 @@ export function applyRuleTemplateToSingboxConfig(
 
     if (Array.isArray(config.outbounds)) {
         const existingTags = new Set(config.outbounds.map((o: any) => String(o?.tag || '')));
-        const mainSelectorTag = existingTags.has('🚀 节点选择') ? '🚀 节点选择' : 'PROXY';
+        const mainSelectorTag = existingTags.has('🚀 节点选择')
+            ? '🚀 节点选择'
+            : (existingTags.has('PROXY') ? 'PROXY' : (existingTags.has('AUTO') ? 'AUTO' : 'DIRECT'));
 
         // Append region urltest groups and wire into main selector
         regions.forEach((r) => {
@@ -497,8 +563,46 @@ export function applyRuleTemplateToSingboxConfig(
             .map(parseCustomRuleToken)
             .filter((item): item is ParsedCustomRule => item !== null);
 
+        const proxyRuleOutbound = template.basePreset === 'direct-nodes'
+            ? (existingTags.has('⚡ 自动优选') ? '⚡ 自动优选' : (existingTags.has('AUTO') ? 'AUTO' : mainSelectorTag))
+            : mainSelectorTag;
+
         extraRouteRules.push(...toSingboxRuleObjects(parsedDirect, 'DIRECT', isV112));
-        extraRouteRules.push(...toSingboxRuleObjects(parsedProxy, mainSelectorTag, isV112));
+        extraRouteRules.push(...toSingboxRuleObjects(parsedProxy, proxyRuleOutbound, isV112));
+
+        // Ensure remote rule_set entries exist for custom geoip/geosite rules in v1.12
+        if (isV112 && config.route && Array.isArray(config.route.rule_set)) {
+            const existingRuleSets = new Set(config.route.rule_set.map((rs: any) => String(rs?.tag || '')));
+            for (const rule of [...parsedDirect, ...parsedProxy]) {
+                if (rule.kind === 'geoip') {
+                    const code = rule.value.toLowerCase();
+                    const tag = `geoip-${code}`;
+                    if (!existingRuleSets.has(tag)) {
+                        config.route.rule_set.push({
+                            type: 'remote',
+                            tag,
+                            format: 'binary',
+                            url: `https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-${code}.srs`,
+                            update_interval: '7d',
+                        });
+                        existingRuleSets.add(tag);
+                    }
+                } else if (rule.kind === 'geosite') {
+                    const name = rule.value.toLowerCase();
+                    const tag = `geosite-${name}`;
+                    if (!existingRuleSets.has(tag)) {
+                        config.route.rule_set.push({
+                            type: 'remote',
+                            tag,
+                            format: 'binary',
+                            url: `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-${name}.srs`,
+                            update_interval: '7d',
+                        });
+                        existingRuleSets.add(tag);
+                    }
+                }
+            }
+        }
 
         if (template.basePreset === 'smart-routing') {
             if (template.featureGroups?.ai) {
@@ -508,6 +612,11 @@ export function applyRuleTemplateToSingboxConfig(
                     existingTags.add(aiTag);
                 }
                 extraRouteRules.push({ domain_suffix: AI_DOMAINS.map((d) => `.${d}`), ...baseRoute(aiTag) });
+            } else if (template.builtin === false) {
+                config.outbounds = config.outbounds.filter((o: any) => o?.tag !== '🤖 AI 服务' && o?.tag !== '🤖 AI');
+                if (config.route && Array.isArray(config.route.rules)) {
+                    config.route.rules = config.route.rules.filter((r: any) => r?.outbound !== '🤖 AI 服务' && r?.outbound !== '🤖 AI');
+                }
             }
             if (template.featureGroups?.streaming) {
                 const streamTag = existingTags.has('🎬 国际流媒体') ? '🎬 国际流媒体' : '🎬 Streaming';
@@ -516,6 +625,11 @@ export function applyRuleTemplateToSingboxConfig(
                     existingTags.add(streamTag);
                 }
                 extraRouteRules.push({ domain_suffix: STREAMING_DOMAINS.map((d) => `.${d}`), ...baseRoute(streamTag) });
+            } else if (template.builtin === false) {
+                config.outbounds = config.outbounds.filter((o: any) => o?.tag !== '🎬 国际流媒体' && o?.tag !== '🎬 Streaming');
+                if (config.route && Array.isArray(config.route.rules)) {
+                    config.route.rules = config.route.rules.filter((r: any) => r?.outbound !== '🎬 国际流媒体' && r?.outbound !== '🎬 Streaming');
+                }
             }
             if (template.featureGroups?.telegram) {
                 const tgTag = '✈️ Telegram';
@@ -566,8 +680,8 @@ export function applyRuleTemplateToSingboxConfig(
                 const extraRules = Array.isArray(parsed?.route?.rules) ? parsed.route.rules : null;
                 const merged = deepMergeObjects(config, parsed);
                 if (extraRules && Array.isArray(config?.route?.rules)) {
-                    const preambleCount = config.route.rules.findIndex((r: any) => r?.action !== 'sniff' && r?.protocol !== 'dns');
-                    const insertAt = preambleCount >= 0 ? preambleCount : 0;
+                    const preambleCount = config.route.rules.findIndex((r: any) => r?.action !== 'sniff' && r?.protocol !== 'dns' && r?.action !== 'hijack-dns');
+                    const insertAt = preambleCount >= 0 ? preambleCount : config.route.rules.length;
                     merged.route = {
                         ...(merged.route || {}),
                         rules: [
@@ -599,9 +713,13 @@ export function applyRuleTemplateToSurgeConfig(
     }
 
     const regions = template.regionAutoGroup
-        ? matchRegionGroups(proxyNames, template.regionGroups)
+        ? matchRegionGroups(proxyNames, template.regionGroups).map((r) => ({
+            ...r,
+            name: sanitizeSurgeGroupName(r.name),
+        }))
         : [];
     const regionNames = regions.map((r) => r.name);
+    const surgeProxyTarget = template.basePreset === 'direct-nodes' ? 'AUTO' : 'PROXY';
 
     const directRules = (template.customDirectRules || [])
         .map(parseCustomRuleToken)
@@ -610,7 +728,7 @@ export function applyRuleTemplateToSurgeConfig(
     const proxyRules = (template.customProxyRules || [])
         .map(parseCustomRuleToken)
         .filter((item): item is ParsedCustomRule => item !== null)
-        .map((r) => toSurgeRuleLine(r, 'PROXY'));
+        .map((r) => toSurgeRuleLine(r, surgeProxyTarget));
 
     const extraGroups: string[] = [];
     const featureRules: string[] = [];
@@ -659,9 +777,10 @@ export function applyRuleTemplateToSurgeConfig(
         }
     }
 
-    // Apply Surge section-aware override safely
+    // Apply Surge section-aware override safely (preserving rule order)
     if (template.surgeOverrideConf) {
         let section = '';
+        const overrideRules: string[] = [];
         for (const rawLine of template.surgeOverrideConf.split(/\r?\n/)) {
             const line = rawLine.trim();
             if (!line || line.startsWith('#') || line.startsWith('//') || line.startsWith(';')) continue;
@@ -676,9 +795,12 @@ export function applyRuleTemplateToSurgeConfig(
                 }
             } else if (section === 'proxy group' && Array.isArray(config.groups)) {
                 config.groups.push(line);
-            } else if (section === 'rule' && Array.isArray(config.rules)) {
-                config.rules.unshift(line);
+            } else if (section === 'rule') {
+                overrideRules.push(line);
             }
+        }
+        if (overrideRules.length > 0 && Array.isArray(config.rules)) {
+            config.rules = [...overrideRules, ...config.rules];
         }
     }
 

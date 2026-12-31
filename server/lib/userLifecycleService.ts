@@ -232,31 +232,40 @@ export function aggregateUserTrafficFromSnapshots(
 }
 
 async function resetSingleEmailTrafficOnServer(client: any, email: string, inboundList: any[]): Promise<void> {
-    const encodedEmail = encodeURIComponent(email);
+    const targetEmail = normalizeEmail(email);
+    let exactEmail = String(email || '').trim();
+    const matchedInbounds: Array<{ inbound: any; clientEmail: string }> = [];
+    for (const inbound of inboundList) {
+        const clients = parseInboundClients(inbound);
+        const match = clients.find((c: any) => normalizeEmail(c?.email) === targetEmail);
+        if (match) {
+            const matchedEmail = String(match.email || email).trim() || exactEmail;
+            if (!exactEmail || exactEmail === targetEmail) exactEmail = matchedEmail;
+            matchedInbounds.push({ inbound, clientEmail: matchedEmail });
+        }
+    }
 
+    const encodedPrimary = encodeURIComponent(exactEmail);
+    let v3Error: any = null;
     try {
-        const res = await client.post(`/panel/api/clients/resetTraffic/${encodedEmail}`);
+        const res = await client.post(`/panel/api/clients/resetTraffic/${encodedPrimary}`);
         if (res?.data && res.data.success !== false) {
             return;
         }
+        v3Error = new Error(res?.data?.msg || 'Reset client traffic failed');
     } catch (error: any) {
         if (!isUnsupportedPanelEndpointError(error)) {
             throw error;
         }
+        v3Error = error;
     }
 
     // Legacy 3x-ui fallback: reset client traffic on each matching inbound
-    const targetEmail = normalizeEmail(email);
-    let matchedCount = 0;
     let lastError: any = null;
-    for (const inbound of inboundList) {
-        const clients = parseInboundClients(inbound);
-        const hasMatch = clients.some((c: any) => normalizeEmail(c?.email) === targetEmail);
-        if (!hasMatch) continue;
-        matchedCount += 1;
+    for (const { inbound, clientEmail } of matchedInbounds) {
         try {
             const res = await client.post(
-                `/panel/api/inbounds/${encodeURIComponent(String(inbound.id))}/resetClientTraffic/${encodedEmail}`
+                `/panel/api/inbounds/${encodeURIComponent(String(inbound.id))}/resetClientTraffic/${encodeURIComponent(clientEmail)}`
             );
             if (res?.data?.success === false) {
                 throw new Error(res.data.msg || 'Reset client traffic failed');
@@ -266,8 +275,11 @@ async function resetSingleEmailTrafficOnServer(client: any, email: string, inbou
         }
     }
 
-    if (matchedCount > 0 && lastError) {
+    if (matchedInbounds.length > 0 && lastError) {
         throw lastError;
+    }
+    if (matchedInbounds.length === 0 && v3Error) {
+        throw v3Error;
     }
 }
 
@@ -284,17 +296,21 @@ async function defaultResetClientTrafficOnServer(
         inboundList = Array.isArray(listRes?.data?.obj) ? listRes.data.obj : [];
     }
 
-    const emailsToReset = new Set<string>();
-    const primary = normalizeEmail(email);
-    if (primary) emailsToReset.add(primary);
+    const emailsToReset = new Map<string, string>();
+    const rawPrimary = String(email || '').trim();
+    const normPrimary = normalizeEmail(rawPrimary);
+    if (normPrimary) emailsToReset.set(normPrimary, rawPrimary);
     for (const item of (Array.isArray(extraClients) ? extraClients : [])) {
         if (item?.serverId && String(item.serverId) !== String(server.id)) continue;
-        const extraEmail = normalizeEmail(item?.clientEmail || item?.email);
-        if (extraEmail) emailsToReset.add(extraEmail);
+        const rawExtra = String(item?.clientEmail || item?.email || '').trim();
+        const normExtra = normalizeEmail(rawExtra);
+        if (normExtra && !emailsToReset.has(normExtra)) {
+            emailsToReset.set(normExtra, rawExtra);
+        }
     }
 
     let firstError: any = null;
-    for (const targetEmail of emailsToReset) {
+    for (const targetEmail of emailsToReset.values()) {
         try {
             await resetSingleEmailTrafficOnServer(client, targetEmail, inboundList);
         } catch (err: any) {
@@ -327,6 +343,7 @@ export class UserLifecycleService {
     deps: LifecycleServiceDeps;
     running: boolean;
     inFlight: boolean;
+    pendingRecoveryServerIds: Set<string>;
     timer: NodeJS.Timeout | null;
     currentIntervalMs: number;
 
@@ -334,6 +351,7 @@ export class UserLifecycleService {
         this.deps = deps;
         this.running = false;
         this.inFlight = false;
+        this.pendingRecoveryServerIds = new Set();
         this.timer = null;
         this.currentIntervalMs = 15 * 60 * 1000;
     }
@@ -624,7 +642,8 @@ export class UserLifecycleService {
         let skippedExhausted = 0;
 
         for (const item of pending) {
-            if (item.attempts >= item.maxAttempts) {
+            // Allow server recovery triggers to retry even previously exhausted actions
+            if (options.trigger !== 'recovery' && item.attempts >= item.maxAttempts) {
                 skippedExhausted += 1;
                 continue;
             }
@@ -668,7 +687,22 @@ export class UserLifecycleService {
         if (cfg.lifecycleEnabled === false || cfg.lifecycleDryRunOnly === true) return;
         const pending = d.lifecycleStateStore.listPendingActions({ serverId });
         if (pending.length === 0) return;
+        if (this.inFlight) {
+            this.pendingRecoveryServerIds.add(serverId);
+            return;
+        }
 
+        this.inFlight = true;
+        try {
+            await this._replayPendingForServerLocked(serverId);
+        } finally {
+            this.inFlight = false;
+            this._drainQueuedRecoveryReplays();
+        }
+    }
+
+    async _replayPendingForServerLocked(serverId: string): Promise<void> {
+        const d = this._getDeps();
         const result = await this.replayPendingActions({ serverId, trigger: 'recovery' });
         if (result.succeeded > 0 || result.failed > 0) {
             const server = d.serverStore.getById?.(serverId);
@@ -691,6 +725,16 @@ export class UserLifecycleService {
                 dedupKey: `lifecycle-replay:${serverId}:${result.succeeded}:${result.failed}`,
             });
         }
+    }
+
+    _drainQueuedRecoveryReplays(): void {
+        if (this.inFlight || this.pendingRecoveryServerIds.size === 0) return;
+        const nextServerId = this.pendingRecoveryServerIds.values().next().value;
+        if (!nextServerId) return;
+        this.pendingRecoveryServerIds.delete(nextServerId);
+        void this.replayPendingForServer(nextServerId).catch((error: any) => {
+            console.error('[UserLifecycleService] queued recovery replay failed:', error?.message || error);
+        });
     }
 
     async run(options: {
@@ -739,9 +783,62 @@ export class UserLifecycleService {
                 ? options.dryRun === true
                 : (trigger === 'scheduler' ? cfg.lifecycleDryRunOnly === true : false);
 
+            // First replay existing pending actions on currently reachable nodes
+            // BEFORE evaluating fresh snapshots so evaluation observes post-replay state.
+            const replayResult = effectiveDryRun
+                ? { attempted: 0, succeeded: 0, failed: 0, skippedExhausted: 0 }
+                : await this.replayPendingActions({ dryRun: false, trigger });
+
+            if (options.replayPendingOnly === true) {
+                const runAt = new Date(d.now()).toISOString();
+                const remainingPending = d.lifecycleStateStore.listPendingActions();
+                const emptyEvaluation: LifecycleEvaluationResult = {
+                    evaluatedAt: runAt,
+                    dryRun: effectiveDryRun,
+                    dryRunOnlySetting: cfg.lifecycleDryRunOnly === true,
+                    evaluatedUsers: 0,
+                    manuallyDisabledSkipped: 0,
+                    pendingReplays: remainingPending,
+                    counts: {
+                        resets: 0,
+                        disabledExpired: 0,
+                        disabledQuota: 0,
+                        restored: 0,
+                        pendingCount: remainingPending.length,
+                    },
+                    actions: [],
+                };
+                const replaySummary: LifecycleRunSummary = {
+                    runAt,
+                    dryRun: effectiveDryRun,
+                    trigger,
+                    evaluatedUsers: 0,
+                    resets: 0,
+                    disabledExpired: 0,
+                    disabledQuota: 0,
+                    restored: 0,
+                    pendingQueued: 0,
+                    replayedSucceeded: replayResult.succeeded,
+                    replayedFailed: replayResult.failed,
+                };
+                if (!effectiveDryRun && (replayResult.succeeded > 0 || replayResult.failed > 0)) {
+                    d.auditStore.append({
+                        eventType: 'lifecycle_pending_replayed',
+                        actor,
+                        outcome: replayResult.failed > 0 ? 'partial' : 'success',
+                        details: replayResult,
+                    });
+                }
+                return {
+                    summary: replaySummary,
+                    evaluation: emptyEvaluation,
+                    failures: [],
+                };
+            }
+
             const { evaluation, snapshotsByServerId, serversById, usersByEmail, seedPeriodUsers } = await this.evaluate({
                 dryRun: effectiveDryRun,
-                includeSnapshots: options.replayPendingOnly !== true,
+                includeSnapshots: true,
             });
 
             // Always persist first-observation period anchors when not dryRun
@@ -762,12 +859,7 @@ export class UserLifecycleService {
             const affectedEmails = new Set<string>();
             const affectedServerIds = new Set<string>();
 
-            // First replay existing pending actions on currently reachable nodes
-            const replayResult = effectiveDryRun
-                ? { attempted: 0, succeeded: 0, failed: 0, skippedExhausted: 0 }
-                : await this.replayPendingActions({ dryRun: false, trigger });
-
-            if (!effectiveDryRun && options.replayPendingOnly !== true) {
+            if (!effectiveDryRun) {
                 for (const planned of evaluation.actions) {
                     const entry = usersByEmail.get(planned.email);
                     const policy = entry?.policy || {};
@@ -805,32 +897,33 @@ export class UserLifecycleService {
                         }
                     }
 
-                    // Persist per-user lifecycle state transition (even on partial node failure, failed nodes are queued)
+                    // Only advance lifecycle state & succeeded counts when at least one
+                    // target node applied the action (or there were no target nodes).
+                    // If every node failed, pending retries remain queued without losing state.
+                    const appliedAnywhere = serverSuccessCount > 0 || planned.targetServerIds.length === 0;
                     const nowIso = new Date(d.now()).toISOString();
-                    if (planned.action === 'reset_traffic') {
-                        d.lifecycleStateStore.setUserState(planned.email, {
-                            lastResetPeriodKey: planned.periodKey,
-                            lastResetAt: nowIso,
-                        });
-                        resets += 1;
-                        affectedEmails.add(planned.email);
-                    } else if (planned.action === 'disable_client') {
-                        const suspendReason: AutoSuspendReason = planned.reason === 'expired' ? 'expired' : 'quota_exhausted';
-                        d.lifecycleStateStore.setUserState(planned.email, {
-                            autoSuspendedReason: suspendReason,
-                            autoSuspendedAt: nowIso,
-                        });
-                        if (suspendReason === 'expired') disabledExpired += 1;
-                        else disabledQuota += 1;
-                        affectedEmails.add(planned.email);
-                    } else if (planned.action === 'enable_client') {
-                        d.lifecycleStateStore.clearAutoSuspension(planned.email);
-                        restored += 1;
-                        affectedEmails.add(planned.email);
-                    }
-
-                    if (serverSuccessCount > 0) {
-                        affectedEmails.add(planned.email);
+                    if (appliedAnywhere) {
+                        if (planned.action === 'reset_traffic') {
+                            d.lifecycleStateStore.setUserState(planned.email, {
+                                lastResetPeriodKey: planned.periodKey,
+                                lastResetAt: nowIso,
+                            });
+                            resets += 1;
+                            affectedEmails.add(planned.email);
+                        } else if (planned.action === 'disable_client') {
+                            const suspendReason: AutoSuspendReason = planned.reason === 'expired' ? 'expired' : 'quota_exhausted';
+                            d.lifecycleStateStore.setUserState(planned.email, {
+                                autoSuspendedReason: suspendReason,
+                                autoSuspendedAt: nowIso,
+                            });
+                            if (suspendReason === 'expired') disabledExpired += 1;
+                            else disabledQuota += 1;
+                            affectedEmails.add(planned.email);
+                        } else if (planned.action === 'enable_client') {
+                            d.lifecycleStateStore.clearAutoSuspension(planned.email);
+                            restored += 1;
+                            affectedEmails.add(planned.email);
+                        }
                     }
                 }
 
@@ -911,6 +1004,7 @@ export class UserLifecycleService {
             };
         } finally {
             this.inFlight = false;
+            this._drainQueuedRecoveryReplays();
         }
     }
 
@@ -978,6 +1072,7 @@ export class UserLifecycleService {
     resetForTests(): void {
         this.stop();
         this.inFlight = false;
+        this.pendingRecoveryServerIds.clear();
     }
 }
 

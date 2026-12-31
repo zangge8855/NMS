@@ -43,6 +43,7 @@ export interface AuthContextType {
     resetPassword: (email: string, code: string, newPassword: string) => Promise<any>;
     refreshAuth: () => Promise<void>;
     patchUser: (nextUser: Partial<User & Record<string, any>>) => void;
+    updateToken: (nextToken: string, options?: { persistent?: boolean }) => void;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -70,38 +71,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [loading, setLoading] = useState<boolean>(true);
     const [token, setToken] = useState<string | null>(getStoredToken);
     const navigate = useNavigate();
-
-    // Listen for session-expired events from the API interceptor
-    // and cross-tab localStorage logout sync.
-    useEffect(() => {
-        const handleSessionExpired = () => {
-            clearStoredToken();
-            clearAppSessionState();
-            setToken(null);
-            setIsAuthenticated(false);
-            setUser(null);
-            navigate('/login', { replace: true });
-        };
-        const handleStorageChange = (event: StorageEvent) => {
-            if (event.key !== AUTH_TOKEN_STORAGE_KEY && event.key !== null) return;
-            const currentToken = getStoredToken();
-            if (!currentToken) {
-                clearAppSessionState();
-                setToken(null);
-                setIsAuthenticated(false);
-                setUser(null);
-                navigate('/login', { replace: true });
-            } else {
-                setToken(currentToken);
-            }
-        };
-        window.addEventListener('nms:session-expired', handleSessionExpired);
-        window.addEventListener('storage', handleStorageChange);
-        return () => {
-            window.removeEventListener('nms:session-expired', handleSessionExpired);
-            window.removeEventListener('storage', handleStorageChange);
-        };
-    }, [navigate]);
 
     const checkAuth = useCallback(async () => {
         const storedToken = getStoredToken();
@@ -168,6 +137,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     useEffect(() => {
         checkAuth();
     }, [checkAuth]);
+
+    // Listen for session-expired events from the API interceptor
+    // and cross-tab localStorage logout / account-switch sync.
+    useEffect(() => {
+        const handleSessionExpired = () => {
+            clearStoredToken();
+            clearAppSessionState();
+            setToken(null);
+            setIsAuthenticated(false);
+            setUser(null);
+            navigate('/login', { replace: true });
+        };
+        const handleStorageChange = (event: StorageEvent) => {
+            if (event.key !== AUTH_TOKEN_STORAGE_KEY && event.key !== null) return;
+            const currentToken = getStoredToken();
+            if (!currentToken) {
+                clearAppSessionState();
+                setToken(null);
+                setIsAuthenticated(false);
+                setUser(null);
+                navigate('/login', { replace: true });
+            } else {
+                clearAppSessionState();
+                setToken(currentToken);
+                void checkAuth();
+            }
+        };
+        window.addEventListener('nms:session-expired', handleSessionExpired);
+        window.addEventListener('storage', handleStorageChange);
+        return () => {
+            window.removeEventListener('nms:session-expired', handleSessionExpired);
+            window.removeEventListener('storage', handleStorageChange);
+        };
+    }, [navigate, checkAuth]);
 
     /** 登录 (username/email + password) */
     const login = async (identifier: string, password: string, options: { rememberMe?: boolean } = {}) => {
@@ -319,6 +322,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }));
     }, []);
 
+    const updateToken = useCallback((nextToken: string, options: { persistent?: boolean } = {}) => {
+        const normalized = String(nextToken || '').trim();
+        if (!normalized) return;
+        const persistent = options.persistent !== undefined ? Boolean(options.persistent) : isSessionPersistent();
+        setStoredToken(normalized, { persistent });
+        setToken(normalized);
+    }, []);
+
     return (
         <AuthContext.Provider value={{
             isAuthenticated, loading,
@@ -329,6 +340,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             token,
             refreshAuth: checkAuth,
             patchUser,
+            updateToken,
         }}>
             {children}
         </AuthContext.Provider>
