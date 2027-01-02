@@ -1,3 +1,4 @@
+@layer pages {
 /* ==========================================================================
    Panel features (3x-ui v3): client groups, subscription hosts and
    balancers, outbound subscriptions, the panel's node registry, and the
@@ -1178,4 +1179,5 @@
     grid-row: 2;
     align-items: flex-start;
   }
+}
 }

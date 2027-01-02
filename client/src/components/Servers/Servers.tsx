@@ -37,6 +37,7 @@ import {
     HiOutlineEyeSlash,
     HiOutlineXMark,
     HiOutlineGlobeAlt,
+    HiOutlineWrenchScrewdriver,
 } from 'react-icons/hi2';
 import useMediaQuery from '../../hooks/useMediaQuery';
 import useServerTelemetry from '../../hooks/useServerTelemetry';
@@ -146,6 +147,8 @@ export default function Servers() {
     const [showForm, setShowForm] = useState(false);
     const [showBatchForm, setShowBatchForm] = useState(false);
     const [formDirty, setFormDirty] = useState(false);
+    const [testingFormConn, setTestingFormConn] = useState(false);
+    const [formTestResult, setFormTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
     const [batchFormDirty, setBatchFormDirty] = useState(false);
     const [repairDirty, setRepairDirty] = useState(false);
     const formCloseRef = useRef<(() => void) | null>(null);
@@ -332,12 +335,43 @@ export default function Servers() {
 
     useEffect(() => {
         if (!canMutate) return;
-        if (searchParams.get('action') !== 'create') return;
-        openCreateServerModal();
-        const nextParams = new URLSearchParams(searchParams);
-        nextParams.delete('action');
-        setSearchParams(nextParams, { replace: true });
-    }, [canMutate, searchParams, setSearchParams]);
+        const actionParam = searchParams.get('action');
+        const editParam = searchParams.get('edit');
+        if (actionParam === 'create') {
+            openCreateServerModal();
+            const nextParams = new URLSearchParams(searchParams);
+            nextParams.delete('action');
+            setSearchParams(nextParams, { replace: true });
+            return;
+        }
+        if (editParam) {
+            const target = servers.find((item) => String(item.id) === String(editParam));
+            if (target) {
+                const baseUrl = String(target.url || '').trim();
+                const basePath = String(target.basePath || '/').trim();
+                const panelUrl = !baseUrl ? '' : (!basePath || basePath === '/' ? baseUrl : `${baseUrl}${basePath.startsWith('/') ? basePath : `/${basePath}`}`);
+                setForm({
+                    name: target.name,
+                    url: panelUrl,
+                    username: target.username,
+                    password: '',
+                    apiToken: '',
+                    group: target.group || '',
+                    countryCode: target.countryCode || '',
+                    tags: Array.isArray(target.tags) ? target.tags.join(', ') : '',
+                    environment: target.environment || 'unknown',
+                    health: target.health || 'unknown',
+                    panelType: normalizePanelType(target.panelType),
+                });
+                setEditingId(target.id);
+                setFormDirty(false);
+                setShowForm(true);
+                const nextParams = new URLSearchParams(searchParams);
+                nextParams.delete('edit');
+                setSearchParams(nextParams, { replace: true });
+            }
+        }
+    }, [canMutate, searchParams, servers, setSearchParams]);
 
     useEffect(() => {
         const handlePageRefresh = (event) => {
@@ -434,6 +468,46 @@ export default function Servers() {
         }
     };
 
+    const handleTestFormConnection = async () => {
+        if (testingFormConn) return;
+        const url = String(form.url || '').trim();
+        if (!url) {
+            toast.error(t('comp.servers.fillComplete'));
+            return;
+        }
+        setTestingFormConn(true);
+        setFormTestResult(null);
+        try {
+            const hasManualCreds = Boolean(String(form.apiToken || '').trim())
+                || (Boolean(String(form.username || '').trim()) && Boolean(String(form.password || '')));
+            let res: any;
+            if (editingId && !hasManualCreds) {
+                res = await api.post(`/servers/${encodeURIComponent(editingId)}/test`, { persistCredentials: false });
+            } else {
+                res = await api.post('/servers/test-connection', {
+                    name: form.name,
+                    url,
+                    panelType: form.panelType,
+                    username: form.username,
+                    password: form.password,
+                    apiToken: form.apiToken,
+                });
+            }
+            const latency = Number(res.data?.obj?.latencyMs || 0);
+            const okMsg = latency > 0
+                ? (locale === 'en-US' ? `Connected (${latency} ms)` : `连通正常（${latency} ms）`)
+                : (locale === 'en-US' ? 'Connection succeeded' : '连通性测试成功');
+            setFormTestResult({ ok: true, msg: okMsg });
+            toast.success(okMsg);
+        } catch (err) {
+            const errMsg = getErrorMessage(err, locale === 'en-US' ? 'Connection test failed' : '连接测试失败', locale);
+            setFormTestResult({ ok: false, msg: errMsg });
+            toast.error(errMsg);
+        } finally {
+            setTestingFormConn(false);
+        }
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         const editingServer = editingId ? servers.find((item) => item.id === editingId) : null;
@@ -521,6 +595,25 @@ export default function Servers() {
             toast.error(getErrorMessage(err, t('comp.servers.batchAddFailed'), locale));
         }
         setLoading(prev => ({ ...prev, batchSubmit: false }));
+    };
+
+    const handleToggleMaintenance = async (server) => {
+        if (!server?.id) return;
+        const isCurrentlyMaintenance = String(server.health || '').trim().toLowerCase() === 'maintenance';
+        const nextHealth = isCurrentlyMaintenance ? 'healthy' : 'maintenance';
+        setLoading((prev) => ({ ...prev, [server.id]: true }));
+        try {
+            await updateServer(server.id, { health: nextHealth });
+            toast.success(
+                isCurrentlyMaintenance
+                    ? (locale === 'en-US' ? `${server.name} exited maintenance mode` : `${server.name} 已退出维护模式`)
+                    : (locale === 'en-US' ? `${server.name} entered maintenance mode` : `${server.name} 已进入维护模式`)
+            );
+        } catch (err) {
+            toast.error(getErrorMessage(err, locale === 'en-US' ? 'Failed to toggle maintenance mode' : '切换维护模式失败', locale));
+        } finally {
+            setLoading((prev) => ({ ...prev, [server.id]: false }));
+        }
     };
 
     const handleEdit = (server) => {
@@ -1005,17 +1098,25 @@ export default function Servers() {
                         toggleSelect(server.id);
                     }
                 }}
+                onKeyDown={(e) => {
+                    if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && canMutate && !rowBusy) {
+                        e.preventDefault();
+                        toggleSelect(server.id);
+                    }
+                }}
+                tabIndex={canMutate ? 0 : undefined}
                 aria-busy={rowBusy}
             >
                 <div className="servers-mobile-card-top">
                     {canMutate ? (
-                        <label className="servers-mobile-check" onClick={(e) => e.stopPropagation()}>
+                        <label className="servers-mobile-check">
                             <input name="serversField"
                                 type="checkbox"
                                 aria-label={t('pages.servers.selectServer', { name: server.name || server.id })}
                                 className="checkbox"
                                 checked={isSelected}
                                 disabled={rowBusy}
+                                onClick={(e) => e.stopPropagation()}
                                 onChange={() => toggleSelect(server.id)}
                             />
                         </label>
@@ -1111,7 +1212,7 @@ export default function Servers() {
                     </div>
                 ) : null}
 
-                <div className="servers-mobile-actions" onClick={(e) => e.stopPropagation()}>
+                <div className="servers-mobile-actions" role="presentation" onClick={(e) => e.stopPropagation()}>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate(`/servers/${server.id}`)} title={t('comp.servers.details')}>
                         <HiOutlineEye /> {t('comp.servers.details')}
                     </button>
@@ -1516,6 +1617,14 @@ export default function Servers() {
                                                     <ActionsDropdown
                                                         actions={[
                                                             {
+                                                                label: String(server.health || '').toLowerCase() === 'maintenance'
+                                                                    ? (locale === 'en-US' ? 'Exit Maintenance' : '退出维护模式')
+                                                                    : (locale === 'en-US' ? 'Set Maintenance' : '设为维护模式'),
+                                                                icon: HiOutlineWrenchScrewdriver,
+                                                                onClick: () => handleToggleMaintenance(server),
+                                                                disabled: rowBusy,
+                                                            },
+                                                            {
                                                                 label: t('comp.common.edit'),
                                                                 icon: HiOutlinePencilSquare,
                                                                 onClick: () => handleEdit(server),
@@ -1545,7 +1654,7 @@ export default function Servers() {
                 {/* Add/Edit Modal */}
                 {canMutate && showForm && (
                     <ModalShell isOpen={showForm} onClose={resetForm} isDirty={formDirty} closeRef={formCloseRef}>
-                        <div className="modal modal-lg glass-panel" onClick={(e) => e.stopPropagation()}>
+                        <div className="modal modal-lg glass-panel">
                             <div className="modal-header">
                                 <div className="modal-title-group">
                                     <h3 className="modal-title text-glow">{editingId ? t('comp.servers.editServer') : t('comp.servers.addServer')}</h3>
@@ -1640,6 +1749,40 @@ export default function Servers() {
                                     </div>
                                     <div className="grid-auto-220">
                                         <div className="form-group">
+                                            <label htmlFor="servers-environment" className="form-label">
+                                                {locale === 'en-US' ? 'Environment' : '环境标签'}
+                                            </label>
+                                            <select
+                                                id="servers-environment"
+                                                name="serversEnvironment"
+                                                className="form-select"
+                                                value={form.environment || 'unknown'}
+                                                onChange={(e) => setForm({ ...form, environment: e.target.value })}
+                                            >
+                                                <option value="unknown">{locale === 'en-US' ? 'Unspecified' : '未指定'}</option>
+                                                <option value="production">{locale === 'en-US' ? 'Production' : '生产环境'}</option>
+                                                <option value="staging">{locale === 'en-US' ? 'Staging' : '预发环境'}</option>
+                                                <option value="development">{locale === 'en-US' ? 'Development' : '开发环境'}</option>
+                                            </select>
+                                        </div>
+                                        <div className="form-group">
+                                            <label htmlFor="servers-health-mode" className="form-label">
+                                                {locale === 'en-US' ? 'Operational State' : '运行状态'}
+                                            </label>
+                                            <select
+                                                id="servers-health-mode"
+                                                name="serversHealthMode"
+                                                className="form-select"
+                                                value={form.health === 'maintenance' ? 'maintenance' : 'healthy'}
+                                                onChange={(e) => setForm({ ...form, health: e.target.value })}
+                                            >
+                                                <option value="healthy">{locale === 'en-US' ? 'Active (Auto Health Check)' : '正常（自动健康巡检）'}</option>
+                                                <option value="maintenance">{locale === 'en-US' ? 'Maintenance (Hidden from End Users)' : '维护模式（对终端用户隐藏）'}</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div className="grid-auto-220">
+                                        <div className="form-group">
                                             <label htmlFor="servers-admin" className="form-label">{t('comp.servers.username')}</label>
                                             <input id="servers-admin" name="serversAdmin" className="form-input" placeholder="admin"
                                                 autoComplete="off"
@@ -1689,11 +1832,31 @@ export default function Servers() {
                                                 {showFormApiToken ? <HiOutlineEyeSlash aria-hidden="true" /> : <HiOutlineEye aria-hidden="true" />}
                                             </button>
                                         </div>
-                                        <div className="text-xs text-muted mt-1">{t('comp.servers.credentialModeHint')}</div>
+                                        <div className="text-xs text-muted mt-1">
+                                            {isSuiServer(form)
+                                                ? (locale === 'en-US'
+                                                    ? 's-ui tip: Username + password enables full session API (including panel API token management); API Token uses /apiv2.'
+                                                    : 's-ui 提示：使用用户名+密码可启用完整会话接口（含面板 API Token 管理）；API Token 走 /apiv2 令牌接口。')
+                                                : t('comp.servers.credentialModeHint')}
+                                        </div>
                                     </div>
+                                    {formTestResult && (
+                                        <div className={`text-xs mt-2 ${formTestResult.ok ? 'text-success' : 'text-danger'}`} role="status">
+                                            {formTestResult.msg}
+                                        </div>
+                                    )}
                                 </div>
                                 <div className="modal-footer">
                                     <button type="button" className="btn btn-secondary" onClick={() => (formCloseRef.current ? formCloseRef.current() : resetForm())}>{t('comp.common.cancel')}</button>
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary"
+                                        onClick={handleTestFormConnection}
+                                        disabled={testingFormConn || loading.submit || !form.url.trim()}
+                                    >
+                                        {testingFormConn ? <span className="spinner" /> : <HiOutlineSignal />}
+                                        {locale === 'en-US' ? 'Test Connection' : '测试连接'}
+                                    </button>
                                     <button type="submit" className="btn btn-primary" disabled={loading.submit}>
                                         {loading.submit ? <span className="spinner" /> : editingId ? t('comp.servers.saveBtn') : t('comp.servers.addBtn')}
                                     </button>
@@ -1706,7 +1869,7 @@ export default function Servers() {
                 {/* Batch Add Modal */}
                 {canMutate && showBatchForm && (
                     <ModalShell isOpen={showBatchForm} onClose={resetBatchForm} isDirty={batchFormDirty} closeRef={batchCloseRef}>
-                        <div className="modal modal-lg glass-panel servers-batch-modal" onClick={(e) => e.stopPropagation()}>
+                        <div className="modal modal-lg glass-panel servers-batch-modal">
                             <div className="modal-header">
                                 <div className="modal-title-group">
                                     <h3 className="modal-title text-glow">{t('comp.servers.batchAddTitle')}</h3>
@@ -1871,7 +2034,7 @@ export default function Servers() {
 
                 {canMutate && credentialRepair.open && (
                     <ModalShell isOpen={credentialRepair.open} onClose={closeCredentialRepair} isDirty={repairDirty} closeRef={repairCloseRef}>
-                        <div className="modal glass-panel" onClick={(e) => e.stopPropagation()}>
+                        <div className="modal glass-panel">
                             <div className="modal-header">
                                 <div className="modal-title-group">
                                     <h3 className="modal-title text-glow">{t('comp.servers.repairCredentialsTitle')}</h3>

@@ -1,0 +1,21 @@
+# NMS Caddy Reverse Proxy Template
+# Automatically provisions TLS certificates via Let's Encrypt/ZeroSSL,
+# supports WebSockets (/ws), custom NMS accessPath, camouflage, and public subscriptions.
+
+panel.example.com {
+    encode zstd gzip
+
+    # Forward NMS-managed ACME HTTP-01 challenges if issuing node certs through NMS
+    @nms_acme path /.well-known/acme-challenge/*
+    handle @nms_acme {
+        reverse_proxy 127.0.0.1:3001
+    }
+
+    # All API, WebSocket (/ws), public subscriptions, and UI routes
+    reverse_proxy 127.0.0.1:3001 {
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+}

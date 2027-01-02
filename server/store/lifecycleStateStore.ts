@@ -257,6 +257,23 @@ class LifecycleStateStore {
         });
     }
 
+    removeUserState(email: string): boolean {
+        const key = normalizeEmail(email);
+        if (!key) return false;
+        const hadUser = Object.prototype.hasOwnProperty.call(this.state.users, key);
+        if (hadUser) {
+            delete this.state.users[key];
+        }
+        const beforePending = this.state.pendingNodeActions.length;
+        this.state.pendingNodeActions = this.state.pendingNodeActions.filter((item) => item.email !== key);
+        const removedPending = this.state.pendingNodeActions.length !== beforePending;
+        if (hadUser || removedPending) {
+            this._save();
+            return true;
+        }
+        return false;
+    }
+
     enqueuePendingAction(input: {
         serverId: string;
         serverName?: string;

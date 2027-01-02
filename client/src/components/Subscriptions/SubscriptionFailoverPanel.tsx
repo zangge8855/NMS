@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
     HiOutlineArrowPath,
     HiOutlineExclamationTriangle,
     HiOutlineSignal,
+    HiOutlineNoSymbol,
+    HiOutlineCheckCircle,
 } from 'react-icons/hi2';
 import toast from 'react-hot-toast';
 import api from '../../api/client';
@@ -20,7 +23,10 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
 
     const [loading, setLoading] = useState(true);
     const [probing, setProbing] = useState(false);
-    const [statusFilter, setStatusFilter] = useState<'all' | 'excluded' | 'failed' | 'udp'>('all');
+    const [busyKey, setBusyKey] = useState('');
+    const [statusFilter, setStatusFilter] = useState<'all' | 'excluded' | 'failed' | 'udp' | 'override'>('all');
+    const [serverFilter, setServerFilter] = useState('all');
+    const [searchQuery, setSearchQuery] = useState('');
     const [data, setData] = useState<any>(null);
 
     const loadStatus = useCallback(async () => {
@@ -52,14 +58,78 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
         }
     };
 
+    const handleProbeSingle = async (item: any) => {
+        if (!item?.serverId || item?.inboundId === undefined) return;
+        setBusyKey(`probe:${item.key}`);
+        try {
+            const res = await api.post('/subscriptions/failover/probe-target', {
+                serverId: item.serverId,
+                inboundId: item.inboundId,
+            });
+            if (res.data?.obj?.status) {
+                setData(res.data.obj.status);
+            } else {
+                await loadStatus();
+            }
+            toast.success(isEn ? `Re-probed ${item.serverName}:${item.port}` : `已重探 ${item.serverName}:${item.port}`);
+        } catch (err) {
+            toast.error(getErrorMessage(err, isEn ? 'Single-port probe failed' : '单端口探测失败', locale));
+        } finally {
+            setBusyKey('');
+        }
+    };
+
+    const handleSetOverride = async (item: any, mode: 'exclude' | 'include' | null) => {
+        if (!item?.serverId || item?.inboundId === undefined) return;
+        setBusyKey(`override:${item.key}`);
+        try {
+            const res = await api.post('/subscriptions/failover/override', {
+                serverId: item.serverId,
+                inboundId: item.inboundId,
+                mode: mode || 'auto',
+            });
+            if (res.data?.obj?.status) {
+                setData(res.data.obj.status);
+            } else {
+                await loadStatus();
+            }
+            toast.success(
+                mode === 'exclude'
+                    ? (isEn ? 'Inbound manually excluded' : '已手动摘除该入站')
+                    : mode === 'include'
+                        ? (isEn ? 'Inbound manually forced online' : '已手动恢复该入站')
+                        : (isEn ? 'Restored automatic failover policy' : '已恢复自动容灾策略')
+            );
+        } catch (err) {
+            toast.error(getErrorMessage(err, isEn ? 'Failed to update failover override' : '更新容灾覆盖失败', locale));
+        } finally {
+            setBusyKey('');
+        }
+    };
+
     const summary = data?.summary || {};
-    const items: any[] = Array.isArray(data?.items) ? data.items : [];
-    const filteredItems = items.filter((item) => {
-        if (statusFilter === 'excluded') return item.excluded === true;
-        if (statusFilter === 'failed') return item.probeable && item.reachable === false;
-        if (statusFilter === 'udp') return item.skippedReason === 'udp_protocol' || item.skippedReason === 'udp_transport';
+    const items: any[] = useMemo(() => (Array.isArray(data?.items) ? data.items : []), [data]);
+    const serverOptions = useMemo(() => {
+        const map = new Map<string, string>();
+        items.forEach((item) => {
+            if (item?.serverId) map.set(String(item.serverId), String(item.serverName || item.serverId));
+        });
+        return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+    }, [items]);
+
+    const normalizedSearch = searchQuery.trim().toLowerCase();
+    const filteredItems = useMemo(() => items.filter((item) => {
+        if (serverFilter !== 'all' && String(item.serverId) !== serverFilter) return false;
+        if (statusFilter === 'excluded' && item.excluded !== true) return false;
+        if (statusFilter === 'failed' && !(item.probeable && item.reachable === false)) return false;
+        if (statusFilter === 'udp' && !(item.skippedReason === 'udp_protocol' || item.skippedReason === 'udp_transport')) return false;
+        if (statusFilter === 'override' && !item.manualOverride) return false;
+        if (normalizedSearch) {
+            const hay = `${item.serverName || ''} ${item.remark || ''} ${item.protocol || ''} ${item.host || ''} ${item.port || ''}`.toLowerCase();
+            if (!hay.includes(normalizedSearch)) return false;
+        }
         return true;
-    });
+    }), [items, normalizedSearch, serverFilter, statusFilter]);
 
     const formatEndpoint = (host: unknown, port: unknown) => {
         const cleanHost = String(host || '').trim();
@@ -71,9 +141,19 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
     };
 
     const renderProbeBadge = (item: any) => {
+        if (item.manualOverride === 'exclude') {
+            return <span className="badge badge-danger">{isEn ? 'Manual Exclude' : '手动摘除'}</span>;
+        }
+        if (item.manualOverride === 'include') {
+            return <span className="badge badge-info">{isEn ? 'Manual Force Keep' : '手动强制保留'}</span>;
+        }
         if (!item.probeable) {
-            const label = item.skippedReason === 'udp_protocol' || item.skippedReason === 'udp_transport'
-                ? (isEn ? 'UDP (Heartbeat Only)' : 'UDP 免测（依面板心跳）')
+            const isUdp = item.skippedReason === 'udp_protocol' || item.skippedReason === 'udp_transport';
+            if (isUdp && item.excluded) {
+                return <span className="badge badge-danger">{isEn ? `UDP · Node ${item.serverHealth || 'offline'}` : `UDP · 节点${item.serverHealth === 'maintenance' ? '维护中' : '离线'}`}</span>;
+            }
+            const label = isUdp
+                ? (isEn ? 'UDP (Node Health)' : 'UDP（联动节点健康）')
                 : (isEn ? 'Skipped' : '已跳过');
             return <span className="badge badge-neutral">{label}</span>;
         }
@@ -108,7 +188,7 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
         if (item.lastError) return item.lastError;
         if (!item.probeable) {
             if (item.skippedReason === 'udp_protocol' || item.skippedReason === 'udp_transport') {
-                return isEn ? 'UDP protocol — tracked via panel heartbeat' : 'UDP 协议依面板心跳判断';
+                return isEn ? 'UDP protocol — linked to parent node health & manual override' : 'UDP 协议联动节点健康状态，支持手动摘除/恢复';
             }
             if (!String(item.host || '').trim() || item.skippedReason === 'private_host' || item.skippedReason === 'loopback') {
                 return isEn ? 'Private or unset public host — TCP probe skipped' : '未配置公网地址或为内网地址，已跳过探测';
@@ -128,8 +208,8 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                         <HiOutlineExclamationTriangle style={{ marginTop: 2, flexShrink: 0 }} />
                         <span>
                             {isEn
-                                ? `Global circuit breaker is OPEN (${Math.round((summary.failureRatio || 0) * 100)}% of probeable ports failed, exceeding ${Math.round((summary.circuitBreakerRatio || 0.7) * 100)}%). Automatic exclusion is temporarily paused to prevent serving empty subscriptions.`
-                                : `全局熔断保护已触发（本轮 ${Math.round((summary.failureRatio || 0) * 100)}% 入站探测异常，超过 ${Math.round((summary.circuitBreakerRatio || 0.7) * 100)}% 阈值）。已暂停自动摘除，防止向终端用户推送空订阅。`}
+                                ? `Global circuit breaker is OPEN (${Math.round((summary.failureRatio || 0) * 100)}% of probeable ports failed, threshold ≥ ${Math.round((summary.circuitBreakerRatio || 0.7) * 100)}%). Automatic exclusion is paused to prevent serving empty subscriptions.`
+                                : `全局熔断保护已触发（本轮 ${Math.round((summary.failureRatio || 0) * 100)}% 入站探测异常，达到 ${Math.round((summary.circuitBreakerRatio || 0.7) * 100)}% 阈值）。已暂停自动摘除，防止向终端用户推送空订阅。`}
                         </span>
                     </div>
                 </div>
@@ -149,14 +229,14 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                     <span className="auto-kpi-sub">{isEn ? 'Included in subscriptions' : '正常参与订阅下发'}</span>
                 </div>
                 <div className="auto-kpi-card">
-                    <span className="auto-kpi-label">{isEn ? 'Excluded by Failover' : '已自动摘除端口'}</span>
+                    <span className="auto-kpi-label">{isEn ? 'Excluded by Failover' : '已摘除入站端口'}</span>
                     <span className="auto-kpi-value">{isInitialLoading ? '—' : (summary.excludedInbounds ?? 0)}</span>
                     <span className="auto-kpi-sub">
-                        {isEn ? 'Auto-restores after 1 pass' : '探测恢复后自动加回'}
+                        {isEn ? 'Auto-restores after 1 pass or manual override' : '探测恢复后自动加回，支持手动覆盖'}
                     </span>
                 </div>
                 <div className="auto-kpi-card">
-                    <span className="auto-kpi-label">{isEn ? 'UDP Exempt Ports' : 'UDP 免测入站'}</span>
+                    <span className="auto-kpi-label">{isEn ? 'UDP Linked Ports' : 'UDP 联动入站'}</span>
                     <span className="auto-kpi-value">{isInitialLoading ? '—' : (summary.udpSkippedInbounds ?? 0)}</span>
                     <span className="auto-kpi-sub">Hysteria2 / TUIC / WireGuard</span>
                 </div>
@@ -169,10 +249,32 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                         <p className="text-xs text-muted mt-1">
                             {isEn
                                 ? 'Port-level isolation ensures a single blocked port never drops healthy sibling inbounds on the same server.'
-                                : '精确到单个入站端口级容灾：同节点单个端口异常时自动摘除，不影响该节点其余可用入站。'}
+                                : '精确到单个入站端口级容灾：同节点单个端口异常时自动摘除，支持单端口立即重探与手动摘除/恢复覆盖。'}
                         </p>
                     </div>
-                    <div className="auto-actions-row">
+                    <div className="auto-actions-row flex-wrap">
+                        <input
+                            type="search"
+                            className="form-input form-input-sm"
+                            style={{ minWidth: 160 }}
+                            placeholder={isEn ? 'Search node / inbound / port...' : '搜索节点 / 入站 / 端口...'}
+                            aria-label={isEn ? 'Search failover ports' : '搜索容灾端口'}
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                        />
+                        {serverOptions.length > 1 && (
+                            <select
+                                className="form-select form-select-sm"
+                                aria-label={isEn ? 'Filter by server' : '按服务器筛选'}
+                                value={serverFilter}
+                                onChange={(e) => setServerFilter(e.target.value)}
+                            >
+                                <option value="all">{isEn ? 'All Nodes' : '全部节点'}</option>
+                                {serverOptions.map((srv) => (
+                                    <option key={srv.id} value={srv.id}>{srv.name}</option>
+                                ))}
+                            </select>
+                        )}
                         <select
                             className="form-select form-select-sm"
                             aria-label={isEn ? 'Filter probe status' : '按探测状态筛选'}
@@ -182,7 +284,8 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                             <option value="all">{isEn ? 'All Inbounds' : '全部入站'}</option>
                             <option value="excluded">{isEn ? 'Excluded Only' : '仅已摘除'}</option>
                             <option value="failed">{isEn ? 'Failing' : '探测异常'}</option>
-                            <option value="udp">{isEn ? 'UDP Exempt' : 'UDP 免测'}</option>
+                            <option value="udp">{isEn ? 'UDP Linked' : 'UDP 联动'}</option>
+                            <option value="override">{isEn ? 'Manual Override' : '手动覆盖'}</option>
                         </select>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={loadStatus} disabled={loading}>
                             <HiOutlineArrowPath /> {isEn ? 'Refresh' : '刷新'}
@@ -211,7 +314,7 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                                 ? (canProbe
                                     ? (isEn ? 'Use "Probe Ports Now" above to run the first check and populate the failover matrix.' : '点击上方「立即执行端口探测」即可发起首次检查。')
                                     : (isEn ? 'Probe results will appear here once the scheduled monitor completes a check.' : '等待定时巡检完成首次探测后，结果将显示在此处。'))
-                                : (isEn ? 'Try switching the status filter back to all inbounds.' : '可切换上方状态筛选以查看全部入站端口。')}
+                                : (isEn ? 'Try adjusting the search query or status filter.' : '可调整搜索关键词或状态筛选条件。')}
                         />
                     ) : (
                         <div
@@ -227,24 +330,88 @@ export default function SubscriptionFailoverPanel({ canProbe = false }: Subscrip
                                         <th>{isEn ? 'Inbound' : '入站'}</th>
                                         <th>{isEn ? 'Endpoint' : '探测目标'}</th>
                                         <th>{isEn ? 'Status' : '探测状态'}</th>
+                                        <th>{isEn ? 'Last Checked' : '最近探测'}</th>
                                         <th>{isEn ? 'Detail' : '最近说明'}</th>
+                                        {canProbe && <th className="table-cell-actions">{isEn ? 'Actions' : '操作'}</th>}
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filteredItems.map((item) => (
-                                        <tr key={item.key}>
-                                            <td className="font-medium text-sm">{item.serverName}</td>
-                                            <td>
-                                                <div className="text-sm">{item.remark || `#${item.inboundId}`}</div>
-                                                <div className="text-xs text-muted">{item.protocol}</div>
-                                            </td>
-                                            <td className="text-xs font-mono">
-                                                {formatEndpoint(item.host, item.port)}
-                                            </td>
-                                            <td>{renderProbeBadge(item)}</td>
-                                            <td className="text-xs text-muted">{formatDetailNote(item)}</td>
-                                        </tr>
-                                    ))}
+                                    {filteredItems.map((item) => {
+                                        const rowBusy = busyKey === `probe:${item.key}` || busyKey === `override:${item.key}`;
+                                        return (
+                                            <tr key={item.key}>
+                                                <td className="font-medium text-sm">
+                                                    <Link to={`/servers/${encodeURIComponent(item.serverId)}`} className="text-accent hover:underline">
+                                                        {item.serverName}
+                                                    </Link>
+                                                </td>
+                                                <td>
+                                                    <Link to="/inbounds" className="text-sm hover:underline">
+                                                        {item.remark || `#${item.inboundId}`}
+                                                    </Link>
+                                                    <div className="text-xs text-muted">{item.protocol}</div>
+                                                </td>
+                                                <td className="text-xs font-mono">
+                                                    {formatEndpoint(item.host, item.port)}
+                                                </td>
+                                                <td>{renderProbeBadge(item)}</td>
+                                                <td className="text-xs text-muted font-mono">
+                                                    <div>{item.lastCheckedAt ? formatDateTime(item.lastCheckedAt, locale) : '—'}</div>
+                                                    {item.lastFailedAt && (
+                                                        <div className="text-danger">
+                                                            {isEn ? 'Fail: ' : '异常：'}{formatDateTime(item.lastFailedAt, locale)}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td className="text-xs text-muted">{formatDetailNote(item)}</td>
+                                                {canProbe && (
+                                                    <td className="table-cell-actions">
+                                                        <div className="flex items-center justify-end gap-1 flex-wrap">
+                                                            {item.probeable && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-secondary btn-xs"
+                                                                    disabled={rowBusy}
+                                                                    onClick={() => handleProbeSingle(item)}
+                                                                    title={isEn ? 'Re-probe this port now' : '立即重探该端口'}
+                                                                >
+                                                                    <HiOutlineSignal /> {isEn ? 'Probe' : '重探'}
+                                                                </button>
+                                                            )}
+                                                            {item.manualOverride ? (
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-secondary btn-xs"
+                                                                    disabled={rowBusy}
+                                                                    onClick={() => handleSetOverride(item, null)}
+                                                                >
+                                                                    {isEn ? 'Auto' : '恢复自动'}
+                                                                </button>
+                                                            ) : item.excluded ? (
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-secondary btn-xs"
+                                                                    disabled={rowBusy}
+                                                                    onClick={() => handleSetOverride(item, 'include')}
+                                                                >
+                                                                    <HiOutlineCheckCircle /> {isEn ? 'Force Keep' : '手动恢复'}
+                                                                </button>
+                                                            ) : (
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-secondary btn-xs"
+                                                                    disabled={rowBusy}
+                                                                    onClick={() => handleSetOverride(item, 'exclude')}
+                                                                >
+                                                                    <HiOutlineNoSymbol /> {isEn ? 'Exclude' : '手动摘除'}
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                )}
+                                            </tr>
+                                        );
+                                    })}
                                 </tbody>
                             </table>
                         </div>

@@ -1,0 +1,7 @@
+/* ==========================================================================
+   NMS Deterministic CSS Cascade Layer Order
+   Lower-priority base & legacy styles live in earlier layers; semantic tokens,
+   component primitives, page modules, and utility classes layer deterministically
+   above them without specificity escalation.
+   ========================================================================== */
+@layer reset, base, tokens, components, pages, utilities;

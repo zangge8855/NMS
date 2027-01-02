@@ -29,7 +29,7 @@ export default function SiteAccessDangerModal({
     return (
         <ModalShell isOpen={open} onClose={saving ? undefined : onClose}>
             {open ? (
-                <div className="modal site-danger-modal" onClick={(event) => event.stopPropagation()}>
+                <div className="modal site-danger-modal">
                     <div className="modal-header">
                         <h3 className="modal-title">{t('comp.siteAccessDanger.title')}</h3>
                         <button

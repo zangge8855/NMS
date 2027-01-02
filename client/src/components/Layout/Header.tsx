@@ -14,6 +14,7 @@ import {
     HiOutlineSun,
     HiOutlineMoon,
     HiOutlineComputerDesktop,
+    HiOutlineCommandLine,
 } from 'react-icons/hi2';
 import NotificationBell from './NotificationBell';
 import { getNavItemForPath, getSearchableNavItems } from './navConfig';
@@ -517,6 +518,11 @@ export default function Header({
                         data-open={searchOpen ? 'true' : 'false'}
                         ref={searchRef}
                         onClick={openSearch}
+                        onKeyDown={(event) => {
+                            if (event.key === 'Enter' && event.target === event.currentTarget) {
+                                openSearch();
+                            }
+                        }}
                         role="search"
                     >
                         <HiOutlineMagnifyingGlass className="header-search-icon" aria-hidden="true" />
@@ -541,6 +547,16 @@ export default function Header({
                         />
                         <kbd className="header-search-kbd">{shortcutLabel}</kbd>
                     </div>
+                    <button
+                        type="button"
+                        className="btn btn-ghost btn-sm header-command-trigger"
+                        onClick={() => window.dispatchEvent(new CustomEvent('nms:open-command-palette'))}
+                        title={locale === 'en-US' ? 'Open Command Palette (Ctrl+K)' : '打开全局命令面板 (Ctrl+K)'}
+                        aria-label={locale === 'en-US' ? 'Open Command Palette (Ctrl+K)' : '打开全局命令面板 (Ctrl+K)'}
+                    >
+                        <HiOutlineCommandLine aria-hidden="true" />
+                        <kbd className="header-search-kbd">Ctrl+K</kbd>
+                    </button>
                     {children ? <div className="header-primary-actions">{children}</div> : null}
                     <div className="header-controls">
                         <button

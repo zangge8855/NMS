@@ -23,7 +23,7 @@ export interface ExternalHttpValidationOptions {
 export interface ExternalPinnedRequestOptions {
     method?: string;
     headers?: Record<string, string>;
-    body?: string;
+    body?: string | Buffer;
     timeoutMs?: number;
     signal?: AbortSignal;
     maxResponseBytes?: number;
@@ -146,9 +146,11 @@ export async function requestExternalWithPinnedIp(
         : DEFAULT_MAX_RESPONSE_BYTES;
     const method = String(options.method || 'GET').toUpperCase();
     const headers: Record<string, string> = { ...(options.headers || {}) };
-    const bodyText = options.body !== undefined ? String(options.body) : '';
-    if (bodyText && headers['Content-Length'] === undefined && headers['content-length'] === undefined) {
-        headers['Content-Length'] = String(Buffer.byteLength(bodyText));
+    const bodyBuf = options.body === undefined
+        ? null
+        : (Buffer.isBuffer(options.body) ? options.body : Buffer.from(String(options.body), 'utf8'));
+    if (bodyBuf && bodyBuf.length > 0 && headers['Content-Length'] === undefined && headers['content-length'] === undefined) {
+        headers['Content-Length'] = String(bodyBuf.length);
     }
 
     const pinnedLookup = (_hostname: string, opts: any, callback: any) => {
@@ -230,9 +232,103 @@ export async function requestExternalWithPinnedIp(
         });
         req.on('error', reject);
 
-        if (bodyText) {
-            req.write(bodyText);
+        if (bodyBuf && bodyBuf.length > 0) {
+            req.write(bodyBuf);
         }
         req.end();
     });
+}
+
+export interface SsrfSafeLookupOptions {
+    allowPrivate?: boolean | (() => boolean);
+    label?: string;
+    lookup?: (hostname: string) => Promise<Array<{ address: string; family?: number }>>;
+}
+
+/**
+ * Create a Node `net.connect`/`http.Agent` compatible `lookup` callback that
+ * validates resolved IPs at connection time to prevent DNS-rebinding SSRF.
+ */
+export function createSsrfSafeLookup(options: SsrfSafeLookupOptions = {}) {
+    const label = String(options.label || 'Target').trim() || 'Target';
+    const resolveAllowPrivate = () => (
+        typeof options.allowPrivate === 'function'
+            ? options.allowPrivate() === true
+            : options.allowPrivate === true
+    );
+    const lookupImpl = options.lookup || ((target: string) => dns.lookup(target, { all: true, verbatim: true }));
+
+    return (hostname: string, opts: any, cb?: any) => {
+        const callback = typeof opts === 'function' ? opts : cb;
+        const normalizedOpts = typeof opts === 'function' ? {} : (opts || {});
+        const host = stripIpv6Brackets(String(hostname || '').trim());
+
+        const allowPrivate = resolveAllowPrivate();
+        const returnAll = normalizedOpts?.all === true;
+        const requestedFamily = Number(normalizedOpts?.family || 0);
+
+        const deliver = (addresses: Array<{ address: string; family: number }>) => {
+            const filtered = requestedFamily === 4 || requestedFamily === 6
+                ? addresses.filter((item) => item.family === requestedFamily)
+                : addresses;
+            const list = filtered.length > 0 ? filtered : addresses;
+            if (list.length === 0) {
+                const err: any = new Error(`${label} hostname did not resolve to any valid address`);
+                err.code = 'ENOTFOUND';
+                callback(err);
+                return;
+            }
+            if (returnAll) {
+                callback(null, list);
+            } else {
+                callback(null, list[0].address, list[0].family);
+            }
+        };
+
+        const literalFamily = net.isIP(host);
+        if (literalFamily !== 0) {
+            if (!allowPrivate && isReservedOrPrivateIp(host)) {
+                const err: any = new Error(`${label} cannot target private or internal IP addresses`);
+                err.code = 'ERR_SSRF_BLOCKED';
+                callback(err);
+                return;
+            }
+            deliver([{ address: host, family: literalFamily }]);
+            return;
+        }
+
+        if (!allowPrivate && isBlockedInternalHostname(host)) {
+            const err: any = new Error(`${label} cannot target localhost or internal hostnames`);
+            err.code = 'ERR_SSRF_BLOCKED';
+            callback(err);
+            return;
+        }
+
+        void lookupImpl(host)
+            .then((records) => {
+                if (!Array.isArray(records) || records.length === 0) {
+                    const err: any = new Error(`${label} hostname did not resolve to any address`);
+                    err.code = 'ENOTFOUND';
+                    callback(err);
+                    return;
+                }
+                const normalized: Array<{ address: string; family: number }> = [];
+                for (const rec of records) {
+                    const address = stripIpv6Brackets(String(rec?.address || '').trim());
+                    const family = Number(rec?.family) || net.isIP(address);
+                    if (!address || family === 0) continue;
+                    if (!allowPrivate && isReservedOrPrivateIp(address)) {
+                        const err: any = new Error(`${label} hostname resolved to a private or internal IP address`);
+                        err.code = 'ERR_SSRF_BLOCKED';
+                        callback(err);
+                        return;
+                    }
+                    normalized.push({ address, family });
+                }
+                deliver(normalized);
+            })
+            .catch((err) => {
+                callback(err);
+            });
+    };
 }

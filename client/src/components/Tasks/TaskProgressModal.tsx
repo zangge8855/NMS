@@ -184,7 +184,6 @@ export default function TaskProgressModal({ taskId, title, onClose }) {
         <ModalShell isOpen={!!taskId} onClose={canClose ? handleClose : undefined} closeOnOverlayClick={canClose}>
             <div
                 className="modal modal-md"
-                onClick={e => e.stopPropagation()}
             >
                 <div className="modal-header">
                     <h3 className="modal-title">{title || copy.title}</h3>

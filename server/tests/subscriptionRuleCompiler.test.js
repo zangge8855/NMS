@@ -102,7 +102,8 @@ test('rule compiler produces valid Mihomo, sing-box, and Surge configs with regi
     assert.equal(singboxObj.experimental?.cache_file?.store_fakeip, false);
     assert.ok(singboxObj.outbounds.some((o) => o.tag === '🇭🇰 香港节点' && o.type === 'urltest'));
     assert.ok(singboxObj.outbounds.some((o) => o.tag === '🤖 AI' && o.type === 'selector'));
-    assert.ok(singboxObj.route.rules.some((r) => Array.isArray(r.domain_suffix) && r.domain_suffix.includes('.corp.internal')));
+    assert.equal(singboxObj.outbounds.some((o) => o.type === 'block'), false);
+    assert.ok(singboxObj.route.rules.some((r) => Array.isArray(r.domain_suffix) && r.domain_suffix.includes('corp.internal')));
     assert.ok(singboxObj.route.rules.some((r) => Array.isArray(r.ip_cidr) && r.ip_cidr.includes('10.99.0.0/16')));
 
     // Surge CONF (note VLESS is skipped by Surge builder, Trojan JP & US remain)
@@ -145,7 +146,7 @@ test('global and direct-nodes presets apply cleanly across sing-box and Surge wi
 
     const sbGlobal = JSON.parse(buildSingboxConfigFromLinks(SAMPLE_LINKS, { version: '1.12', ruleTemplate: globalTemplate }));
     assert.equal(sbGlobal.route.rules.some((r) => Array.isArray(r.rule_set) && r.rule_set.some((rs) => String(rs).includes('cn'))), false);
-    assert.ok(sbGlobal.route.rules.some((r) => Array.isArray(r.domain_suffix) && r.domain_suffix.includes('.office.internal')));
+    assert.ok(sbGlobal.route.rules.some((r) => Array.isArray(r.domain_suffix) && r.domain_suffix.includes('office.internal')));
 
     const sgGlobal = buildSurgeConfigFromLinks(SAMPLE_LINKS, '', 'rules', globalTemplate);
     assert.match(sgGlobal, /DOMAIN-SUFFIX,office\.internal,DIRECT/);
@@ -187,7 +188,7 @@ test('direct-nodes customProxyRules avoid dangling PROXY, Surge overrides preser
     assert.doesNotMatch(mihomoYaml, /DOMAIN-SUFFIX,openai\.com,PROXY/);
 
     const sb112 = JSON.parse(buildSingboxConfigFromLinks(SAMPLE_LINKS, { version: '1.12', ruleTemplate: created }));
-    const openaiRule = sb112.route.rules.find((r) => Array.isArray(r.domain_suffix) && r.domain_suffix.includes('.openai.com'));
+    const openaiRule = sb112.route.rules.find((r) => Array.isArray(r.domain_suffix) && r.domain_suffix.includes('openai.com'));
     assert.ok(openaiRule);
     assert.equal(openaiRule.outbound, 'AUTO');
 

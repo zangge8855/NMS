@@ -19,6 +19,7 @@ import {
     resolveExternalHttpTarget,
 } from '../lib/ssrfProtection.js';
 import { saveObjectAtomic } from '../store/fileUtils.js';
+import { mirrorStoreSnapshot } from '../store/dbMirror.js';
 import { parseJsonObjectLike } from '../lib/normalize.js';
 import { appendSecurityAudit } from '../lib/securityAudit.js';
 import notificationService, { SEVERITY } from '../lib/notifications.js';
@@ -323,7 +324,8 @@ function wrapPem(label: string, der: Buffer): string {
 export function buildPkcs10CsrDer(
     identifiers: string[],
     privateKeyPem: string,
-    publicKeySpkiDer: Buffer
+    publicKeySpkiDer: Buffer,
+    keyType: 'rsa2048' | 'ecdsa-p256' | string = 'rsa2048'
 ): Buffer {
     const primaryCn = stripIpv6Brackets(identifiers[0] || 'localhost');
     const subject = buildX509Name(primaryCn);
@@ -341,25 +343,31 @@ export function buildPkcs10CsrDer(
         attributes
     );
 
-    const sha256WithRsaAlgId = derSequence(derOid('1.2.840.113549.1.1.11'), derNull());
-    const signature = crypto.sign('sha256', csrInfo, crypto.createPrivateKey(privateKeyPem));
-    return derSequence(csrInfo, sha256WithRsaAlgId, derBitString(signature));
+    const privKeyObj = crypto.createPrivateKey(privateKeyPem);
+    const isEc = keyType === 'ecdsa-p256' || privKeyObj.asymmetricKeyType === 'ec';
+    // RFC 5758: ecdsa-with-SHA256 (1.2.840.10045.4.3.2) MUST omit NULL parameters.
+    const sigAlgId = isEc
+        ? derSequence(derOid('1.2.840.10045.4.3.2'))
+        : derSequence(derOid('1.2.840.113549.1.1.11'), derNull());
+    const signature = crypto.sign('sha256', csrInfo, privKeyObj);
+    return derSequence(csrInfo, sigAlgId, derBitString(signature));
 }
 
 /**
- * Generates an RSA-2048 private key and a genuine RFC 5280 X.509 v3 self-signed certificate
+ * Generates an RSA-2048 or ECDSA P-256 private key and a genuine RFC 5280 X.509 v3 self-signed certificate
  * (parseable & verifiable by OpenSSL, Xray-core, and Node crypto.X509Certificate).
  */
 export function generateSelfSignedCert(
     domain: string,
     validityDays = 90,
-    options: { sans?: string[] } = {}
+    options: { sans?: string[]; keyType?: 'rsa2048' | 'ecdsa-p256' | string } = {}
 ): { cert: string; key: string; expiresAt: string } {
     const cleanDomain = stripIpv6Brackets(String(domain || '').trim()) || 'localhost';
     const safeDays = Math.max(1, Math.min(3650, Math.floor(Number(validityDays) || 90)));
-    const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
-        modulusLength: 2048,
-    });
+    const isEc = options.keyType === 'ecdsa-p256';
+    const { privateKey, publicKey } = isEc
+        ? crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
+        : crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 
     const spkiDer = publicKey.export({ type: 'spki', format: 'der' }) as Buffer;
     const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
@@ -373,7 +381,9 @@ export function generateSelfSignedCert(
     serialBytes[0] &= 0x7f;
     if (serialBytes[0] === 0) serialBytes[0] = 0x01;
 
-    const sha256WithRsaAlgId = derSequence(derOid('1.2.840.113549.1.1.11'), derNull());
+    const sigAlgId = isEc
+        ? derSequence(derOid('1.2.840.10045.4.3.2'))
+        : derSequence(derOid('1.2.840.113549.1.1.11'), derNull());
     const issuerAndSubject = buildX509Name(cleanDomain, 'NMS Managed TLS Authority');
 
     const skiDigest = crypto.createHash('sha1').update(extractSpkiKeyBytes(spkiDer)).digest();
@@ -397,7 +407,7 @@ export function generateSelfSignedCert(
     const tbsCertificate = derSequence(
         derTlv(0xa0, derInteger(2)), // v3
         derInteger(serialBytes),
-        sha256WithRsaAlgId,
+        sigAlgId,
         issuerAndSubject,
         derSequence(derTime(notBefore), derTime(notAfter)),
         issuerAndSubject,
@@ -406,7 +416,7 @@ export function generateSelfSignedCert(
     );
 
     const signature = crypto.sign('sha256', tbsCertificate, privateKey);
-    const fullCertDer = derSequence(tbsCertificate, sha256WithRsaAlgId, derBitString(signature));
+    const fullCertDer = derSequence(tbsCertificate, sigAlgId, derBitString(signature));
 
     return {
         cert: wrapPem('CERTIFICATE', fullCertDer),
@@ -415,9 +425,22 @@ export function generateSelfSignedCert(
     };
 }
 
+// ── DNS-01 Challenge Provider Abstraction ──
+
+export interface DnsChallengeHandle {
+    provider: 'cloudflare' | 'aliyun' | 'tencent';
+    zoneOrDomain: string;
+    recordId: string;
+}
+
+export interface DnsChallengeProvider {
+    createTxtRecordForDomain(domain: string, recordName: string, txtValue: string): Promise<DnsChallengeHandle>;
+    deleteTxtRecordByHandle(handle: DnsChallengeHandle): Promise<boolean>;
+}
+
 // ── Cloudflare DNS-01 Client ──
 
-export class CloudflareDnsClient {
+export class CloudflareDnsClient implements DnsChallengeProvider {
     private token: string;
     private baseUrl = 'https://api.cloudflare.com/client/v4';
 
@@ -505,6 +528,356 @@ export class CloudflareDnsClient {
             return false;
         }
     }
+
+    async createTxtRecordForDomain(domain: string, recordName: string, txtValue: string): Promise<DnsChallengeHandle> {
+        const cleanDomain = stripIpv6Brackets(domain).replace(/^\*\./, '').toLowerCase();
+        const zoneId = await this.findZoneForDomain(cleanDomain);
+        if (!zoneId) {
+            throw new Error(`Cloudflare zone not found for domain ${cleanDomain}. Check API Token permissions.`);
+        }
+        const recordId = await this.createTxtRecord(zoneId, recordName, txtValue);
+        return {
+            provider: 'cloudflare',
+            zoneOrDomain: zoneId,
+            recordId,
+        };
+    }
+
+    async deleteTxtRecordByHandle(handle: DnsChallengeHandle): Promise<boolean> {
+        return this.deleteTxtRecord(handle.zoneOrDomain, handle.recordId);
+    }
+}
+
+// ── Aliyun DNS (Alidns) DNS-01 Client ──
+
+function aliyunPercentEncode(value: string): string {
+    return encodeURIComponent(value)
+        .replace(/\+/g, '%20')
+        .replace(/\*/g, '%2A')
+        .replace(/%7E/g, '~')
+        .replace(/!/g, '%21')
+        .replace(/'/g, '%27')
+        .replace(/\(/g, '%28')
+        .replace(/\)/g, '%29');
+}
+
+export function signAliyunDnsQuery(
+    params: Record<string, string>,
+    accessKeySecret: string,
+    method: 'GET' | 'POST' = 'GET'
+): { queryString: string; signature: string; stringToSign: string } {
+    const sortedKeys = Object.keys(params)
+        .filter((k) => k !== 'Signature' && params[k] !== undefined && params[k] !== null)
+        .sort();
+    const canonicalizedQuery = sortedKeys
+        .map((k) => `${aliyunPercentEncode(k)}=${aliyunPercentEncode(String(params[k]))}`)
+        .join('&');
+    const stringToSign = `${method.toUpperCase()}&%2F&${aliyunPercentEncode(canonicalizedQuery)}`;
+    const signature = crypto
+        .createHmac('sha1', `${String(accessKeySecret || '')}&`)
+        .update(stringToSign, 'utf8')
+        .digest('base64');
+    return {
+        queryString: `${canonicalizedQuery}&Signature=${aliyunPercentEncode(signature)}`,
+        signature,
+        stringToSign,
+    };
+}
+
+function splitDomainAndRr(fqdnRecordName: string, rootDomain: string): { domainName: string; rr: string } {
+    const cleanRoot = rootDomain.replace(/^\.+|\.+$/g, '').toLowerCase();
+    const cleanRecord = fqdnRecordName.replace(/^\.+|\.+$/g, '').toLowerCase();
+    if (cleanRecord === cleanRoot) {
+        return { domainName: cleanRoot, rr: '@' };
+    }
+    const suffix = `.${cleanRoot}`;
+    if (cleanRecord.endsWith(suffix)) {
+        return {
+            domainName: cleanRoot,
+            rr: cleanRecord.slice(0, -suffix.length) || '@',
+        };
+    }
+    const parts = cleanRecord.split('.');
+    if (parts.length <= 2) {
+        return { domainName: cleanRecord, rr: '@' };
+    }
+    return {
+        domainName: parts.slice(-2).join('.'),
+        rr: parts.slice(0, -2).join('.'),
+    };
+}
+
+export class AliyunDnsClient implements DnsChallengeProvider {
+    private accessKeyId: string;
+    private accessKeySecret: string;
+    private endpoint = 'https://alidns.aliyuncs.com/';
+
+    constructor(accessKeyId: string, accessKeySecret: string) {
+        this.accessKeyId = String(accessKeyId || '').trim();
+        this.accessKeySecret = String(accessKeySecret || '').trim();
+    }
+
+    private async callAction(action: string, extraParams: Record<string, string>): Promise<any> {
+        if (!this.accessKeyId || !this.accessKeySecret) {
+            throw new Error('Aliyun DNS AccessKeyId and AccessKeySecret are required');
+        }
+        const commonParams: Record<string, string> = {
+            Format: 'JSON',
+            Version: '2015-01-09',
+            AccessKeyId: this.accessKeyId,
+            SignatureMethod: 'HMAC-SHA1',
+            Timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+            SignatureVersion: '1.0',
+            SignatureNonce: crypto.randomUUID(),
+            Action: action,
+            ...extraParams,
+        };
+        const { queryString } = signAliyunDnsQuery(commonParams, this.accessKeySecret, 'GET');
+        const res = await axios.get(`${this.endpoint}?${queryString}`, {
+            timeout: 12000,
+            maxRedirects: 0,
+            validateStatus: () => true,
+        });
+        if (res.status >= 400 || res.data?.Code) {
+            throw new Error(`Aliyun DNS ${action} failed: ${res.data?.Message || res.data?.Code || `HTTP ${res.status}`}`);
+        }
+        return res.data;
+    }
+
+    private async resolveRootDomain(domain: string): Promise<string> {
+        const cleanDomain = stripIpv6Brackets(domain).replace(/^\*\./, '').toLowerCase();
+        const parts = cleanDomain.split('.');
+        try {
+            const listRes = await this.callAction('DescribeDomains', { PageSize: '100' });
+            const domains: string[] = (listRes?.Domains?.Domain || [])
+                .map((d: any) => String(d?.DomainName || '').toLowerCase())
+                .filter(Boolean);
+            for (let i = 0; i < parts.length - 1; i += 1) {
+                const candidate = parts.slice(i).join('.');
+                if (domains.includes(candidate)) return candidate;
+            }
+        } catch {
+            // Fall back to rightmost two labels if DescribeDomains lacks list permission
+        }
+        return parts.length >= 2 ? parts.slice(-2).join('.') : cleanDomain;
+    }
+
+    async createTxtRecordForDomain(domain: string, recordName: string, txtValue: string): Promise<DnsChallengeHandle> {
+        const rootDomain = await this.resolveRootDomain(domain);
+        const { domainName, rr } = splitDomainAndRr(recordName, rootDomain);
+        const res = await this.callAction('AddDomainRecord', {
+            DomainName: domainName,
+            RR: rr,
+            Type: 'TXT',
+            Value: txtValue,
+            TTL: '600',
+        });
+        const recordId = String(res?.RecordId || '').trim();
+        if (!recordId) {
+            throw new Error('Aliyun DNS did not return RecordId for TXT record');
+        }
+        return {
+            provider: 'aliyun',
+            zoneOrDomain: domainName,
+            recordId,
+        };
+    }
+
+    async deleteTxtRecordByHandle(handle: DnsChallengeHandle): Promise<boolean> {
+        try {
+            await this.callAction('DeleteDomainRecord', { RecordId: handle.recordId });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+}
+
+// ── Tencent Cloud DNSPod (TC3-HMAC-SHA256) DNS-01 Client ──
+
+export function buildTencentTc3Headers(params: {
+    secretId: string;
+    secretKey: string;
+    service?: string;
+    host?: string;
+    action: string;
+    version?: string;
+    payload: string;
+    timestampSeconds?: number;
+}): { headers: Record<string, string>; authorization: string; canonicalRequest: string; stringToSign: string } {
+    const secretId = String(params.secretId || '').trim();
+    const secretKey = String(params.secretKey || '').trim();
+    if (!secretId || !secretKey) {
+        throw new Error('Tencent Cloud SecretId and SecretKey are required');
+    }
+    const service = params.service || 'dnspod';
+    const host = params.host || 'dnspod.tencentcloudapi.com';
+    const version = params.version || '2021-03-23';
+    const timestamp = Math.floor(params.timestampSeconds ?? Date.now() / 1000);
+    const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
+    const contentType = 'application/json; charset=utf-8';
+    const hashedPayload = crypto.createHash('sha256').update(params.payload, 'utf8').digest('hex');
+
+    const canonicalHeaders = `content-type:${contentType}\nhost:${host}\nx-tc-action:${params.action.toLowerCase()}\n`;
+    const signedHeaders = 'content-type;host;x-tc-action';
+    const canonicalRequest = [
+        'POST',
+        '/',
+        '',
+        canonicalHeaders,
+        signedHeaders,
+        hashedPayload,
+    ].join('\n');
+
+    const credentialScope = `${date}/${service}/tc3_request`;
+    const hashedCanonicalRequest = crypto.createHash('sha256').update(canonicalRequest, 'utf8').digest('hex');
+    const stringToSign = [
+        'TC3-HMAC-SHA256',
+        String(timestamp),
+        credentialScope,
+        hashedCanonicalRequest,
+    ].join('\n');
+
+    const kDate = crypto.createHmac('sha256', `TC3${secretKey}`).update(date, 'utf8').digest();
+    const kService = crypto.createHmac('sha256', kDate).update(service, 'utf8').digest();
+    const kSigning = crypto.createHmac('sha256', kService).update('tc3_request', 'utf8').digest();
+    const signature = crypto.createHmac('sha256', kSigning).update(stringToSign, 'utf8').digest('hex');
+
+    const authorization = `TC3-HMAC-SHA256 Credential=${secretId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+    return {
+        authorization,
+        canonicalRequest,
+        stringToSign,
+        headers: {
+            'Content-Type': contentType,
+            Host: host,
+            'X-TC-Action': params.action,
+            'X-TC-Version': version,
+            'X-TC-Timestamp': String(timestamp),
+            Authorization: authorization,
+        },
+    };
+}
+
+export class TencentDnsClient implements DnsChallengeProvider {
+    private secretId: string;
+    private secretKey: string;
+    private host = 'dnspod.tencentcloudapi.com';
+
+    constructor(secretId: string, secretKey: string) {
+        this.secretId = String(secretId || '').trim();
+        this.secretKey = String(secretKey || '').trim();
+    }
+
+    private async callAction(action: string, payloadObj: Record<string, any>): Promise<any> {
+        const payload = JSON.stringify(payloadObj);
+        const { headers } = buildTencentTc3Headers({
+            secretId: this.secretId,
+            secretKey: this.secretKey,
+            service: 'dnspod',
+            host: this.host,
+            action,
+            version: '2021-03-23',
+            payload,
+        });
+        const res = await axios.post(`https://${this.host}/`, payload, {
+            headers,
+            timeout: 12000,
+            maxRedirects: 0,
+            validateStatus: () => true,
+        });
+        const response = res.data?.Response || {};
+        if (res.status >= 400 || response.Error) {
+            const detail = response.Error?.Message || response.Error?.Code || `HTTP ${res.status}`;
+            throw new Error(`Tencent DNSPod ${action} failed: ${detail}`);
+        }
+        return response;
+    }
+
+    private async resolveRootDomain(domain: string): Promise<string> {
+        const cleanDomain = stripIpv6Brackets(domain).replace(/^\*\./, '').toLowerCase();
+        const parts = cleanDomain.split('.');
+        try {
+            const listRes = await this.callAction('DescribeDomainList', { Limit: 100 });
+            const domains: string[] = (listRes?.DomainList || [])
+                .map((d: any) => String(d?.Name || '').toLowerCase())
+                .filter(Boolean);
+            for (let i = 0; i < parts.length - 1; i += 1) {
+                const candidate = parts.slice(i).join('.');
+                if (domains.includes(candidate)) return candidate;
+            }
+        } catch {
+            // Fall back to rightmost two labels
+        }
+        return parts.length >= 2 ? parts.slice(-2).join('.') : cleanDomain;
+    }
+
+    async createTxtRecordForDomain(domain: string, recordName: string, txtValue: string): Promise<DnsChallengeHandle> {
+        const rootDomain = await this.resolveRootDomain(domain);
+        const { domainName, rr } = splitDomainAndRr(recordName, rootDomain);
+        const res = await this.callAction('CreateRecord', {
+            Domain: domainName,
+            SubDomain: rr,
+            RecordType: 'TXT',
+            RecordLine: '默认',
+            Value: txtValue,
+            TTL: 600,
+        });
+        const recordId = String(res?.RecordId ?? '').trim();
+        if (!recordId) {
+            throw new Error('Tencent DNSPod did not return RecordId for TXT record');
+        }
+        return {
+            provider: 'tencent',
+            zoneOrDomain: domainName,
+            recordId,
+        };
+    }
+
+    async deleteTxtRecordByHandle(handle: DnsChallengeHandle): Promise<boolean> {
+        try {
+            await this.callAction('DeleteRecord', {
+                Domain: handle.zoneOrDomain,
+                RecordId: Number(handle.recordId) || handle.recordId,
+            });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+}
+
+/**
+ * Builds an RFC 8555 §7.3.4 External Account Binding (EAB) JWS object (required by ZeroSSL & enterprise CAs).
+ */
+export function buildExternalAccountBindingJws(
+    accountJwk: Record<string, string>,
+    newAccountUrl: string,
+    eabKid: string,
+    eabHmacKeyBase64Url: string
+): { protected: string; payload: string; signature: string } {
+    const kid = String(eabKid || '').trim();
+    const hmacKeyRaw = String(eabHmacKeyBase64Url || '').trim();
+    if (!kid || !hmacKeyRaw) {
+        throw new Error('EAB kid and HMAC key are required for externalAccountBinding');
+    }
+    const protectedHeader = {
+        alg: 'HS256',
+        kid,
+        url: newAccountUrl,
+    };
+    const protectedB64 = encodeBase64Url(JSON.stringify(protectedHeader));
+    const payloadB64 = encodeBase64Url(JSON.stringify(accountJwk));
+    const keyBuf = Buffer.from(hmacKeyRaw, 'base64url');
+    const signature = crypto
+        .createHmac('sha256', keyBuf)
+        .update(`${protectedB64}.${payloadB64}`, 'ascii')
+        .digest();
+    return {
+        protected: protectedB64,
+        payload: payloadB64,
+        signature: encodeBase64Url(signature),
+    };
 }
 
 // ── RFC 8555 ACME v2 Client ──
@@ -575,6 +948,7 @@ function writeAcmeAccountsFile(accountsFile: string, accounts: Record<string, St
         }
     }
     saveObjectAtomic(accountsFile, serialized);
+    mirrorStoreSnapshot('acme_accounts', { accounts: serialized });
     if (fs.existsSync(accountsFile)) {
         try {
             fs.chmodSync(accountsFile, 0o600);
@@ -649,6 +1023,49 @@ function saveAcmeAccountKid(directoryUrl: string, email: string, kid: string): v
     }
 }
 
+export const acmeAccountsStore = {
+    exportState(): { accounts: Record<string, StoredAcmeAccount> } {
+        const accountsFile = path.join(config.dataDir, 'acme-accounts.json');
+        let diskAccounts: Record<string, StoredAcmeAccount> = {};
+        try {
+            if (fs.existsSync(accountsFile)) {
+                const parsed = JSON.parse(fs.readFileSync(accountsFile, 'utf8'));
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                    diskAccounts = parsed;
+                }
+            }
+        } catch {
+            diskAccounts = {};
+        }
+        const merged: Record<string, StoredAcmeAccount> = { ...diskAccounts };
+        for (const [key, entry] of memoryAcmeAccounts.entries()) {
+            const directoryUrl = key.split('|')[0] || '';
+            if (isLoopbackDirectoryUrl(directoryUrl)) continue;
+            merged[key] = serializeAcmeAccountRecord(entry);
+        }
+        return { accounts: merged };
+    },
+    importState(snapshot: any = {}): void {
+        const accounts = snapshot?.accounts && typeof snapshot.accounts === 'object' && !Array.isArray(snapshot.accounts)
+            ? snapshot.accounts
+            : (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot : {});
+        memoryAcmeAccounts.clear();
+        for (const [key, raw] of Object.entries(accounts)) {
+            const restored = deserializeAcmeAccountRecord(raw);
+            if (restored) {
+                memoryAcmeAccounts.set(key, restored);
+            }
+        }
+        const accountsFile = path.join(config.dataDir, 'acme-accounts.json');
+        writeAcmeAccountsFile(accountsFile, accounts as Record<string, StoredAcmeAccount>);
+    },
+    _save(): void {
+        const state = this.exportState();
+        const accountsFile = path.join(config.dataDir, 'acme-accounts.json');
+        writeAcmeAccountsFile(accountsFile, state.accounts);
+    },
+};
+
 function encodeBase64Url(input: Buffer | string): string {
     return Buffer.from(input).toString('base64url');
 }
@@ -690,16 +1107,24 @@ class AcmeV2Client {
     private directoryUrl: string;
     private email: string;
     private allowLoopbackDirectory: boolean;
+    private eabKid: string;
+    private eabHmacKey: string;
     private account: StoredAcmeAccount;
     private jwk: Record<string, string>;
     private thumbprint: string;
     private directory: AcmeDirectory | null = null;
     private nonce: string = '';
 
-    constructor(directoryUrl: string, email: string = '', options: { allowLoopbackDirectory?: boolean } = {}) {
+    constructor(
+        directoryUrl: string,
+        email: string = '',
+        options: { allowLoopbackDirectory?: boolean; eabKid?: string; eabHmacKey?: string } = {}
+    ) {
         this.allowLoopbackDirectory = options.allowLoopbackDirectory === true && !isProductionEnv();
         this.directoryUrl = assertValidAcmeTargetSyntax(directoryUrl, this.allowLoopbackDirectory);
         this.email = String(email || '').trim();
+        this.eabKid = String(options.eabKid || '').trim();
+        this.eabHmacKey = String(options.eabHmacKey || '').trim();
         this.account = getOrCreateAcmeAccount(this.directoryUrl, this.email);
 
         const keyObj = crypto.createPrivateKey(this.account.privateKeyPem);
@@ -899,6 +1324,14 @@ class AcmeV2Client {
         if (this.email) {
             accountPayload.contact = [`mailto:${this.email}`];
         }
+        if (this.eabKid && this.eabHmacKey) {
+            accountPayload.externalAccountBinding = buildExternalAccountBindingJws(
+                this.jwk,
+                dir.newAccount,
+                this.eabKid,
+                this.eabHmacKey
+            );
+        }
         const res = await this.signedPost(dir.newAccount, accountPayload, { useJwk: true });
         const kid = String(res.headers?.location || this.account.kid || '').trim();
         if (!kid) {
@@ -911,8 +1344,12 @@ class AcmeV2Client {
     async issueCertificate(params: {
         domain: string;
         sans?: string[];
-        challengeType: 'dns-cloudflare' | 'http';
+        challengeType: 'dns-cloudflare' | 'dns-aliyun' | 'dns-tencent' | 'http';
+        keyType?: 'rsa2048' | 'ecdsa-p256' | string;
         cfApiToken?: string;
+        dnsAccessKeyId?: string;
+        dnsAccessKeySecret?: string;
+        dnsProvider?: DnsChallengeProvider;
         dnsPropagationWaitMs?: number;
         pollIntervalMs?: number;
     }): Promise<{ cert: string; key: string; expiresAt: string }> {
@@ -920,11 +1357,30 @@ class AcmeV2Client {
         if (identifiers.length === 0) {
             throw new Error('At least one valid domain or IP identifier is required');
         }
+        const isDnsChallenge = params.challengeType === 'dns-cloudflare'
+            || params.challengeType === 'dns-aliyun'
+            || params.challengeType === 'dns-tencent';
         if (params.challengeType === 'http' && identifiers.some((id) => id.startsWith('*.'))) {
-            throw new Error('HTTP-01 challenge does not support wildcard certificates; use dns-cloudflare instead');
+            throw new Error('HTTP-01 challenge does not support wildcard certificates; use a DNS-01 challenge instead');
         }
-        if (params.challengeType === 'dns-cloudflare' && !String(params.cfApiToken || '').trim()) {
-            throw new Error('Cloudflare API Token is required for dns-cloudflare challenge');
+        let dnsProvider: DnsChallengeProvider | null = params.dnsProvider || null;
+        if (isDnsChallenge && !dnsProvider) {
+            if (params.challengeType === 'dns-cloudflare') {
+                if (!String(params.cfApiToken || '').trim()) {
+                    throw new Error('Cloudflare API Token is required for dns-cloudflare challenge');
+                }
+                dnsProvider = new CloudflareDnsClient(params.cfApiToken || '');
+            } else if (params.challengeType === 'dns-aliyun') {
+                if (!String(params.dnsAccessKeyId || '').trim() || !String(params.dnsAccessKeySecret || '').trim()) {
+                    throw new Error('Aliyun AccessKeyId and AccessKeySecret are required for dns-aliyun challenge');
+                }
+                dnsProvider = new AliyunDnsClient(params.dnsAccessKeyId || '', params.dnsAccessKeySecret || '');
+            } else if (params.challengeType === 'dns-tencent') {
+                if (!String(params.dnsAccessKeyId || '').trim() || !String(params.dnsAccessKeySecret || '').trim()) {
+                    throw new Error('Tencent Cloud SecretId and SecretKey are required for dns-tencent challenge');
+                }
+                dnsProvider = new TencentDnsClient(params.dnsAccessKeyId || '', params.dnsAccessKeySecret || '');
+            }
         }
 
         const dir = await this.init();
@@ -945,10 +1401,7 @@ class AcmeV2Client {
             throw new Error('ACME order did not return authorization URLs or finalize endpoint');
         }
 
-        const cf = params.challengeType === 'dns-cloudflare'
-            ? new CloudflareDnsClient(params.cfApiToken || '')
-            : null;
-        const createdDnsRecords: Array<{ zoneId: string; recordId: string }> = [];
+        const createdDnsHandles: DnsChallengeHandle[] = [];
         const registeredHttpTokens: string[] = [];
 
         const pollIntervalMs = Math.max(20, Number(params.pollIntervalMs ?? 1000));
@@ -967,23 +1420,19 @@ class AcmeV2Client {
                 const auth = authRes.data || {};
                 if (auth.status === 'valid') continue;
 
-                const targetType = params.challengeType === 'dns-cloudflare' ? 'dns-01' : 'http-01';
+                const targetType = isDnsChallenge ? 'dns-01' : 'http-01';
                 const challenge = (Array.isArray(auth.challenges) ? auth.challenges : [])
                     .find((c: any) => c?.type === targetType);
                 if (!challenge || !challenge.url || !challenge.token) {
                     throw new Error(`ACME authorization for ${auth.identifier?.value || params.domain} lacks ${targetType} challenge`);
                 }
 
-                if (targetType === 'dns-01' && cf) {
+                if (targetType === 'dns-01' && dnsProvider) {
                     const idValue = String(auth.identifier?.value || params.domain).replace(/^\*\./, '');
-                    const zoneId = await cf.findZoneForDomain(idValue);
-                    if (!zoneId) {
-                        throw new Error(`Cloudflare zone not found for domain ${idValue}. Check API Token permissions.`);
-                    }
                     const recordName = `_acme-challenge.${idValue}`;
                     const txtValue = this.getDnsTxtDigest(challenge.token);
-                    const recordId = await cf.createTxtRecord(zoneId, recordName, txtValue);
-                    createdDnsRecords.push({ zoneId, recordId });
+                    const handle = await dnsProvider.createTxtRecordForDomain(idValue, recordName, txtValue);
+                    createdDnsHandles.push(handle);
                 } else if (targetType === 'http-01') {
                     const keyAuth = this.getKeyAuthorization(challenge.token);
                     setAcmeHttpChallengeResponse(challenge.token, keyAuth);
@@ -993,7 +1442,7 @@ class AcmeV2Client {
                 pendingChallenges.push({ authUrl, challengeUrl: challenge.url });
             }
 
-            if (createdDnsRecords.length > 0 && dnsPropagationWaitMs > 0) {
+            if (createdDnsHandles.length > 0 && dnsPropagationWaitMs > 0) {
                 await sleep(dnsPropagationWaitMs);
             }
 
@@ -1018,10 +1467,13 @@ class AcmeV2Client {
                 }
             }
 
-            const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+            const keyType = params.keyType === 'ecdsa-p256' ? 'ecdsa-p256' : 'rsa2048';
+            const { privateKey, publicKey } = keyType === 'ecdsa-p256'
+                ? crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
+                : crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
             const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
             const spkiDer = publicKey.export({ type: 'spki', format: 'der' }) as Buffer;
-            const csrDer = buildPkcs10CsrDer(identifiers, keyPem, spkiDer);
+            const csrDer = buildPkcs10CsrDer(identifiers, keyPem, spkiDer, keyType);
 
             const finalizeRes = await this.signedPost(order.finalize, {
                 csr: encodeBase64Url(csrDer),
@@ -1067,8 +1519,8 @@ class AcmeV2Client {
             };
         } finally {
             await Promise.allSettled(
-                createdDnsRecords.map(({ zoneId, recordId }) =>
-                    cf ? cf.deleteTxtRecord(zoneId, recordId) : Promise.resolve(false)
+                createdDnsHandles.map((handle) =>
+                    dnsProvider ? dnsProvider.deleteTxtRecordByHandle(handle) : Promise.resolve(false)
                 )
             );
             registeredHttpTokens.forEach((token) => clearAcmeHttpChallengeResponse(token));
@@ -1117,23 +1569,41 @@ export async function issueOrRenewCertificate(
         let expiresAt = '';
 
         if (providerKey === 'selfsigned') {
-            const generated = generateSelfSignedCert(domain, 90, { sans: record.sans });
+            const generated = generateSelfSignedCert(domain, 90, {
+                sans: record.sans,
+                keyType: record.keyType,
+            });
             certContent = generated.cert;
             keyContent = generated.key;
             expiresAt = generated.expiresAt;
-        } else if (challengeType === 'dns-cloudflare' || challengeType === 'http') {
+        } else if (
+            challengeType === 'dns-cloudflare'
+            || challengeType === 'dns-aliyun'
+            || challengeType === 'dns-tencent'
+            || challengeType === 'http'
+        ) {
+            if (providerKey === 'zerossl' && (!String(record.eabKid || '').trim() || !String(record.eabHmacKey || '').trim())) {
+                const err: any = new Error('ZeroSSL requires eabKid and eabHmacKey (External Account Binding)');
+                err.statusCode = 400;
+                throw err;
+            }
             const allowLoopback = options.allowLoopbackDirectory === true;
             const directoryUrl = resolveAcmeDirectoryUrl(providerKey, customDirUrl, {
                 allowLoopbackDirectory: allowLoopback,
             });
             const acmeClient = new AcmeV2Client(directoryUrl, record.email || '', {
                 allowLoopbackDirectory: allowLoopback,
+                eabKid: record.eabKid,
+                eabHmacKey: record.eabHmacKey,
             });
             const issued = await acmeClient.issueCertificate({
                 domain,
                 sans: record.sans,
-                challengeType,
+                challengeType: challengeType as 'dns-cloudflare' | 'dns-aliyun' | 'dns-tencent' | 'http',
+                keyType: record.keyType,
                 cfApiToken: record.cfApiToken,
+                dnsAccessKeyId: record.dnsAccessKeyId,
+                dnsAccessKeySecret: record.dnsAccessKeySecret,
                 dnsPropagationWaitMs: options.dnsPropagationWaitMs,
                 pollIntervalMs: options.pollIntervalMs,
             });
@@ -1585,9 +2055,19 @@ export async function runCertificateRenewalCycle(options: { nowMs?: number } = {
     return { checked, renewed, notified, failed };
 }
 
+let certRenewalStartupTimer: NodeJS.Timeout | null = null;
+
 export function startCertificateRenewalLoop(intervalMs: number = DAILY_RENEWAL_CHECK_MS): void {
     stopCertificateRenewalLoop();
     const safeInterval = Math.max(1000, Number(intervalMs) || DAILY_RENEWAL_CHECK_MS);
+    const startupDelayMs = Math.min(15_000, safeInterval);
+    certRenewalStartupTimer = setTimeout(() => {
+        certRenewalStartupTimer = null;
+        void runCertificateRenewalCycle().catch(() => {});
+    }, startupDelayMs);
+    if (typeof certRenewalStartupTimer?.unref === 'function') {
+        certRenewalStartupTimer.unref();
+    }
     certRenewalTimer = setInterval(() => {
         void runCertificateRenewalCycle().catch(() => {});
     }, safeInterval);
@@ -1597,6 +2077,10 @@ export function startCertificateRenewalLoop(intervalMs: number = DAILY_RENEWAL_C
 }
 
 export function stopCertificateRenewalLoop(): void {
+    if (certRenewalStartupTimer) {
+        clearTimeout(certRenewalStartupTimer);
+        certRenewalStartupTimer = null;
+    }
     if (certRenewalTimer) {
         clearInterval(certRenewalTimer);
         certRenewalTimer = null;

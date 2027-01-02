@@ -7,11 +7,14 @@ import { timingSafeStringEqual } from '../lib/safeCompare.js';
 import { checkAccountPassword } from '../lib/passwordValidator.js';
 import { validateSubscriptionAliasPath } from '../lib/subscriptionAlias.js';
 import { isWeakAdminPassword } from '../lib/startupPreflight.js';
+import { KNOWN_PUBLIC_SECRETS } from '../lib/runtimeEnv.js';
 import { mirrorStoreSnapshot } from './dbMirror.js';
 import { saveObjectAtomic } from './fileUtils.js';
 import type { User, SanitizedUser, UserExtraClientBinding } from '../types/index.js';
 
 const USERS_FILE = path.join(config.dataDir, 'users.json');
+const TWO_FACTOR_ENC_ALGO = 'aes-256-gcm';
+const TWO_FACTOR_ENC_PREFIX = 'nms-2fa:v1';
 
 /**
  * 用户角色定义
@@ -182,6 +185,7 @@ class UserStore {
                     profileVerifyUsername: normalizeUsernameValue(item?.profileVerifyUsername),
                     profileVerifyEmail: normalizeEmailValue(item?.profileVerifyEmail),
                     groupId: normalizeGroupId(item?.groupId),
+                    tgId: String(item?.tgId || '').trim(),
                     tokenVersion: Number.isInteger(Number(item?.tokenVersion)) && Number(item?.tokenVersion) >= 1
                         ? Number(item.tokenVersion)
                         : 1,
@@ -263,6 +267,7 @@ class UserStore {
             subscriptionAliasPath: resolveSubscriptionAliasPath(u),
             extraClients: normalizeExtraClients(u.extraClients),
             groupId: normalizeGroupId(u.groupId),
+            tgId: String(u.tgId || '').trim(),
             emailVerified: !!u.emailVerified,
             role: u.role,
             enabled: u.enabled !== false,
@@ -305,6 +310,65 @@ class UserStore {
         const normalized = normalizeEmailValue(subscriptionEmail);
         if (!normalized) return null;
         return this.users.find(u => resolveSubscriptionEmail(u) === normalized) || null;
+    }
+
+    getByTgId(tgId: string | number): any {
+        const normalized = String(tgId ?? '').trim();
+        if (!normalized) return null;
+        return this.users.find(u => String(u.tgId || '').trim() === normalized) || null;
+    }
+
+    setTelegramBinding(userId: string, tgId: string | number | null): any {
+        const idx = this.users.findIndex(u => u.id === userId);
+        if (idx === -1) return null;
+        const normalized = tgId === null || tgId === undefined ? '' : String(tgId).trim();
+        if (normalized) {
+            const conflict = this.users.find(u => u.id !== userId && String(u.tgId || '').trim() === normalized);
+            if (conflict) {
+                throw new Error('This Telegram account is already bound to another user');
+            }
+        }
+        this.users[idx].tgId = normalized;
+        this._save();
+        return {
+            id: this.users[idx].id,
+            username: this.users[idx].username,
+            tgId: normalized,
+        };
+    }
+
+    _telegramBindCodes: Map<string, { userId: string; expiresAt: number }> = new Map();
+
+    issueTelegramBindCode(userId: string, ttlMs: number = 10 * 60 * 1000): { code: string; expiresAt: string } {
+        const user = this.getById(userId);
+        if (!user) throw new Error('User not found');
+        const now = Date.now();
+        for (const [k, v] of this._telegramBindCodes.entries()) {
+            if (v.expiresAt <= now || v.userId === userId) {
+                this._telegramBindCodes.delete(k);
+            }
+        }
+        const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let code = '';
+        for (let i = 0; i < 8; i += 1) {
+            code += alphabet[crypto.randomInt(0, alphabet.length)];
+        }
+        const expiresAt = now + Math.max(60_000, Math.min(3600_000, Number(ttlMs) || 600_000));
+        this._telegramBindCodes.set(code, { userId: user.id, expiresAt });
+        return {
+            code,
+            expiresAt: new Date(expiresAt).toISOString(),
+        };
+    }
+
+    consumeTelegramBindCode(rawCode: unknown): { userId: string } | null {
+        const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!code) return null;
+        const entry = this._telegramBindCodes.get(code);
+        if (!entry) return null;
+        this._telegramBindCodes.delete(code);
+        if (entry.expiresAt <= Date.now()) return null;
+        return { userId: entry.userId };
     }
 
     getBySubscriptionAliasPath(subscriptionAliasPath: string): any {
@@ -708,6 +772,85 @@ class UserStore {
         );
     }
 
+    _credentialSecrets(): string[] {
+        const primary = String(config.credentials?.secret || '').trim();
+        const legacy = Array.isArray(config.credentials?.legacySecrets)
+            ? config.credentials.legacySecrets
+            : [];
+        const jwtSecret = String(config.jwt?.secret || '').trim();
+        const derivedCredentials = jwtSecret ? `${jwtSecret}-credentials` : '';
+        const publicDerived = KNOWN_PUBLIC_SECRETS
+            .map((item) => String(item || '').trim())
+            .filter(Boolean)
+            .map((item) => `${item}-credentials`);
+        return Array.from(new Set([
+            primary,
+            ...legacy,
+            jwtSecret,
+            derivedCredentials,
+            ...KNOWN_PUBLIC_SECRETS,
+            ...publicDerived,
+        ].map((item) => String(item || '').trim()).filter(Boolean)));
+    }
+
+    _credentialKeyFromSecret(secret: unknown): Buffer {
+        return crypto.createHash('sha256').update(String(secret || '')).digest();
+    }
+
+    _credentialKey(): Buffer {
+        const [primary] = this._credentialSecrets();
+        return this._credentialKeyFromSecret(primary || config.jwt?.secret || '');
+    }
+
+    _credentialKeys(): Buffer[] {
+        const secrets = this._credentialSecrets();
+        if (secrets.length === 0) {
+            return [this._credentialKeyFromSecret(config.jwt?.secret || '')];
+        }
+        return secrets.map((secret) => this._credentialKeyFromSecret(secret));
+    }
+
+    _isEncryptedTwoFactorSecret(value: unknown): boolean {
+        return typeof value === 'string' && value.startsWith(`${TWO_FACTOR_ENC_PREFIX}:`);
+    }
+
+    _encryptTwoFactorSecret(plainText: string): string {
+        const text = String(plainText || '').trim();
+        if (!text) return '';
+        const iv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv(TWO_FACTOR_ENC_ALGO, this._credentialKey(), iv);
+        const encrypted = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+        const tag = cipher.getAuthTag();
+        return `${TWO_FACTOR_ENC_PREFIX}:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+    }
+
+    _decryptTwoFactorSecret(rawValue: unknown): { value: string; status: 'missing' | 'plaintext' | 'ok' | 'unreadable' } {
+        const text = String(rawValue || '').trim();
+        if (!text) return { value: '', status: 'missing' };
+        if (!this._isEncryptedTwoFactorSecret(text)) {
+            return { value: text, status: 'plaintext' };
+        }
+        const parts = text.split(':');
+        if (parts.length < 5) return { value: '', status: 'unreadable' };
+        const ivHex = parts[2];
+        const tagHex = parts[3];
+        const encryptedHex = parts.slice(4).join(':');
+        for (const key of this._credentialKeys()) {
+            try {
+                const decipher = crypto.createDecipheriv(TWO_FACTOR_ENC_ALGO, key, Buffer.from(ivHex, 'hex'));
+                decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+                const decrypted = Buffer.concat([
+                    decipher.update(Buffer.from(encryptedHex, 'hex')),
+                    decipher.final(),
+                ]);
+                return { value: decrypted.toString('utf8'), status: 'ok' };
+            } catch {
+                // try next key
+            }
+        }
+        return { value: '', status: 'unreadable' };
+    }
+
     /** 启用/更新二步验证 */
     setTwoFactor(
         id: string,
@@ -719,11 +862,20 @@ class UserStore {
         if (!trimmedSecret) return false;
         this.users[idx].twoFactor = {
             enabled: true,
-            secret: trimmedSecret,
+            secretEnc: this._encryptTwoFactorSecret(trimmedSecret),
             backupCodeHashes: Array.isArray(backupCodeHashes) ? backupCodeHashes.slice() : [],
             enabledAt: new Date().toISOString(),
             lastUsedStep: Math.max(0, Math.floor(Number(lastUsedStep) || 0)),
         };
+        this._save();
+        return true;
+    }
+
+    /** 重新生成二步验证备用码 */
+    setTwoFactorBackupCodes(id: string, backupCodeHashes: string[]): boolean {
+        const idx = this.users.findIndex(u => u.id === id);
+        if (idx === -1 || !this.users[idx].twoFactor || this.users[idx].twoFactor.enabled !== true) return false;
+        this.users[idx].twoFactor.backupCodeHashes = Array.isArray(backupCodeHashes) ? backupCodeHashes.slice() : [];
         this._save();
         return true;
     }
@@ -743,26 +895,84 @@ class UserStore {
         return true;
     }
 
-    /** 关闭二步验证 */
+    /** 关闭二步验证（并递增 tokenVersion 吊销既有会话） */
     clearTwoFactor(id: string): boolean {
         const idx = this.users.findIndex(u => u.id === id);
         if (idx === -1) return false;
         if (!this.users[idx].twoFactor) return true;
         this.users[idx].twoFactor = null;
+        this.users[idx].tokenVersion = Math.max(1, Number(this.users[idx].tokenVersion || 1)) + 1;
         this._save();
         return true;
     }
 
-    /** 读取二步验证状态(含 secret 供登录校验) */
+    /** 读取二步验证状态(含解密后的 secret 供登录校验) */
     getTwoFactor(id: string): any {
         const user = this.users.find(u => u.id === id);
         if (!user || !user.twoFactor || user.twoFactor.enabled !== true) return null;
+        const rawSecret = user.twoFactor.secretEnc || user.twoFactor.secret || '';
+        const decrypted = this._decryptTwoFactorSecret(rawSecret);
         return {
             enabled: true,
-            secret: String(user.twoFactor.secret || ''),
+            secret: decrypted.value,
+            secretUnreadable: decrypted.status === 'unreadable',
             backupCodeHashes: Array.isArray(user.twoFactor.backupCodeHashes) ? user.twoFactor.backupCodeHashes.slice() : [],
             enabledAt: user.twoFactor.enabledAt || '',
             lastUsedStep: Math.max(0, Math.floor(Number(user.twoFactor.lastUsedStep) || 0)),
+        };
+    }
+
+    /** 轮换/迁移用户二步验证静态加密密钥 */
+    rotateCredentials(options: { dryRun?: boolean } = {}): {
+        dryRun: boolean;
+        totalUsers: number;
+        scannedFields: number;
+        rotatedFields: number;
+        migratedPlaintext: number;
+        failedFields: number;
+    } {
+        const dryRun = options?.dryRun === true;
+        let scannedFields = 0;
+        let rotatedFields = 0;
+        let migratedPlaintext = 0;
+        let failedFields = 0;
+
+        const nextUsers = this.users.map((user) => {
+            if (!user?.twoFactor || user.twoFactor.enabled !== true) return user;
+            const rawSecret = String(user.twoFactor.secretEnc || user.twoFactor.secret || '').trim();
+            if (!rawSecret) return user;
+            scannedFields += 1;
+
+            const decrypted = this._decryptTwoFactorSecret(rawSecret);
+            if (decrypted.status === 'unreadable' || !decrypted.value) {
+                failedFields += 1;
+                return user;
+            }
+            if (decrypted.status === 'plaintext') {
+                migratedPlaintext += 1;
+            }
+            rotatedFields += 1;
+            const nextTwoFactor = { ...user.twoFactor };
+            delete nextTwoFactor.secret;
+            nextTwoFactor.secretEnc = this._encryptTwoFactorSecret(decrypted.value);
+            return {
+                ...user,
+                twoFactor: nextTwoFactor,
+            };
+        });
+
+        if (!dryRun && rotatedFields > 0) {
+            this.users = nextUsers;
+            this._save();
+        }
+
+        return {
+            dryRun,
+            totalUsers: this.users.length,
+            scannedFields,
+            rotatedFields,
+            migratedPlaintext,
+            failedFields,
         };
     }
 
@@ -809,7 +1019,7 @@ class UserStore {
         return true;
     }
 
-    /** 移除 Passkey */
+    /** 移除 Passkey（并递增 tokenVersion 吊销既有会话） */
     removePasskey(userId: string, passkeyId: string): boolean {
         const idx = this.users.findIndex(u => u.id === userId);
         if (idx === -1) return false;
@@ -817,6 +1027,7 @@ class UserStore {
         const initialLen = this.users[idx].passkeys.length;
         this.users[idx].passkeys = this.users[idx].passkeys.filter((pk: any) => pk.id !== passkeyId && pk.credentialID !== passkeyId);
         if (this.users[idx].passkeys.length !== initialLen) {
+            this.users[idx].tokenVersion = Math.max(1, Number(this.users[idx].tokenVersion || 1)) + 1;
             this._save();
             return true;
         }

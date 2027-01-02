@@ -8,8 +8,10 @@ import api from '../../api/client';
 
 vi.mock('../../api/client', () => ({
     default: {
+        get: vi.fn().mockResolvedValue({ data: { obj: { bound: false, tgId: '', botEnabled: false } } }),
         post: vi.fn(),
         put: vi.fn(),
+        delete: vi.fn(),
     },
 }));
 
@@ -25,6 +27,18 @@ vi.mock('../../contexts/AuthContext', () => ({
             emailVerified: true,
         },
         patchUser: patchUserMock,
+        updateToken: vi.fn(),
+    }),
+    useOptionalAuth: () => ({
+        user: {
+            role: 'user',
+            username: 'alice',
+            email: 'alice@example.com',
+            subscriptionEmail: 'alice-sub@example.com',
+            emailVerified: true,
+        },
+        patchUser: patchUserMock,
+        updateToken: vi.fn(),
     }),
 }));
 
@@ -70,7 +84,8 @@ describe('AccountCenter', () => {
         expect(screen.queryByLabelText('订阅邮箱')).not.toBeInTheDocument();
         expect(screen.getByText('账户信息')).toBeInTheDocument();
         expect(screen.getByText('登录密码')).toBeInTheDocument();
-        expect(screen.getByText('修改用户名或登录邮箱前，必须先通过当前旧邮箱验证码确认。')).toBeInTheDocument();
+        // Verification code panel stays collapsed until the user edits username or email
+        expect(screen.queryByLabelText('邮箱验证码')).not.toBeInTheDocument();
         expect(screen.getByText('密码至少 8 位，且至少包含大写字母、小写字母、数字、特殊字符中的 3 类')).toBeInTheDocument();
 
         const usernameInput = screen.getByLabelText('用户名');
@@ -80,6 +95,7 @@ describe('AccountCenter', () => {
 
         fireEvent.change(usernameInput, { target: { value: 'alice-next' } });
         fireEvent.change(emailInput, { target: { value: 'alice.next@example.com' } });
+        expect(screen.getByText('修改用户名或登录邮箱前，必须先通过当前旧邮箱验证码确认。')).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: '发送验证码' }));
         fireEvent.change(screen.getByLabelText('邮箱验证码'), { target: { value: '123456' } });
         await user.click(screen.getByRole('button', { name: '保存账户' }));

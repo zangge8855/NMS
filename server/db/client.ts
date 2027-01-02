@@ -8,6 +8,62 @@ let initError: any = null;
 let lastError: string | null = null;
 let initialized: boolean = false;
 let ready: boolean = false;
+let reconnectTimer: NodeJS.Timeout | null = null;
+let reconnectAttempt = 0;
+const recoveryListeners = new Set<() => void>();
+
+export function onDbRecovered(listener: () => void): () => void {
+    recoveryListeners.add(listener);
+    return () => {
+        recoveryListeners.delete(listener);
+    };
+}
+
+function clearReconnectTimer(): void {
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+    reconnectAttempt = 0;
+}
+
+function notifyDbRecovered(): void {
+    for (const listener of Array.from(recoveryListeners)) {
+        try {
+            listener();
+        } catch {
+            // ignore listener errors
+        }
+    }
+}
+
+function scheduleReconnectProbe(): void {
+    if (reconnectTimer || !pool || !isDbEnabled()) return;
+    const delayMs = Math.min(30_000, 5_000 * Math.pow(2, Math.min(reconnectAttempt, 3)));
+    reconnectAttempt += 1;
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!pool || !isDbEnabled() || ready) return;
+        void pool.query('SELECT 1')
+            .then(() => {
+                ready = true;
+                lastError = null;
+                initError = null;
+                clearReconnectTimer();
+                console.log('[DB] PostgreSQL connection recovered');
+                notifyDbRecovered();
+            })
+            .catch((err: any) => {
+                ready = false;
+                lastError = String(err?.message || err || 'PostgreSQL reconnect probe failed');
+                initError = err;
+                scheduleReconnectProbe();
+            });
+    }, delayMs);
+    if (typeof reconnectTimer?.unref === 'function') {
+        reconnectTimer.unref();
+    }
+}
 
 type SslOption = false | { rejectUnauthorized: boolean; ca?: string; checkServerIdentity?: () => undefined };
 
@@ -130,11 +186,13 @@ export async function initDb(): Promise<DbInitResult> {
             lastError = String(err?.message || err || 'Unknown DB pool error');
             initError = err;
             console.error('[DB Pool Error]', lastError);
+            scheduleReconnectProbe();
         });
 
         await pool.query('SELECT 1');
         ready = true;
         lastError = null;
+        clearReconnectTimer();
         return {
             enabled: true,
             ready: true,
@@ -162,6 +220,7 @@ export async function dbQuery<R extends QueryResultRow = any>(text: string, para
 }
 
 export async function closeDb(): Promise<void> {
+    clearReconnectTimer();
     if (pool) {
         await pool.end();
     }

@@ -90,29 +90,40 @@ const ADMIN_ONLY_PATHS = [
     /^\/panel\/api\/mcp(?:\/|$)/,
     // Raw panel database: contains the panel admin credentials and tokens, and an
     // import replaces them.
-    /^\/panel\/api\/server\/(?:database\/(?:export|import)|getDb|importDB)$/,
+    /^\/panel\/api\/server\/(?:database\/(?:export|import)|getDb|importDB)(?:\/|$)/,
+    // 3x-ui panel backup exfiltration to Telegram bot.
+    /^\/panel\/api\/(?:backuptotgbot|server\/telegram\/backup)(?:\/|$)/,
     // 3x-ui v3 multi-node registry: stores API tokens for other panels, can push
     // panel updates to them and manages the mTLS CA.
     /^\/panel\/api\/nodes(?:\/|$)/,
-    // s-ui panel administration.
-    /^\/sui\/(?:tokens|addToken|deleteToken|users|sessions|closeSessions|settings|load|getdb|importdb)(?:\/|$)/,
+    // s-ui panel administration and self-update.
+    /^\/sui\/(?:tokens|addToken|deleteToken|users|sessions|closeSessions|settings|load|getdb|importdb|update)(?:\/|$)/,
 ];
+
+function normalizeCanonicalProxyPath(canonicalPath: string): string {
+    const raw = String(canonicalPath || '').trim();
+    if (!raw || raw === '/') return '/';
+    const stripped = raw.replace(/\/+$/, '');
+    return stripped || '/';
+}
 
 function matchesAny(patterns: RegExp[], value: string): boolean {
     return patterns.some((pattern) => pattern.test(value));
 }
 
 export function isReadOnlyProxyPost(method: string, canonicalPath: string): boolean {
-    return String(method || '').toUpperCase() === 'POST' && matchesAny(READ_ONLY_POST_PATHS, canonicalPath);
+    const normalizedPath = normalizeCanonicalProxyPath(canonicalPath);
+    return String(method || '').toUpperCase() === 'POST' && matchesAny(READ_ONLY_POST_PATHS, normalizedPath);
 }
 
 export function isMutatingProxyRequest(method: string, canonicalPath: string): boolean {
     const normalizedMethod = String(method || '').toUpperCase();
+    const normalizedPath = normalizeCanonicalProxyPath(canonicalPath);
     if (normalizedMethod === 'PUT' || normalizedMethod === 'PATCH' || normalizedMethod === 'DELETE') {
         return true;
     }
     if (normalizedMethod === 'POST') {
-        return !isReadOnlyProxyPost(normalizedMethod, canonicalPath);
+        return !isReadOnlyProxyPost(normalizedMethod, normalizedPath);
     }
     return false;
 }
@@ -140,14 +151,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** `/sui/save` writes an s-ui object; operators may only write explicitly allowlisted non-admin objects. */
 function isDisallowedSuiSaveForOperator(canonicalPath: string, body: unknown): boolean {
-    if (canonicalPath !== '/sui/save') return false;
+    const normalizedPath = normalizeCanonicalProxyPath(canonicalPath);
+    if (normalizedPath !== '/sui/save') return false;
     if (!isPlainObject(body)) return true;
     const object = String(body.object || '').trim().toLowerCase();
     return !SUI_OPERATOR_ALLOWED_SAVE_OBJECTS.has(object);
 }
 
 export function isAdminOnlyProxyRequest(canonicalPath: string, body?: unknown): boolean {
-    return matchesAny(ADMIN_ONLY_PATHS, canonicalPath) || isDisallowedSuiSaveForOperator(canonicalPath, body);
+    const normalizedPath = normalizeCanonicalProxyPath(canonicalPath);
+    return matchesAny(ADMIN_ONLY_PATHS, normalizedPath) || isDisallowedSuiSaveForOperator(normalizedPath, body);
 }
 
 export function evaluateProxyAccess(
@@ -158,23 +171,24 @@ export function evaluateProxyAccess(
 ): ProxyAccessDecision {
     const normalizedRole = String(role || '').trim().toLowerCase();
     const normalizedMethod = String(method || '').toUpperCase();
+    const normalizedPath = normalizeCanonicalProxyPath(canonicalPath);
 
     if (normalizedRole === 'admin') {
         return { allowed: true };
     }
 
     if (normalizedRole === 'operator') {
-        if (isAdminOnlyProxyRequest(canonicalPath, body)) {
+        if (isAdminOnlyProxyRequest(normalizedPath, body)) {
             return { allowed: false, reason: 'admin_only_endpoint' };
         }
         return { allowed: true };
     }
 
     if (normalizedRole === 'auditor') {
-        if (normalizedMethod === 'GET' && matchesAny(AUDITOR_GET_PATHS, canonicalPath)) {
+        if (normalizedMethod === 'GET' && matchesAny(AUDITOR_GET_PATHS, normalizedPath)) {
             return { allowed: true };
         }
-        if (isReadOnlyProxyPost(normalizedMethod, canonicalPath)) {
+        if (isReadOnlyProxyPost(normalizedMethod, normalizedPath)) {
             return { allowed: true };
         }
         return { allowed: false, reason: 'auditor_read_only' };

@@ -438,6 +438,53 @@ function saveBackupArchiveLocally(options: { keys?: string[] } = {}, deps: any =
     };
 }
 
+function inspectBackupEnvelopeMetadata(buffer: Buffer, deps: any = {}) {
+    let envelope: any = null;
+    try {
+        envelope = JSON.parse(buffer.toString('utf8'));
+    } catch {
+        envelope = null;
+    }
+
+    if (envelope && typeof envelope === 'object' && !Array.isArray(envelope) && envelope.format === ENCRYPTED_BACKUP_FORMAT) {
+        const version = Number(envelope.version || 0);
+        if (version !== ENCRYPTED_BACKUP_VERSION && version !== SCRYPT_BACKUP_VERSION) {
+            return null;
+        }
+        if (!envelope.iv || !envelope.tag || !envelope.ciphertext) {
+            return null;
+        }
+        if (version === SCRYPT_BACKUP_VERSION && !/^[a-f0-9]{16,128}$/i.test(String(envelope.salt || '').trim())) {
+            return null;
+        }
+        return {
+            createdAt: String(envelope.createdAt || ''),
+            storeKeys: Array.isArray(envelope.storeKeys)
+                ? envelope.storeKeys.map((key: any) => String(key || '').trim()).filter(Boolean)
+                : [],
+            encrypted: true,
+            cipher: String(envelope.cipher || BACKUP_CIPHER),
+            keyHint: String(envelope.keyHint || 'CREDENTIALS_SECRET'),
+        };
+    }
+
+    if (deps.allowLegacyUnencrypted === true) {
+        try {
+            const inspected = inspectBackupArchive(buffer, deps);
+            return {
+                createdAt: inspected.createdAt || '',
+                storeKeys: inspected.storeKeys,
+                encrypted: inspected.encrypted === true,
+                cipher: inspected.cipher || '',
+                keyHint: inspected.keyHint || '',
+            };
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
 function listLocalBackups(deps: any = {}) {
     const dir = backupDirPath(deps);
     if (!fs.existsSync(dir)) return [];
@@ -449,10 +496,11 @@ function listLocalBackups(deps: any = {}) {
             if (!stat.isFile()) return null;
             let inspection: any = null;
             try {
-                inspection = inspectBackupArchive(fs.readFileSync(filePath), deps);
+                inspection = inspectBackupEnvelopeMetadata(fs.readFileSync(filePath), deps);
             } catch {
                 return null;
             }
+            if (!inspection) return null;
             return {
                 filename,
                 bytes: stat.size,
@@ -486,6 +534,25 @@ function deleteLocalBackupArchive(filename: string, deps: any = {}) {
     return {
         filename: entry.filename,
     };
+}
+
+function pruneLocalBackups(retentionCount: number, deps: any = {}): { kept: number; deleted: string[] } {
+    const maxKeep = Math.max(1, Math.min(365, Math.floor(Number(retentionCount) || 14)));
+    const existing = listLocalBackups(deps);
+    if (existing.length <= maxKeep) {
+        return { kept: existing.length, deleted: [] };
+    }
+    const toDelete = existing.slice(maxKeep);
+    const deleted: string[] = [];
+    for (const item of toDelete) {
+        try {
+            deleteLocalBackupArchive(item.filename, deps);
+            deleted.push(item.filename);
+        } catch {
+            // continue pruning remaining entries
+        }
+    }
+    return { kept: existing.length - deleted.length, deleted };
 }
 
 async function restoreLocalBackupArchive(filename: string, options: { keys?: string[]; allowLegacyUnencrypted?: boolean } = {}, deps: any = {}) {
@@ -553,6 +620,7 @@ function resetBackupStatusForTests(deps: any = {}) {
 export {
     createBackupArchive,
     deleteLocalBackupArchive,
+    pruneLocalBackups,
     inspectBackupArchive,
     listLocalBackups,
     parseBackupArchive,

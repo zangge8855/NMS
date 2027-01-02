@@ -141,6 +141,16 @@ class BatchRiskTokenStore {
             expiresAtTs,
         };
         this.tokens.set(token, record);
+        const MAX_RISK_TOKENS = 5000;
+        if (this.tokens.size > MAX_RISK_TOKENS) {
+            const overflow = this.tokens.size - MAX_RISK_TOKENS;
+            let removed = 0;
+            for (const oldKey of this.tokens.keys()) {
+                this.tokens.delete(oldKey);
+                removed += 1;
+                if (removed >= overflow) break;
+            }
+        }
         return {
             token,
             ttlSeconds: ttl,

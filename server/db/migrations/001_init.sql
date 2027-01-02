@@ -15,9 +15,10 @@ CREATE TABLE IF NOT EXISTS nms_dev.runtime_modes (
     id SMALLINT PRIMARY KEY,
     read_mode TEXT NOT NULL,
     write_mode TEXT NOT NULL,
+    initialized BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-INSERT INTO nms_dev.runtime_modes (id, read_mode, write_mode)
-VALUES (1, 'file', 'file')
+INSERT INTO nms_dev.runtime_modes (id, read_mode, write_mode, initialized)
+VALUES (1, 'file', 'file', FALSE)
 ON CONFLICT (id) DO NOTHING;

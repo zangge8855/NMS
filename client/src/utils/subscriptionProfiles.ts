@@ -111,6 +111,36 @@ function buildSingboxImportUrl(sourceUrl: string, name: string = 'NMS'): string 
     return `sing-box://import-remote-profile?url=${encodeURIComponent(url)}#${encodeURIComponent(String(name || 'NMS'))}`;
 }
 
+function buildHappImportUrl(sourceUrl: string): string {
+    const url = normalizeUrl(sourceUrl);
+    if (!url) return '';
+    return `happ://add/${url}`;
+}
+
+function buildHiddifyImportUrl(sourceUrl: string, name: string = 'NMS'): string {
+    const url = normalizeUrl(sourceUrl);
+    if (!url) return '';
+    return `hiddify://import/${url}#${encodeURIComponent(String(name || 'NMS'))}`;
+}
+
+function buildV2rayngImportUrl(sourceUrl: string): string {
+    const url = normalizeUrl(sourceUrl);
+    if (!url) return '';
+    return `v2rayng://install-config?url=${encodeURIComponent(url)}`;
+}
+
+function buildKaringImportUrl(sourceUrl: string, name: string = 'NMS'): string {
+    const url = normalizeUrl(sourceUrl);
+    if (!url) return '';
+    return `karing://install-config?url=${encodeURIComponent(url)}&name=${encodeURIComponent(String(name || 'NMS'))}`;
+}
+
+function buildLoonImportUrl(sourceUrl: string): string {
+    const url = normalizeUrl(sourceUrl);
+    if (!url) return '';
+    return `loon://import?nodelist=${encodeURIComponent(url)}`;
+}
+
 function getSubscriptionProfileCopy(locale: string = 'zh-CN') {
     if (locale === 'en-US') {
         return {
@@ -123,6 +153,7 @@ function getSubscriptionProfileCopy(locale: string = 'zh-CN') {
             profileClashHint: 'For Clash / Mihomo / Stash',
             profileSingboxHint: 'For sing-box',
             profileSurgeHint: 'For Surge',
+            profileHappHint: 'For Happ (iOS / Android / Desktop)',
             profileRawHint: 'Raw node list',
             supportedClientsLabel: 'Compatible Clients',
         };
@@ -137,6 +168,7 @@ function getSubscriptionProfileCopy(locale: string = 'zh-CN') {
         profileClashHint: '给 Clash / Mihomo / Stash',
         profileSingboxHint: '给 sing-box',
         profileSurgeHint: '给 Surge',
+        profileHappHint: '给 Happ (iOS / Android / 桌面端)',
         profileRawHint: '原始节点列表',
         supportedClientsLabel: '适用软件',
     };
@@ -176,6 +208,7 @@ const TOOL_SITES: ToolSiteItem[] = [
     { key: 'egern', label: 'Egern', url: 'https://egernapp.com/', category: 'ios', core: 'Egern' },
     { key: 'singbox', label: 'sing-box', url: 'https://sing-box.sagernet.org/clients/', category: 'multi', core: 'Sing-box' },
     { key: 'hiddify', label: 'Hiddify', url: 'https://github.com/hiddify/hiddify-app', category: 'multi', core: 'Sing-box' },
+    { key: 'happ', label: 'Happ', url: 'https://www.happ.su/', category: 'multi', core: 'Xray' },
     { key: 'gui-singbox', label: 'GUI Sing-box', url: 'https://github.com/chika0801/GUISingBox', category: 'desktop', core: 'Sing-box' },
     { key: 'karing', label: 'Karing', url: 'https://karing.app/', category: 'multi', core: 'Sing-box' },
     { key: 'openclash', label: 'OpenClash', url: 'https://github.com/vernesong/OpenClash', category: 'router', core: 'Mihomo' },
@@ -221,6 +254,7 @@ export interface SubscriptionProfileBundle {
     mihomoUrl: string;
     singboxUrl: string;
     surgeUrl: string;
+    happUrl: string;
     singboxImportUrl: string;
     externalConverterConfigured: boolean;
     externalConverterBaseUrl: string;
@@ -245,6 +279,7 @@ export function buildSubscriptionProfileBundle(payload: Record<string, any> = {}
     const mihomoUrl = clashUrl;
     const singboxUrl = normalizeUrl(payload.subscriptionUrlSingbox);
     const surgeUrl = normalizeUrl(payload.subscriptionUrlSurge);
+    const happUrl = normalizeUrl(payload.subscriptionUrlHapp) || (mergedUrl ? appendQuery(mergedUrl, { format: 'happ' }) : '');
     const wrappedProfileUrls = [clashUrl, singboxUrl, surgeUrl].filter(isExternalConverterUrl);
     const externalConverterBaseUrl = extractConverterBaseUrl(wrappedProfileUrls[0] || '');
     const externalConverterHost = extractUrlHost(externalConverterBaseUrl);
@@ -299,6 +334,46 @@ export function buildSubscriptionProfileBundle(payload: Record<string, any> = {}
             hint: copy.singboxHint,
             siteUrl: TOOL_SITES.find((item) => item.key === 'singbox')?.url || '',
         },
+        {
+            key: 'happ',
+            label: 'Happ',
+            platform: 'iOS / Android / Desktop',
+            href: buildHappImportUrl(happUrl || v2raynUrl),
+            hint: copy.profileHappHint,
+            siteUrl: TOOL_SITES.find((item) => item.key === 'happ')?.url || '',
+        },
+        {
+            key: 'hiddify',
+            label: 'Hiddify',
+            platform: 'Desktop / Mobile',
+            href: buildHiddifyImportUrl(singboxUrl || v2raynUrl),
+            hint: copy.singboxHint,
+            siteUrl: TOOL_SITES.find((item) => item.key === 'hiddify')?.url || '',
+        },
+        {
+            key: 'v2rayng',
+            label: 'v2rayNG',
+            platform: 'Android',
+            href: buildV2rayngImportUrl(v2raynUrl || importSourceUrl),
+            hint: copy.shadowrocketHint,
+            siteUrl: TOOL_SITES.find((item) => item.key === 'v2rayng')?.url || '',
+        },
+        {
+            key: 'karing',
+            label: 'Karing',
+            platform: 'iOS / Android / Desktop',
+            href: buildKaringImportUrl(singboxUrl || v2raynUrl),
+            hint: copy.singboxHint,
+            siteUrl: TOOL_SITES.find((item) => item.key === 'karing')?.url || '',
+        },
+        {
+            key: 'loon',
+            label: 'Loon',
+            platform: 'iPhone / iPad',
+            href: buildLoonImportUrl(surgeUrl || v2raynUrl),
+            hint: copy.surgeHint,
+            siteUrl: TOOL_SITES.find((item) => item.key === 'loon')?.url || '',
+        },
     ].filter((item) => item.href || (Array.isArray(item.actions) && item.actions.length > 0));
 
     const profiles: SubscriptionProfileItem[] = [
@@ -308,7 +383,7 @@ export function buildSubscriptionProfileBundle(payload: Record<string, any> = {}
             url: v2raynUrl,
             hint: copy.profileStandardHint,
             supportedClientsLabel: copy.supportedClientsLabel,
-            supportedClients: ['v2rayN', 'Exclave', 'Shadowrocket'],
+            supportedClients: ['v2rayN', 'v2rayNG', 'Exclave', 'Shadowrocket'],
         },
         {
             key: 'clash',
@@ -324,7 +399,7 @@ export function buildSubscriptionProfileBundle(payload: Record<string, any> = {}
             url: singboxUrl,
             hint: copy.profileSingboxHint,
             supportedClientsLabel: copy.supportedClientsLabel,
-            supportedClients: ['sing-box'],
+            supportedClients: ['sing-box', 'Hiddify', 'Karing'],
         },
         {
             key: 'surge',
@@ -332,7 +407,15 @@ export function buildSubscriptionProfileBundle(payload: Record<string, any> = {}
             url: surgeUrl,
             hint: copy.profileSurgeHint,
             supportedClientsLabel: copy.supportedClientsLabel,
-            supportedClients: ['Surge'],
+            supportedClients: ['Surge', 'Loon'],
+        },
+        {
+            key: 'happ',
+            label: 'Happ',
+            url: happUrl,
+            hint: copy.profileHappHint,
+            supportedClientsLabel: copy.supportedClientsLabel,
+            supportedClients: ['Happ'],
         },
         {
             key: 'raw',
@@ -355,6 +438,7 @@ export function buildSubscriptionProfileBundle(payload: Record<string, any> = {}
         mihomoUrl,
         singboxUrl,
         surgeUrl,
+        happUrl,
         singboxImportUrl,
         externalConverterConfigured,
         externalConverterBaseUrl,

@@ -1,3 +1,16 @@
+@property --tab-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --tab-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@layer pages {
 /* ==========================================================================
    NMS identity layer
    Loaded last. theme.css owns the colour tokens; this file owns how the
@@ -25,17 +38,9 @@
   --header-height: 60px;
 }
 
-@property --tab-fade-start {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
 
-@property --tab-fade-end {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
+
+
 
 /* --------------------------------------------------------------------------
    Canvas: no ambient gradients behind the workspace
@@ -3082,4 +3087,5 @@ body {
   grid-column: 1 / -1;
   border-left: 0 !important;
   border-top: 1px solid var(--border-color);
+}
 }

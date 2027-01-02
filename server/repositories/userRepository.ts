@@ -34,6 +34,22 @@ const userRepository = {
         return userStore.getBySubscriptionAliasPath(path);
     },
 
+    getByTgId(tgId: string | number): User | undefined {
+        return userStore.getByTgId(tgId);
+    },
+
+    setTelegramBinding(userId: string, tgId: string | number | null): any {
+        return userStore.setTelegramBinding(userId, tgId);
+    },
+
+    issueTelegramBindCode(userId: string, ttlMs?: number): { code: string; expiresAt: string } {
+        return userStore.issueTelegramBindCode(userId, ttlMs);
+    },
+
+    consumeTelegramBindCode(code: unknown): { userId: string } | null {
+        return userStore.consumeTelegramBindCode(code);
+    },
+
     authenticate(identifier: string, password: string): any {
         return userStore.authenticate(identifier, password);
     },
@@ -92,6 +108,10 @@ const userRepository = {
 
     setTwoFactor(id: string, payload: any): boolean {
         return userStore.setTwoFactor(id, payload);
+    },
+
+    setTwoFactorBackupCodes(id: string, backupCodeHashes: string[]): boolean {
+        return userStore.setTwoFactorBackupCodes(id, backupCodeHashes);
     },
 
     clearTwoFactor(id: string): boolean {

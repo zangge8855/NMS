@@ -15,9 +15,17 @@ export interface CertificateRecord {
     sans?: string[];
     provider: 'letsencrypt' | 'letsencrypt-staging' | 'zerossl' | 'selfsigned' | 'custom' | string;
     acmeDirectoryUrl?: string;
-    challengeType: 'dns-cloudflare' | 'http' | 'manual' | string;
+    keyType?: 'rsa2048' | 'ecdsa-p256' | string;
+    eabKid?: string;
+    eabHmacKey?: string;
+    eabHmacKeyEnc?: string;
+    challengeType: 'dns-cloudflare' | 'dns-aliyun' | 'dns-tencent' | 'http' | 'manual' | string;
     cfApiToken?: string;
     cfApiTokenEnc?: string;
+    dnsAccessKeyId?: string;
+    dnsAccessKeyIdEnc?: string;
+    dnsAccessKeySecret?: string;
+    dnsAccessKeySecretEnc?: string;
     email?: string;
     status: 'valid' | 'expiring_soon' | 'expired' | 'pending' | 'error';
     issuedAt?: string | null;
@@ -160,40 +168,47 @@ class CertificateStore {
 
     private _normalizeStoredRecord(record: any): CertificateRecord {
         const next: any = { ...record };
-        const rawToken = record?.cfApiToken !== undefined ? String(record.cfApiToken || '').trim() : '';
-        const rawTokenEnc = String(record?.cfApiTokenEnc || '').trim();
-        if (rawToken) {
-            next.cfApiTokenEnc = this._encryptSecret(rawToken);
-        } else if (rawTokenEnc) {
-            next.cfApiTokenEnc = this._isEncryptedSecret(rawTokenEnc) ? rawTokenEnc : this._encryptSecret(rawTokenEnc);
-        } else {
-            next.cfApiTokenEnc = '';
-        }
-        delete next.cfApiToken;
+        const encryptField = (plainKey: string, encKey: string) => {
+            const rawPlain = record?.[plainKey] !== undefined ? String(record[plainKey] || '').trim() : '';
+            const rawEnc = String(record?.[encKey] || '').trim();
+            if (rawPlain) {
+                next[encKey] = this._encryptSecret(rawPlain);
+            } else if (rawEnc) {
+                next[encKey] = this._isEncryptedSecret(rawEnc) ? rawEnc : this._encryptSecret(rawEnc);
+            } else {
+                next[encKey] = '';
+            }
+            delete next[plainKey];
+        };
 
-        const rawKey = record?.privateKey !== undefined ? String(record.privateKey || '').trim() : '';
-        const rawKeyEnc = String(record?.privateKeyEnc || '').trim();
-        if (rawKey) {
-            next.privateKeyEnc = this._encryptSecret(rawKey);
-        } else if (rawKeyEnc) {
-            next.privateKeyEnc = this._isEncryptedSecret(rawKeyEnc) ? rawKeyEnc : this._encryptSecret(rawKeyEnc);
-        } else {
-            next.privateKeyEnc = '';
-        }
-        delete next.privateKey;
+        next.keyType = record?.keyType === 'ecdsa-p256' ? 'ecdsa-p256' : 'rsa2048';
+        next.eabKid = String(record?.eabKid || '').trim();
+        encryptField('cfApiToken', 'cfApiTokenEnc');
+        encryptField('privateKey', 'privateKeyEnc');
+        encryptField('eabHmacKey', 'eabHmacKeyEnc');
+        encryptField('dnsAccessKeyId', 'dnsAccessKeyIdEnc');
+        encryptField('dnsAccessKeySecret', 'dnsAccessKeySecretEnc');
         return next;
     }
 
     private _hydrateRecord(record: CertificateRecord): CertificateRecord {
         const hydrated: any = {
             ...record,
+            keyType: record.keyType === 'ecdsa-p256' ? 'ecdsa-p256' : 'rsa2048',
+            eabKid: String(record.eabKid || '').trim(),
             sans: Array.isArray(record.sans) ? [...record.sans] : [],
             assignedServerIds: Array.isArray(record.assignedServerIds) ? [...record.assignedServerIds] : [],
             cfApiToken: this._decryptSecret(record.cfApiTokenEnc ?? record.cfApiToken ?? '').value,
             privateKey: this._decryptSecret(record.privateKeyEnc ?? record.privateKey ?? '').value,
+            eabHmacKey: this._decryptSecret(record.eabHmacKeyEnc ?? record.eabHmacKey ?? '').value,
+            dnsAccessKeyId: this._decryptSecret(record.dnsAccessKeyIdEnc ?? record.dnsAccessKeyId ?? '').value,
+            dnsAccessKeySecret: this._decryptSecret(record.dnsAccessKeySecretEnc ?? record.dnsAccessKeySecret ?? '').value,
         };
         delete hydrated.cfApiTokenEnc;
         delete hydrated.privateKeyEnc;
+        delete hydrated.eabHmacKeyEnc;
+        delete hydrated.dnsAccessKeyIdEnc;
+        delete hydrated.dnsAccessKeySecretEnc;
         return hydrated;
     }
 
@@ -248,8 +263,13 @@ class CertificateStore {
             sans: Array.isArray(payload.sans) ? payload.sans : [],
             provider: payload.provider || 'letsencrypt',
             acmeDirectoryUrl: payload.acmeDirectoryUrl ? String(payload.acmeDirectoryUrl).trim() : '',
+            keyType: payload.keyType === 'ecdsa-p256' ? 'ecdsa-p256' : 'rsa2048',
+            eabKid: payload.eabKid ? String(payload.eabKid).trim() : '',
+            eabHmacKey: payload.eabHmacKey || '',
             challengeType: payload.challengeType || 'dns-cloudflare',
             cfApiToken: payload.cfApiToken || '',
+            dnsAccessKeyId: payload.dnsAccessKeyId || '',
+            dnsAccessKeySecret: payload.dnsAccessKeySecret || '',
             email: payload.email || '',
             status: payload.status || 'pending',
             issuedAt: payload.issuedAt || null,
@@ -287,6 +307,18 @@ class CertificateStore {
             nextCandidate.privateKey = String(updates.privateKey || '').trim();
             delete nextCandidate.privateKeyEnc;
         }
+        if (updates.eabHmacKey !== undefined) {
+            nextCandidate.eabHmacKey = String(updates.eabHmacKey || '').trim();
+            delete nextCandidate.eabHmacKeyEnc;
+        }
+        if (updates.dnsAccessKeyId !== undefined) {
+            nextCandidate.dnsAccessKeyId = String(updates.dnsAccessKeyId || '').trim();
+            delete nextCandidate.dnsAccessKeyIdEnc;
+        }
+        if (updates.dnsAccessKeySecret !== undefined) {
+            nextCandidate.dnsAccessKeySecret = String(updates.dnsAccessKeySecret || '').trim();
+            delete nextCandidate.dnsAccessKeySecretEnc;
+        }
         const updated = this._normalizeStoredRecord(nextCandidate);
 
         this.items[idx] = updated;
@@ -321,7 +353,10 @@ class CertificateStore {
         const nextItems = this.items.map((record) => {
             const updated: any = { ...record };
 
-            const rotateSecretField = (plainKey: 'privateKey' | 'cfApiToken', encKey: 'privateKeyEnc' | 'cfApiTokenEnc') => {
+            const rotateSecretField = (
+                plainKey: 'privateKey' | 'cfApiToken' | 'eabHmacKey' | 'dnsAccessKeyId' | 'dnsAccessKeySecret',
+                encKey: 'privateKeyEnc' | 'cfApiTokenEnc' | 'eabHmacKeyEnc' | 'dnsAccessKeyIdEnc' | 'dnsAccessKeySecretEnc'
+            ) => {
                 const legacyPlain = String(updated[plainKey] || '').trim();
                 const storedEnc = String(updated[encKey] || '').trim();
                 const rawValue = storedEnc || legacyPlain;
@@ -355,6 +390,9 @@ class CertificateStore {
 
             rotateSecretField('privateKey', 'privateKeyEnc');
             rotateSecretField('cfApiToken', 'cfApiTokenEnc');
+            rotateSecretField('eabHmacKey', 'eabHmacKeyEnc');
+            rotateSecretField('dnsAccessKeyId', 'dnsAccessKeyIdEnc');
+            rotateSecretField('dnsAccessKeySecret', 'dnsAccessKeySecretEnc');
             return updated;
         });
 

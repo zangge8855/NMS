@@ -169,6 +169,7 @@ describe('SystemSettingsStore ordering', { concurrency: false }, () => {
             converterClashConfigUrl: 'https://worker.example.com/subconverter?selectedRules=balanced',
             converterSingboxConfigUrl: 'https://worker.example.com/subconverter?selectedRules=comprehensive',
             converterSurgeConfigUrl: 'https://worker.example.com/subconverter?selectedRules=minimal',
+            ruleSetMirrorPrefix: '',
         });
         assert.deepEqual(systemSettingsStore.getSubscription(), {
             publicBaseUrl: 'https://nms.example.com',
@@ -176,6 +177,7 @@ describe('SystemSettingsStore ordering', { concurrency: false }, () => {
             converterClashConfigUrl: 'https://worker.example.com/subconverter?selectedRules=balanced',
             converterSingboxConfigUrl: 'https://worker.example.com/subconverter?selectedRules=comprehensive',
             converterSurgeConfigUrl: 'https://worker.example.com/subconverter?selectedRules=minimal',
+            ruleSetMirrorPrefix: '',
         });
     });
 

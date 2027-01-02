@@ -1,5 +1,6 @@
 import notificationService, { SEVERITY } from './notifications.js';
 import serverStore from '../store/serverStore.js';
+import { invalidatePublicSubCache } from '../routes/subscriptions.js';
 import { isEnglishLocale, resolveNotificationLocale, type AppLocale } from './requestLocale.js';
 import {
     collectClusterStatusSnapshot,
@@ -528,6 +529,11 @@ class ServerHealthMonitor {
 
             if (effectiveResult.health !== previous.health) {
                 updater(server.id, { health: effectiveResult.health });
+                try {
+                    invalidatePublicSubCache();
+                } catch {
+                    // Best-effort cache invalidation
+                }
                 if (effectiveResult.health === HEALTHY && previous.health && previous.health !== HEALTHY && previous.health !== 'unknown') {
                     for (const listener of this.recoveryListeners) {
                         try {
@@ -552,6 +558,12 @@ class ServerHealthMonitor {
             summary,
             items: effectiveResults,
         };
+    }
+
+    removeServerState(serverId: string): void {
+        const normalized = String(serverId || '').trim();
+        if (!normalized) return;
+        this.serverStates.delete(normalized);
     }
 
     getStatus(): any {

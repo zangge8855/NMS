@@ -1458,11 +1458,13 @@ async function deleteManagedUser(id: string, deps: any = {}): Promise<any> {
 
     let revokedTokenCount = 0;
     const removedPolicyEmails: string[] = [];
+    const lifecycleStore = deps.lifecycleStateStore || lifecycleStateStore;
     for (const email of cleanupEmails) {
         try {
             revokedTokenCount += tokenRepo.revokeAllByEmail(email, 'user-deleted');
             const removed = policyRepo.remove(email);
             if (removed) removedPolicyEmails.push(email);
+            lifecycleStore?.removeUserState?.(email);
         } catch (error: any) {
             cleanupError = error.message || 'cleanup-failed';
         }
@@ -1877,6 +1879,102 @@ async function deleteUserGroup(id: string, actor: string = 'admin', deps: any = 
     };
 }
 
+async function bulkUpdateUsers(payload: any = {}, actor: string = 'admin', deps: any = {}): Promise<any> {
+    const locale = normalizeAppLocale(deps?.locale, 'zh-CN');
+    const userRepo = deps.userRepository || userRepository;
+    const policyRepo = deps.userPolicyRepository || userPolicyRepository;
+    const groupRepo = deps.userGroupRepository || userGroupRepository;
+
+    const userIds = Array.from(
+        new Set(
+            (Array.isArray(payload?.userIds) ? payload.userIds : [])
+                .map((id: any) => String(id || '').trim())
+                .filter(Boolean)
+        )
+    );
+    if (userIds.length === 0) {
+        throw createHttpError(400, pickLocalizedText(locale, '请选择至少一个用户', 'Select at least one user'));
+    }
+
+    const hasGroupUpdate = payload?.groupId !== undefined;
+    const nextGroupId = hasGroupUpdate ? String(payload.groupId || '').trim() : '';
+    if (hasGroupUpdate && nextGroupId) {
+        const grp = groupRepo.getById(nextGroupId);
+        if (!grp) {
+            throw createHttpError(404, pickLocalizedText(locale, '目标用户分组不存在', 'Target user group not found'));
+        }
+    }
+
+    const hasExpiryTime = payload?.expiryTime !== undefined && payload?.expiryTime !== null && payload?.expiryTime !== '';
+    const hasExpiryDays = payload?.expiryDays !== undefined && payload?.expiryDays !== null && payload?.expiryDays !== '';
+    const hasTrafficLimit = payload?.trafficLimitBytes !== undefined && payload?.trafficLimitBytes !== null && payload?.trafficLimitBytes !== '';
+    const syncPanels = payload?.syncPanels !== false;
+
+    const appliedFields: string[] = [];
+    if (hasGroupUpdate) appliedFields.push('groupId');
+    if (hasExpiryTime || hasExpiryDays) appliedFields.push('expiryTime');
+    if (hasTrafficLimit) appliedFields.push('trafficLimitBytes');
+    if (appliedFields.length === 0) {
+        throw createHttpError(400, pickLocalizedText(locale, '请至少指定一项需要批量修改的字段', 'Specify at least one field to bulk update'));
+    }
+
+    const parsedTrafficLimit = hasTrafficLimit ? Math.max(0, Number(payload.trafficLimitBytes || 0)) : 0;
+    const parsedExpiryTime = hasExpiryTime
+        ? Math.max(0, Number(payload.expiryTime || 0))
+        : (hasExpiryDays
+            ? (Number(payload.expiryDays) > 0 ? Date.now() + Number(payload.expiryDays) * 24 * 60 * 60 * 1000 : 0)
+            : 0);
+
+    const results: any[] = [];
+    let successCount = 0;
+    let failedCount = 0;
+
+    for (const id of userIds) {
+        const target = userRepo.getById(id);
+        if (!target) {
+            failedCount += 1;
+            results.push({ userId: id, success: false, error: 'User not found' });
+            continue;
+        }
+        try {
+            assertOperatorCanManageTargetUser(target, deps, locale);
+            if (hasGroupUpdate) {
+                userRepo.update(target.id, { groupId: nextGroupId });
+            }
+            const refreshed = userRepo.getById(target.id) || target;
+            const subEmail = resolveUserSubscriptionEmail(refreshed);
+            if (subEmail && (hasExpiryTime || hasExpiryDays || hasTrafficLimit || hasGroupUpdate)) {
+                const existingPolicy = policyRepo.get(subEmail) || {};
+                const policyPatch: Record<string, any> = { ...existingPolicy };
+                if (hasExpiryTime || hasExpiryDays) policyPatch.expiryTime = parsedExpiryTime;
+                if (hasTrafficLimit) policyPatch.trafficLimitBytes = parsedTrafficLimit;
+                if (hasGroupUpdate) policyPatch.followGroupPolicy = Boolean(nextGroupId);
+                policyRepo.upsert(subEmail, policyPatch, actor);
+            }
+            if (syncPanels && subEmail) {
+                await runManagedUserNodeSync(refreshed, actor, {
+                    enabled: refreshed.enabled !== false,
+                    includeToggle: false,
+                    includeDeploy: refreshed.enabled !== false,
+                }, deps).catch(() => null);
+            }
+            successCount += 1;
+            results.push({ userId: target.id, username: target.username, success: true });
+        } catch (err: any) {
+            failedCount += 1;
+            results.push({ userId: id, username: target.username, success: false, error: err?.message || 'Update failed' });
+        }
+    }
+
+    return {
+        total: userIds.length,
+        successCount,
+        failedCount,
+        appliedFields,
+        results,
+    };
+}
+
 function buildUsersExportFilename(now: Date = new Date()): string {
     return `users_${now.toISOString().slice(0, 10)}.csv`;
 }
@@ -1891,6 +1989,7 @@ export {
     syncUserGroupMembers,
     createManagedUser,
     bulkSetUsersEnabled,
+    bulkUpdateUsers,
     buildUsersCsv,
     resyncManagedUserNodes,
     syncAddedInboundsToExistingUsers,

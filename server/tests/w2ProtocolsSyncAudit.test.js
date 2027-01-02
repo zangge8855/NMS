@@ -488,8 +488,9 @@ describe('Wave 2 Proxy Protocols, Subscription Converters, Adapters & Sync Fixes
         assert.equal(vmGrpcJson.host, 'grpc-auth.example.com');
 
         const sbVmess = JSON.parse(buildSingboxConfigFromLinks([vmessWsHost]));
-        assert.equal(sbVmess.outbounds[2].tls.insecure, true);
-        assert.equal(sbVmess.outbounds[2].tls.utls.fingerprint, 'firefox');
+        const sbVmessOutbound = sbVmess.outbounds.find((o) => o.type === 'vmess');
+        assert.equal(sbVmessOutbound?.tls?.insecure, true);
+        assert.equal(sbVmessOutbound?.tls?.utls?.fingerprint, 'firefox');
 
         // Reject tcp + headerType=http on Trojan (both Mihomo & sing-box) and non-none VLESS PQ encryption in sing-box
         const badTrojan = 'trojan://pw@t.example.com:443?type=tcp&headerType=http#BadTrojan';

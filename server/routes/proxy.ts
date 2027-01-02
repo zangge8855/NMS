@@ -430,7 +430,10 @@ router.all('/:serverId/*', upload.any(), async (req: Request, res: Response) => 
     }
 
     const decodedPanelPath = decodePathIteratively(panelPath) || panelPath;
-    const canonicalPath = path.posix.normalize(decodedPanelPath);
+    const normalizedPosixPath = path.posix.normalize(decodedPanelPath);
+    const canonicalPath = normalizedPosixPath.length > 1
+        ? normalizedPosixPath.replace(/\/+$/, '') || '/'
+        : normalizedPosixPath;
 
     const access = evaluateProxyAccess(userRole, method, canonicalPath, req.body);
     if (!access.allowed) {

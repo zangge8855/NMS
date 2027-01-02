@@ -1153,6 +1153,10 @@ export function createTelegramAlertService(options: any = {}) {
             enabled: enabled === true,
             botToken,
             chatId,
+            allowedUserIds: Array.isArray(options.allowedUserIds ?? stored?.allowedUserIds)
+                ? (options.allowedUserIds ?? stored?.allowedUserIds)
+                : [],
+            locale: String(options.locale ?? stored?.locale ?? 'zh-CN').trim() === 'en-US' ? 'en-US' : 'zh-CN',
             configured: Boolean(botToken && chatId),
             commandMenuEnabled: commandMenuEnabled === true,
             botTokenPreview: botToken ? maskToken(botToken) : (stored?.botTokenPreview || ''),
@@ -2215,16 +2219,74 @@ export function createTelegramAlertService(options: any = {}) {
                     const mod = await import('../store/subscriptionTokenStore.js');
                     return mod.default || mod;
                 },
+                async userStore() {
+                    const mod = await import('../store/userStore.js');
+                    return mod.default || mod;
+                },
+                async systemSettings() {
+                    const mod = await import('../store/systemSettingsStore.js');
+                    return mod.default || mod;
+                },
             },
     };
 
-    async function dispatchCommand(command = '', { actor = 'telegram', from = undefined, chatId = '', positional = [], raw = '', page = 1 }: any = {}) {
+    const END_USER_DM_ALLOWED_COMMANDS = new Set(['/bind', '/myinfo', '/sub', '/help', '/start']);
+
+    async function dispatchCommand(command = '', {
+        actor = 'telegram',
+        from = undefined,
+        chatId = '',
+        chatType = '',
+        isAdminChat = true,
+        locale = 'zh-CN',
+        positional = [],
+        raw = '',
+        page = 1,
+    }: any = {}) {
         ensureLegacyCommandsRegistered();
         const normalized = normalizeCommand(command);
+        const isEn = locale === 'en-US';
+        if (!isAdminChat) {
+            if (normalized === '/help' || normalized === '/start') {
+                return {
+                    text: isEn
+                        ? joinHtmlMessage('NMS Self-Service Bot', [
+                            `${sectionHeader('Available Commands (Private DM Only)')}\n• <code>/bind &lt;code&gt;</code> — Link your NMS account\n• <code>/myinfo</code> — Check traffic & expiry\n• <code>/sub</code> — Get your subscription link`,
+                        ], { subtitle: 'User Self-Service' })
+                        : joinHtmlMessage('NMS 用户自助助手', [
+                            `${sectionHeader('可用命令（仅限私聊）')}\n• <code>/bind &lt;绑定码&gt;</code> — 绑定你的 NMS 账号\n• <code>/myinfo</code> — 查询个人到期时间与流量\n• <code>/sub</code> — 提取个人订阅链接`,
+                        ], { subtitle: '终端自助服务' }),
+                    kind: 'dm_help',
+                    chatId,
+                };
+            }
+            if (!END_USER_DM_ALLOWED_COMMANDS.has(normalized)) {
+                return {
+                    text: isEn
+                        ? joinHtmlMessage('NMS Self-Service Bot', [
+                            `${sectionHeader('Permission Notice')}\n• Only <code>/bind</code>, <code>/myinfo</code>, <code>/sub</code>, and <code>/help</code> are available in private chat.`,
+                        ], { subtitle: 'User Self-Service' })
+                        : joinHtmlMessage('NMS 用户自助助手', [
+                            `${sectionHeader('权限提示')}\n• 私聊自助模式仅支持 <code>/bind</code>、<code>/myinfo</code>、<code>/sub</code> 与 <code>/help</code>。`,
+                        ], { subtitle: '终端自助服务' }),
+                    kind: 'dm_denied',
+                    chatId,
+                };
+            }
+        }
         const result = await commandRegistry.dispatch({
             command: normalized,
             args: { positional, raw, page },
-            ctx: { actor, from, chatId, pendingActions, services: telegramServiceContext },
+            ctx: {
+                actor,
+                from,
+                chatId,
+                chatType,
+                isAdminChat,
+                locale,
+                pendingActions,
+                services: telegramServiceContext,
+            },
         });
 
         if (result.kind === 'unknown_command') {
@@ -2275,9 +2337,12 @@ export function createTelegramAlertService(options: any = {}) {
         };
     }
 
-    async function handleCommand(message) {
+    async function handleCommand(message, options: { isAdminChat?: boolean; locale?: string } = {}) {
         const chatId = String(message?.chat?.id || '').trim();
+        const chatType = String(message?.chat?.type || '').trim().toLowerCase();
         const parsed = parseCommandLine(message?.text || '');
+        const isAdminChat = options.isAdminChat !== false;
+        const locale = options.locale === 'en-US' ? 'en-US' : 'zh-CN';
 
         runtimeStatus.lastCommandAt = new Date().toISOString();
         runtimeStatus.lastCommand = parsed.command || String(message?.text || '').trim();
@@ -2286,6 +2351,9 @@ export function createTelegramAlertService(options: any = {}) {
             actor: message?.from?.username || 'telegram',
             from: message?.from,
             chatId,
+            chatType,
+            isAdminChat,
+            locale,
             positional: parsed.positional,
             raw: parsed.raw,
         });
@@ -2486,17 +2554,20 @@ export function createTelegramAlertService(options: any = {}) {
         });
     }
 
-    function resolveAllowedUserIds(): Set<string> {
-        return new Set(
-            String(process.env.TELEGRAM_ALLOWED_USER_IDS || '')
-                .split(',')
-                .map((item) => item.trim())
-                .filter(Boolean)
-        );
+    function resolveAllowedUserIds(settingsOverride?: any): Set<string> {
+        const settings = settingsOverride || resolveSettings();
+        const fromEnv = String(process.env.TELEGRAM_ALLOWED_USER_IDS || '')
+            .split(/[\s,;]+/)
+            .map((item) => item.trim())
+            .filter(Boolean);
+        const fromSettings = Array.isArray(settings?.allowedUserIds)
+            ? settings.allowedUserIds.map((item: any) => String(item || '').trim()).filter(Boolean)
+            : [];
+        return new Set([...fromEnv, ...fromSettings]);
     }
 
-    function isAuthorizedTelegramSender(from: any): boolean {
-        const allowedUserIds = resolveAllowedUserIds();
+    function isAuthorizedTelegramSender(from: any, settingsOverride?: any): boolean {
+        const allowedUserIds = resolveAllowedUserIds(settingsOverride);
         if (allowedUserIds.size === 0) return true;
         const senderId = String(from?.id ?? '').trim();
         return Boolean(senderId && allowedUserIds.has(senderId));
@@ -2504,29 +2575,35 @@ export function createTelegramAlertService(options: any = {}) {
 
     async function processUpdates(updates: any[] = []) {
         const settings = resolveSettings();
+        const locale = settings?.locale === 'en-US' ? 'en-US' : 'zh-CN';
+        const configuredAdminChatId = String(settings.chatId || '').trim();
         for (const update of Array.isArray(updates) ? updates : []) {
             lastUpdateId = Math.max(lastUpdateId, Number(update?.update_id || 0));
             const message = update?.message;
             const callback = update?.callback_query;
 
-            if (
-                message?.text
-                && String(message?.chat?.id || '').trim() === String(settings.chatId || '').trim()
-                && isAuthorizedTelegramSender(message?.from)
-            ) {
-                try {
-                    await handleCommand(message);
-                } catch (error) {
-                    await sendCommandReply(joinHtmlMessage('NMS Telegram 控制台', [
-                        `<b>执行失败</b>\n• ${escapeTelegramHtml(error.message || 'unknown error')}`,
-                    ]), String(message?.chat?.id || '').trim(), 'command_error');
+            if (message?.text) {
+                const msgChatId = String(message?.chat?.id || '').trim();
+                const msgChatType = String(message?.chat?.type || '').trim().toLowerCase();
+                const isAdminChannel = Boolean(configuredAdminChatId && msgChatId === configuredAdminChatId)
+                    && isAuthorizedTelegramSender(message?.from, settings);
+                const isEndUserPrivateDm = !isAdminChannel && msgChatType === 'private' && Boolean(msgChatId);
+
+                if (isAdminChannel || isEndUserPrivateDm) {
+                    try {
+                        await handleCommand(message, { isAdminChat: isAdminChannel, locale });
+                    } catch (error) {
+                        await sendCommandReply(joinHtmlMessage(locale === 'en-US' ? 'NMS Telegram Console' : 'NMS Telegram 控制台', [
+                            `<b>${locale === 'en-US' ? 'Execution failed' : '执行失败'}</b>\n• ${escapeTelegramHtml(error.message || 'unknown error')}`,
+                        ]), msgChatId, 'command_error');
+                    }
                 }
             }
 
             if (
                 callback
-                && String(callback?.message?.chat?.id || '').trim() === String(settings.chatId || '').trim()
-                && isAuthorizedTelegramSender(callback?.from)
+                && String(callback?.message?.chat?.id || '').trim() === configuredAdminChatId
+                && isAuthorizedTelegramSender(callback?.from, settings)
             ) {
                 try {
                     await handleCallbackQuery(callback);

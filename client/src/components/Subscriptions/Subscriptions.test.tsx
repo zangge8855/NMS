@@ -210,7 +210,8 @@ describe('Subscriptions', () => {
         expect(container.querySelector('.subscription-inline-qr-empty')).not.toBeNull();
         expect(screen.queryByRole('link', { name: '导入到 Shadowrocket' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: '复制地址' })).toBeDisabled();
-        expect(screen.getByRole('button', { name: '重置订阅链接' })).toBeDisabled();
+        // Reset link remains enabled when unavailable so users can still rotate leaked tokens
+        expect(screen.getByRole('button', { name: '重置订阅链接' })).not.toBeDisabled();
     });
 
     it('shows the shared empty state when a user has no assigned subscription identity yet', async () => {
@@ -356,7 +357,7 @@ describe('Subscriptions', () => {
         expect(screen.getByRole('button', { name: '通用链接' })).toBeInTheDocument();
         expect(screen.queryByText('v2rayN / Shadowrocket')).not.toBeInTheDocument();
         expect(screen.queryByText('Verge Rev')).not.toBeInTheDocument();
-        expect(screen.queryByText('v2rayNG')).not.toBeInTheDocument();
+        expect(screen.getByText('v2rayNG')).toBeInTheDocument();
         expect(screen.queryByText('Mihomo Party')).not.toBeInTheDocument();
         expect(await screen.findByText('converter.example.com')).toBeInTheDocument();
         expect(screen.queryByLabelText('当前密码')).not.toBeInTheDocument();

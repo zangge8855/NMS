@@ -8,7 +8,13 @@ import userGroupStore from '../store/userGroupStore.js';
 import serverTelemetryStore from '../store/serverTelemetryStore.js';
 import systemSettingsStore from '../store/systemSettingsStore.js';
 import { derivePanelHealthFromStatus, ensureAuthenticated, fetchPanelServerStatus } from '../lib/panelClient.js';
-import { normalizePanelType } from '../lib/panelType.js';
+import { ensureSuiPanelClient } from '../lib/suiPanelAdapter.js';
+import { isSuiPanelServer, normalizePanelType } from '../lib/panelType.js';
+import serverHealthMonitor from '../lib/serverHealthMonitor.js';
+import { createSsrfSafeLookup } from '../lib/ssrfProtection.js';
+import axios from 'axios';
+import http from 'http';
+import https from 'https';
 import { authMiddleware, adminOnly, operatorOrAbove } from '../middleware/auth.js';
 import { pickLocalizedText, resolveRequestLocale, pickRequestText } from '../lib/requestLocale.js';
 import { appendSecurityAudit } from '../lib/securityAudit.js';
@@ -720,6 +726,113 @@ router.post('/detect-country', operatorOrAbove, async (req, res) => {
 });
 
 /**
+ * POST /api/servers/test-connection
+ * Test connectivity & credentials BEFORE saving a new server record.
+ */
+router.post('/test-connection', operatorOrAbove, async (req, res) => {
+    const locale = resolveRequestLocale(req);
+    const rawUrl = String(req.body?.url || '').trim();
+    const rawBasePath = req.body?.basePath;
+    const username = String(req.body?.username || '').trim();
+    const password = String(req.body?.password || '');
+    const apiToken = String(req.body?.apiToken || '').trim();
+    const panelType = normalizePanelType(req.body?.panelType);
+
+    const { url, basePath } = splitPanelUrlAndBasePath(rawUrl, rawBasePath, { preferPathFromUrl: true });
+    const urlError = await validateServerUrl(url);
+    if (urlError) {
+        return res.status(400).json({ success: false, msg: urlError });
+    }
+    if (!apiToken && (!username || !password)) {
+        return res.status(400).json({
+            success: false,
+            msg: pickLocalizedText(locale, '请填写用户名与密码，或填写 API Token', 'Provide username & password, or an API token'),
+        });
+    }
+
+    const startedAt = Date.now();
+    try {
+        const lookup = createSsrfSafeLookup({
+            label: 'Panel server',
+            allowPrivate: () => config.servers?.allowPrivateServerUrl === true,
+        });
+        const httpAgent = new http.Agent({ timeout: 15000, lookup: lookup as any });
+        const httpsAgent = new https.Agent({ timeout: 15000, lookup: lookup as any });
+
+        const candidateServer = {
+            id: 'pre-save-test',
+            name: String(req.body?.name || 'test-node'),
+            url,
+            basePath,
+            username,
+            password,
+            apiToken,
+            panelType,
+        };
+
+        if (isSuiPanelServer(candidateServer)) {
+            const client = await ensureSuiPanelClient(candidateServer, {
+                forceLogin: !apiToken,
+                httpAgent,
+                httpsAgent,
+                timeout: 15000,
+            });
+            const statusRes = await fetchPanelServerStatus(client);
+            return res.json({
+                success: true,
+                msg: pickLocalizedText(locale, '连接测试成功', 'Connection test succeeded'),
+                obj: {
+                    panelType,
+                    latencyMs: Date.now() - startedAt,
+                    status: statusRes?.data?.obj || null,
+                },
+            });
+        }
+
+        const baseURL = `${url}${basePath === '/' ? '' : basePath}`;
+        const client = axios.create({
+            baseURL,
+            timeout: 15000,
+            maxRedirects: 0,
+            httpAgent,
+            httpsAgent,
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        if (apiToken) {
+            client.defaults.headers.common.Authorization = `Bearer ${apiToken}`;
+        } else {
+            const loginRes = await client.post('/login', new URLSearchParams({ username, password }).toString());
+            if (loginRes?.data && typeof loginRes.data === 'object' && loginRes.data.success === false) {
+                return res.status(401).json({
+                    success: false,
+                    msg: String(loginRes.data.msg || pickLocalizedText(locale, '面板登录认证失败', 'Panel authentication failed')),
+                });
+            }
+            const setCookie = loginRes.headers?.['set-cookie'];
+            if (Array.isArray(setCookie) && setCookie.length > 0) {
+                client.defaults.headers.Cookie = setCookie.map((c: string) => c.split(';')[0]).join('; ');
+            }
+        }
+        const statusRes = await fetchPanelServerStatus(client);
+        return res.json({
+            success: true,
+            msg: pickLocalizedText(locale, '连接测试成功', 'Connection test succeeded'),
+            obj: {
+                panelType,
+                latencyMs: Date.now() - startedAt,
+                status: statusRes?.data?.obj || null,
+            },
+        });
+    } catch (e: any) {
+        const statusCode = e?.code === 'PANEL_LOGIN_FAILED' || Number(e?.response?.status) === 401 ? 401 : 502;
+        return res.status(statusCode).json({
+            success: false,
+            msg: String(e?.response?.data?.msg || e?.message || pickLocalizedText(locale, '连接测试失败', 'Connection test failed')),
+        });
+    }
+});
+
+/**
  * POST /api/servers
  * Register a new 3x-ui or s-ui panel server.
  */
@@ -1057,6 +1170,8 @@ router.delete('/:id', operatorOrAbove, (req, res) => {
     invalidateServerPanelSnapshotCache(serverId);
     evictServerDashboardCaches(serverId);
     evictServerStatusCaches(serverId);
+    serverHealthMonitor.removeServerState(serverId);
+    serverTelemetryStore.removeServerSamples?.(serverId);
     inboundPortProbeService.pruneServer(serverId);
     invalidatePublicSubCache();
     appendSecurityAudit('server_deleted', req, { serverId, affectedPolicies, affectedGroups, removedExtraClients });

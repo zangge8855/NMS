@@ -37,7 +37,9 @@ import {
     HiOutlineCircleStack,
     HiOutlineClock,
     HiOutlineGlobeAlt,
+    HiOutlinePencilSquare,
     HiOutlineServerStack,
+    HiOutlineWrenchScrewdriver,
 } from 'react-icons/hi2';
 
 const SERVER_DETAIL_SNAPSHOT_TTL_MS = 2 * 60_000;
@@ -716,6 +718,42 @@ export default function ServerDetail() {
                             </div>
                         </div>
                         <div className="user-profile-actions">
+                            {canMutate && (
+                                <>
+                                    <button
+                                        type="button"
+                                        className={`btn btn-sm ${effectiveHealth === 'maintenance' ? 'btn-primary' : 'btn-secondary'}`}
+                                        onClick={async () => {
+                                            const entering = effectiveHealth !== 'maintenance';
+                                            try {
+                                                await api.put(`/servers/${encodeURIComponent(server.id)}`, {
+                                                    health: entering ? 'maintenance' : 'healthy',
+                                                });
+                                                toast.success(
+                                                    entering
+                                                        ? (locale === 'en-US' ? 'Entered maintenance mode' : '已设为维护模式')
+                                                        : (locale === 'en-US' ? 'Exited maintenance mode' : '已退出维护模式')
+                                                );
+                                                await refreshAll();
+                                            } catch (err) {
+                                                toast.error(getErrorMessage(err, locale === 'en-US' ? 'Failed to update maintenance state' : '更新维护状态失败', locale));
+                                            }
+                                        }}
+                                    >
+                                        <HiOutlineWrenchScrewdriver />
+                                        {effectiveHealth === 'maintenance'
+                                            ? (locale === 'en-US' ? 'Exit Maintenance' : '退出维护')
+                                            : (locale === 'en-US' ? 'Maintenance' : '维护模式')}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => navigate(`/servers?edit=${encodeURIComponent(server.id)}`)}
+                                    >
+                                        <HiOutlinePencilSquare /> {t('comp.common.edit')}
+                                    </button>
+                                </>
+                            )}
                             <button type="button" className="btn btn-secondary btn-sm" onClick={refreshAll}>
                                 <HiOutlineArrowPath /> {t('pages.serverDetail.refresh')}
                             </button>

@@ -119,11 +119,17 @@ function generatePublicTokenId(): string {
     return crypto.randomBytes(16).toString('hex');
 }
 
+const TOUCH_SAVE_DEBOUNCE_MS = 30_000;
+
 class SubscriptionTokenStore {
     tokens: any[];
+    _touchDirty: boolean;
+    _touchSaveTimer: NodeJS.Timeout | null;
 
     constructor() {
         this._ensureDataDir();
+        this._touchDirty = false;
+        this._touchSaveTimer = null;
         this.tokens = this._load();
         if (this._ensurePublicIds()) {
             this._save();
@@ -180,7 +186,36 @@ class SubscriptionTokenStore {
         return changed;
     }
 
+    _clearTouchSaveTimer(): void {
+        if (this._touchSaveTimer) {
+            clearTimeout(this._touchSaveTimer);
+            this._touchSaveTimer = null;
+        }
+    }
+
+    _scheduleTouchSave(): void {
+        this._touchDirty = true;
+        if (this._touchSaveTimer) return;
+        this._touchSaveTimer = setTimeout(() => {
+            this._touchSaveTimer = null;
+            if (!this._touchDirty) return;
+            this._save();
+        }, TOUCH_SAVE_DEBOUNCE_MS);
+        if (typeof this._touchSaveTimer?.unref === 'function') {
+            this._touchSaveTimer.unref();
+        }
+    }
+
+    flush(): void {
+        this._clearTouchSaveTimer();
+        if (this._touchDirty) {
+            this._save();
+        }
+    }
+
     _save(): void {
+        this._clearTouchSaveTimer();
+        this._touchDirty = false;
         saveObjectAtomic(TOKENS_FILE, this.tokens);
         mirrorStoreSnapshot('subscription_tokens', this.exportState());
     }
@@ -484,7 +519,7 @@ class SubscriptionTokenStore {
         const record = this.getTokenByPublicId(tokenId);
         if (!record) return false;
         record.lastUsedAt = new Date().toISOString();
-        this._save();
+        this._scheduleTouchSave();
         return true;
     }
 

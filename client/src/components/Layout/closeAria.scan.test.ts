@@ -6,9 +6,7 @@ import { describe, expect, it } from 'vitest';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const HIGH_TRAFFIC = [
-    'Clients/ConflictScannerModal',
     'Clients/ClientModal',
-    'Clients/UserPolicyModal',
     'Inbounds/Inbounds',
     'Inbounds/InboundModal',
     'Servers/Servers',

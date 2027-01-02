@@ -18,10 +18,5 @@
     "test": "npm run test:server && npm run test:client",
     "seed:demo": "node server/scripts/seed_demo.js",
     "clean:data": "node server/scripts/clean_data.js"
-  },
-  "dependencies": {
-    "@simplewebauthn/browser": "^13.3.0",
-    "@simplewebauthn/server": "^13.3.2",
-    "tsx": "^4.23.12"
   }
 }

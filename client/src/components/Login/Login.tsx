@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { startAuthentication } from '@simplewebauthn/browser';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { browserSupportsWebAuthn, startAuthentication } from '@simplewebauthn/browser';
 import api, { setStoredToken } from '../../api/client';
 import { clearAppSessionState } from '../../utils/appBootstrap';
 import { useAuth } from '../../contexts/AuthContext';
@@ -37,9 +37,28 @@ const AUTH_TABS = [
 
 type AuthMode = typeof MODE_LOGIN | typeof MODE_REGISTER | typeof MODE_VERIFY | typeof MODE_FORGOT | typeof MODE_TWO_FACTOR;
 
+function resolveSafeRedirectPath(raw: unknown): string {
+    const text = String(raw || '').trim();
+    if (!text) return '/';
+    if (!text.startsWith('/') || text.startsWith('//') || text.startsWith('/login')) return '/';
+    return text;
+}
+
 export default function Login() {
     const logoSrc = buildSiteAssetPath('/nms-logo.png');
-    const [mode, setMode] = useState<AuthMode>(MODE_LOGIN);
+    const [searchParams] = useSearchParams();
+    const location = useLocation();
+    const initialInviteParam = String(searchParams.get('invite') || '').trim();
+    const initialModeParam = String(searchParams.get('mode') || '').trim().toLowerCase();
+    const postLoginRedirect = resolveSafeRedirectPath(
+        searchParams.get('redirect') || (location.state as any)?.from?.pathname || '/'
+    );
+    const webAuthnSupported = typeof window !== 'undefined'
+        && typeof window.PublicKeyCredential !== 'undefined'
+        && (typeof browserSupportsWebAuthn !== 'function' || browserSupportsWebAuthn());
+    const [mode, setMode] = useState<AuthMode>(() => (
+        (initialModeParam === MODE_REGISTER || Boolean(initialInviteParam)) ? MODE_REGISTER : MODE_LOGIN
+    ));
     const { t, toggleLocale, locale } = useI18n();
     const { mode: themeMode, resolvedTheme, cycleTheme } = useTheme();
 
@@ -94,7 +113,7 @@ export default function Login() {
     const [regConfirm, setRegConfirm] = useState('');
     const [showRegPassword, setShowRegPassword] = useState(false);
     const [showRegConfirm, setShowRegConfirm] = useState(false);
-    const [inviteCode, setInviteCode] = useState('');
+    const [inviteCode, setInviteCode] = useState(initialInviteParam);
 
     // Verify fields
     const [verifyEmail, setVerifyEmailAddr] = useState('');
@@ -216,7 +235,7 @@ export default function Login() {
         try {
             const result = await login(resolvedIdentifier, resolvedPassword, { rememberMe });
             if (result.success) {
-                navigate('/', { replace: true });
+                navigate(postLoginRedirect, { replace: true });
             } else if (result.needTwoFactor) {
                 setTwoFactorChallengeToken(result.challengeToken || '');
                 setTwoFactorCode('');
@@ -264,7 +283,7 @@ export default function Login() {
                 const persistent = verifyRes.data.persistent !== undefined ? Boolean(verifyRes.data.persistent) : rememberMe;
                 setStoredToken(verifyRes.data.token, { persistent });
                 await refreshAuth();
-                navigate('/', { replace: true });
+                navigate(postLoginRedirect, { replace: true });
             } else {
                 throw new Error(verifyRes.data?.msg || (locale === 'en-US' ? 'Passkey verification failed' : 'Passkey 验证失败'));
             }
@@ -303,7 +322,7 @@ export default function Login() {
         try {
             const result = await loginTwoFactor(twoFactorChallengeToken, codeToSubmit, twoFactorUseBackup, { rememberMe });
             if (result.success) {
-                navigate('/', { replace: true });
+                navigate(postLoginRedirect, { replace: true });
             } else {
                 setError(result.msg || copy.twoFactorFailed);
             }
@@ -322,7 +341,7 @@ export default function Login() {
             loginTwoFactor(twoFactorChallengeToken, cleaned, false, { rememberMe })
                 .then((result) => {
                     if (result.success) {
-                        navigate('/', { replace: true });
+                        navigate(postLoginRedirect, { replace: true });
                     } else {
                         setError(result.msg || copy.twoFactorFailed);
                         setLoading(false);
@@ -577,7 +596,7 @@ export default function Login() {
                                 <h1 className="sr-only">{modeTitle}</h1>
                             ) : null}
 
-                            {registrationEnabled && (mode === MODE_LOGIN || mode === MODE_REGISTER) && (
+                            {!registrationStatus.loading && registrationEnabled && (mode === MODE_LOGIN || mode === MODE_REGISTER) && (
                                 <div
                                     className="auth-tabs"
                                     role="tablist"
@@ -702,19 +721,23 @@ export default function Login() {
                                         {loading ? <span className="spinner" /> : t('pages.login.loginButton')}
                                     </button>
 
-                                    <div className="login-divider">
-                                        <span>{locale === 'en-US' ? 'or' : '或'}</span>
-                                    </div>
+                                    {webAuthnSupported && (
+                                        <>
+                                            <div className="login-divider">
+                                                <span>{locale === 'en-US' ? 'or' : '或'}</span>
+                                            </div>
 
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary w-full h-11 text-sm font-medium login-passkey-btn"
-                                        onClick={handlePasskeyLogin}
-                                        disabled={loading}
-                                    >
-                                        <HiOutlineFingerPrint className="w-5 h-5" aria-hidden="true" />
-                                        <span>{locale === 'en-US' ? 'Sign in with a passkey' : '使用通行密钥登录'}</span>
-                                    </button>
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary w-full h-11 text-sm font-medium login-passkey-btn"
+                                                onClick={handlePasskeyLogin}
+                                                disabled={loading}
+                                            >
+                                                <HiOutlineFingerPrint className="w-5 h-5" aria-hidden="true" />
+                                                <span>{locale === 'en-US' ? 'Sign in with a passkey' : '使用通行密钥登录'}</span>
+                                            </button>
+                                        </>
+                                    )}
                                 </form>
                             )}
 

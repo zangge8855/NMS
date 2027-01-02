@@ -21,7 +21,6 @@ function cloneJson<T = any>(value: T): T | null {
 }
 
 export function shouldWriteFile(): boolean {
-    if (config.db?.enabled && !shouldWriteFileByMode()) return false;
     if (!isDbReady() && !isSqliteReady()) return true;
     return shouldWriteFileByMode();
 }
@@ -38,7 +37,7 @@ export function mirrorStoreSnapshot(storeKey: string, payload: any, options: Sna
         }
     }
 
-    if (!isDbReady() || !isDbWriteMode()) return;
+    if (!config.db?.enabled || !isDbWriteMode()) return;
     queueSnapshotWrite(storeKey, cloned, options);
 }
 

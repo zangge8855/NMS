@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api from '../../api/client';
 import { useConfirm } from '../../contexts/ConfirmContext';
@@ -220,7 +221,15 @@ export default function PanelApiTokens({ serverId, isSui, serverUrl = '', server
             )}
 
             {unsupported ? (
-                <EmptyState title={t('pages.serverDetail.apiTokensUnsupported')} subtitle={unsupported} />
+                <EmptyState
+                    title={t('pages.serverDetail.apiTokensUnsupported')}
+                    subtitle={unsupported}
+                    action={isSui ? (
+                        <Link to={`/servers?edit=${encodeURIComponent(serverId)}`} className="btn btn-secondary btn-sm">
+                            {locale === 'en-US' ? 'Switch Node to Username / Password' : '前往修改节点认证方式'}
+                        </Link>
+                    ) : undefined}
+                />
             ) : (
                 <>
                     <form className="card p-4 mb-4" onSubmit={handleCreate} aria-label={t('pages.serverDetail.apiTokensCreate')}>

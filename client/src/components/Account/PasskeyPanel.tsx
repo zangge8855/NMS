@@ -1,18 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import { startRegistration } from '@simplewebauthn/browser';
+import { browserSupportsWebAuthn, startRegistration } from '@simplewebauthn/browser';
 import {
     HiOutlineKey,
     HiOutlineTrash,
     HiOutlinePencilSquare,
     HiOutlinePlusCircle,
     HiOutlineFingerPrint,
-    HiOutlineShieldCheck,
     HiOutlineComputerDesktop,
     HiOutlineDevicePhoneMobile,
     HiOutlineXMark,
 } from 'react-icons/hi2';
 import api from '../../api/client';
+import { useOptionalAuth } from '../../contexts/AuthContext';
 import { getErrorMessage, formatDateOnly } from '../../utils/format';
 import ModalShell from '../UI/ModalShell';
 import EmptyState from '../UI/EmptyState';
@@ -94,7 +94,11 @@ export interface PasskeyPanelProps {
 }
 
 export default function PasskeyPanel({ locale = 'zh-CN' }: PasskeyPanelProps) {
+    const auth = useOptionalAuth();
     const copy = useMemo(() => getCopy(locale), [locale]);
+    const webAuthnSupported = typeof window !== 'undefined'
+        && typeof window.PublicKeyCredential !== 'undefined'
+        && (typeof browserSupportsWebAuthn !== 'function' || browserSupportsWebAuthn());
     const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [registering, setRegistering] = useState(false);
@@ -211,6 +215,9 @@ export default function PasskeyPanel({ locale = 'zh-CN' }: PasskeyPanelProps) {
         try {
             const res = await api.delete(`/auth/passkey/${encodeURIComponent(deletingPasskey.id)}`);
             if (res.data?.success) {
+                if (res.data?.token) {
+                    auth?.updateToken?.(String(res.data.token), { persistent: res.data?.persistent });
+                }
                 toast.success(copy.deletedSuccess);
                 setDeleteModalOpen(false);
                 await loadPasskeys();
@@ -251,12 +258,22 @@ export default function PasskeyPanel({ locale = 'zh-CN' }: PasskeyPanelProps) {
                     type="button"
                     className="btn btn-primary btn-sm"
                     onClick={handleAddPasskey}
-                    disabled={registering}
+                    disabled={registering || !webAuthnSupported}
+                    title={!webAuthnSupported
+                        ? (locale === 'en-US' ? 'WebAuthn / Passkeys require HTTPS or a supported browser' : '当前浏览器或非 HTTPS 环境不支持通行密钥')
+                        : undefined}
                 >
                     {registering ? <span className="spinner" /> : <HiOutlinePlusCircle className="w-4 h-4" />}
                     {copy.addPasskey}
                 </button>
             </div>
+            {!webAuthnSupported && (
+                <div className="text-xs text-muted mb-3">
+                    {locale === 'en-US'
+                        ? 'Passkey registration is unavailable in this browser context (HTTPS or localhost with WebAuthn support required).'
+                        : '当前浏览器环境不支持 WebAuthn 通行密钥（需使用现代浏览器并经 HTTPS 或 localhost 访问）。'}
+                </div>
+            )}
 
             {loading ? (
                 <div className="py-8 text-center text-muted text-sm">
@@ -334,7 +351,7 @@ export default function PasskeyPanel({ locale = 'zh-CN' }: PasskeyPanelProps) {
                     onClose={() => !savingName && setNameModalOpen(false)}
                     ariaLabel={copy.renameTitle}
                 >
-                    <div className="modal modal-md" onClick={(e) => e.stopPropagation()}>
+                    <div className="modal modal-md">
                         <div className="modal-header">
                             <h3 className="modal-title flex items-center gap-2">
                                 <HiOutlinePencilSquare className="w-5 h-5 text-primary" />
@@ -392,7 +409,7 @@ export default function PasskeyPanel({ locale = 'zh-CN' }: PasskeyPanelProps) {
                     onClose={() => !deleting && setDeleteModalOpen(false)}
                     ariaLabel={copy.deleteTitle}
                 >
-                    <div className="modal modal-md" onClick={(e) => e.stopPropagation()}>
+                    <div className="modal modal-md">
                         <div className="modal-header">
                             <h3 className="modal-title flex items-center gap-2">
                                 <HiOutlineTrash className="w-5 h-5 text-danger" />

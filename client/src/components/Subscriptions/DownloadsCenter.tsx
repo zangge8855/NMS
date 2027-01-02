@@ -26,7 +26,8 @@ const TOOL_PLATFORM_KEYWORDS: Record<string, string[]> = {
     egern: ['ios', 'iphone', 'ipad', 'apple'],
     singbox: ['windows', 'macos', 'mac', 'android', 'ios', 'iphone', 'ipad', 'linux', 'sing-box'],
     hiddify: ['windows', 'android', 'linux', 'sing-box'],
-    karing: ['ios', 'iphone', 'ipad', 'apple', 'sing-box'],
+    happ: ['ios', 'iphone', 'ipad', 'android', 'windows', 'macos', 'mac', 'xray', 'happ'],
+    karing: ['ios', 'iphone', 'ipad', 'apple', 'android', 'sing-box'],
     openclash: ['router', 'openwrt', 'gateway', '路由器', '软路由', 'clash', 'mihomo'],
     passwall: ['router', 'openwrt', 'gateway', '路由器', '软路由'],
     shellcrash: ['router', 'openwrt', 'gateway', '路由器', '软路由', 'clash', 'mihomo'],
@@ -109,9 +110,9 @@ export default function DownloadsCenter() {
     const isCompactViewport = useMediaQuery('(max-width: 768px)');
     const copy = useMemo(() => getDownloadsCopy(locale), [locale]);
     const opsCopy = useMemo(() => getOpsUiCopy(locale), [locale]);
-    const [filterQuery, setFilterQuery] = useState('');
-    const [selectedPlatform, setSelectedPlatform] = useState<PlatformKey>('all');
     const detectedPlatform = useMemo(() => detectVisitorPlatform(), []);
+    const [filterQuery, setFilterQuery] = useState('');
+    const [selectedPlatform, setSelectedPlatform] = useState<PlatformKey>(() => detectedPlatform || 'all');
     const filterInputRef = useRef<HTMLInputElement | null>(null);
 
     const bundle = useMemo(() => {

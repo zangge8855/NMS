@@ -11,7 +11,7 @@ describe('navConfig', () => {
         });
 
         expect(sections.map((section) => section.title)).toEqual(['管理', '运维', '系统']);
-        expect(sections[0].items.map((item) => item.path)).toEqual(['/', '/inbounds', '/clients', '/audit']);
+        expect(sections[0].items.map((item) => item.path)).toEqual(['/', '/inbounds', '/clients', '/audit', '/subscriptions']);
         expect(sections[1].items.map((item) => item.path)).toEqual(['/logs', '/tools', '/xray']);
         expect(sections[2].items.map((item) => item.path)).toEqual(['/settings', '/servers']);
     });
@@ -62,7 +62,7 @@ describe('navConfig', () => {
         });
 
         expect(sections.map((section) => section.title)).toEqual(['管理', '运维', '系统']);
-        expect(sections[0].items.map((item) => item.path)).toEqual(['/', '/inbounds', '/clients', '/audit']);
+        expect(sections[0].items.map((item) => item.path)).toEqual(['/', '/inbounds', '/clients', '/audit', '/subscriptions']);
         expect(sections[1].items.map((item) => item.path)).toEqual(['/logs', '/tools']);
         expect(sections[2].items.map((item) => item.path)).toEqual(['/servers']);
 

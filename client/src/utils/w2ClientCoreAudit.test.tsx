@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 vi.mock('@simplewebauthn/browser', () => ({
+    browserSupportsWebAuthn: vi.fn(() => true),
     startAuthentication: vi.fn(),
 }));
 
@@ -263,24 +264,42 @@ describe('w2-client-core: Fix 3 AuthContext UTF-8 JWT, exp guard, and cross-acco
         clearStoredToken();
         writeSessionSnapshot('managed_users_v1', [{ id: 'leaked-user' }]);
         vi.mocked(startAuthentication).mockResolvedValueOnce({ id: 'cred-1' } as any);
-        render(
-            <MemoryRouter initialEntries={['/login']}>
-                <ThemeProvider>
-                    <LanguageProvider>
-                        <AuthProvider>
-                            <Login />
-                        </AuthProvider>
-                    </LanguageProvider>
-                </ThemeProvider>
-            </MemoryRouter>
-        );
-
-        const passkeyBtn = await screen.findByRole('button', { name: /使用通行密钥登录|Sign in with a passkey/ });
-        fireEvent.click(passkeyBtn);
-        await waitFor(() => {
-            expect(getStoredToken()).toBe('passkey-token');
+        const originalPublicKeyCredential = (window as any).PublicKeyCredential;
+        Object.defineProperty(window, 'PublicKeyCredential', {
+            configurable: true,
+            writable: true,
+            value: class MockPublicKeyCredential {},
         });
-        expect(readSessionSnapshot('managed_users_v1')).toBeNull();
+        try {
+            render(
+                <MemoryRouter initialEntries={['/login']}>
+                    <ThemeProvider>
+                        <LanguageProvider>
+                            <AuthProvider>
+                                <Login />
+                            </AuthProvider>
+                        </LanguageProvider>
+                    </ThemeProvider>
+                </MemoryRouter>
+            );
+
+            const passkeyBtn = await screen.findByRole('button', { name: /使用通行密钥登录|Sign in with a passkey/ });
+            fireEvent.click(passkeyBtn);
+            await waitFor(() => {
+                expect(getStoredToken()).toBe('passkey-token');
+            });
+            expect(readSessionSnapshot('managed_users_v1')).toBeNull();
+        } finally {
+            if (originalPublicKeyCredential === undefined) {
+                delete (window as any).PublicKeyCredential;
+            } else {
+                Object.defineProperty(window, 'PublicKeyCredential', {
+                    configurable: true,
+                    writable: true,
+                    value: originalPublicKeyCredential,
+                });
+            }
+        }
     });
 });
 

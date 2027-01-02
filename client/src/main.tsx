@@ -9,20 +9,21 @@ import '@fontsource-variable/schibsted-grotesk';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import '@fontsource/ibm-plex-mono/600.css';
+import './styles/layers.css';
 import './index.css';
+import './styles/tokens.css';
+import './styles/theme.css';
 import './styles/restrained-ui.css';
 import './styles/overlay-restore.css';
 import './styles/flagship-console.css';
-import './styles/tokens.css';
-import './styles/utilities.css';
 import './styles/modules.css';
 import './styles/subscription-center.css';
-import './styles/theme.css';
 import './styles/polish.css';
 import './styles/identity.css';
 import './styles/panel-features.css';
 import './styles/gemini-design.css';
 import './styles/automation-and-rules.css';
+import './styles/utilities.css';
 import { buildSiteAssetPath, resolveSiteBasePath } from './utils/sitePath';
 import { reloadAfterChunkError } from './utils/lazyWithRetry';
 import { ensureLocaleLoaded } from './i18n/messages';
@@ -72,8 +73,5 @@ function mountApp() {
 }
 
 const storedLocale = typeof window !== 'undefined' ? window.localStorage.getItem('nms_locale') : null;
-if (storedLocale === 'en-US') {
-    void ensureLocaleLoaded('en-US').catch(() => {}).finally(mountApp);
-} else {
-    mountApp();
-}
+const initialLocale = storedLocale === 'en-US' ? 'en-US' : 'zh-CN';
+void ensureLocaleLoaded(initialLocale).catch(() => {}).finally(mountApp);

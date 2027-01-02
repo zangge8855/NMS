@@ -1,6 +1,7 @@
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import { createServer, type Server as HttpServer } from 'http';
 import { randomUUID } from 'crypto';
+import fs from 'fs';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
@@ -27,10 +28,11 @@ import xrayConfigRoutes from './routes/xrayConfig.js';
 import { bootstrapDatabase } from './db/bootstrap.js';
 import { flushSnapshotQueue } from './db/snapshots.js';
 import { getStoreModes } from './db/runtimeModes.js';
-import { closeDb } from './db/client.js';
+import { closeDb, isDbEnabled, isDbReady, dbQuery } from './db/client.js';
 import { closeSqliteDb } from './db/sqliteClient.js';
 import { backfillStoresToDatabase, hydrateStoresFromDatabase } from './store/storeRegistry.js';
 import systemSettingsStore from './store/systemSettingsStore.js';
+import subscriptionTokenStore from './store/subscriptionTokenStore.js';
 import auditStore from './store/auditStore.js';
 import notificationService from './lib/notifications.js';
 import { closeSecurityAuditLog } from './lib/securityAudit.js';
@@ -49,7 +51,10 @@ import telegramAlertService from './lib/telegramAlertService.js';
 import subscriptionExpiryNotifier from './lib/subscriptionExpiryNotifier.js';
 import userLifecycleService from './lib/userLifecycleService.js';
 import inboundPortProbeService from './lib/inboundPortProbeService.js';
-import { getAcmeHttpChallengeResponse } from './services/acmeService.js';
+import backupScheduler from './lib/backupScheduler.js';
+import { uploadBackupOffsite } from './lib/offsiteBackupService.js';
+import { authorizeMetricsRequest, renderPrometheusMetrics } from './lib/metricsService.js';
+import { getAcmeHttpChallengeResponse, stopCertificateRenewalLoop } from './services/acmeService.js';
 import { startTrafficStatsWarmLoop, stopTrafficStatsWarmLoop } from './store/trafficStatsStore.js';
 import { pathToFileURL } from 'url';
 import { resolve } from 'path';
@@ -74,7 +79,7 @@ export function createApp(options: { serveClientBuild?: boolean } = {}): Express
     app.use(createSearchBotProtectionMiddleware({
         isPublicCamouflageRequest: (req: Request) => {
             const pathname = String(req.path || '/');
-            if (pathname === '/api' || pathname.startsWith('/api/') || pathname === '/ws' || pathname.startsWith('/ws/') || pathname.startsWith('/.well-known/')) {
+            if (pathname === '/api' || pathname.startsWith('/api/') || pathname === '/ws' || pathname.startsWith('/ws/') || pathname.startsWith('/.well-known/') || pathname === '/metrics') {
                 return false;
             }
             const siteConfig = systemSettingsStore.getSite() || {};
@@ -145,13 +150,61 @@ export function createApp(options: { serveClientBuild?: boolean } = {}): Express
         _next();
     });
 
-    // ── Health Check ─────────────────────────────────────────
+    // ── Health & Readiness Checks ────────────────────────────
     app.get('/api/health', (_req: Request, res: Response) => {
         res.json({
             status: 'ok',
             uptime: Math.floor(process.uptime()),
             env: config.nodeEnv,
         });
+    });
+
+    app.get('/api/ready', async (_req: Request, res: Response) => {
+        const checks: Record<string, { ok: boolean; detail?: string }> = {};
+        try {
+            fs.mkdirSync(config.dataDir, { recursive: true });
+            fs.accessSync(config.dataDir, fs.constants.W_OK);
+            checks.dataDir = { ok: true };
+        } catch (err: any) {
+            checks.dataDir = { ok: false, detail: err?.message || 'DATA_DIR not writable' };
+        }
+
+        if (isDbEnabled()) {
+            try {
+                if (!isDbReady()) {
+                    checks.database = { ok: false, detail: 'PostgreSQL pool not ready' };
+                } else {
+                    await dbQuery('SELECT 1');
+                    checks.database = { ok: true };
+                }
+            } catch (err: any) {
+                checks.database = { ok: false, detail: err?.message || 'PostgreSQL ping failed' };
+            }
+        } else {
+            checks.database = { ok: true, detail: 'disabled (file mode)' };
+        }
+
+        const ready = Object.values(checks).every((c) => c.ok);
+        return res.status(ready ? 200 : 503).json({
+            ready,
+            status: ready ? 'ready' : 'not_ready',
+            uptime: Math.floor(process.uptime()),
+            checks,
+        });
+    });
+
+    // ── Prometheus /metrics (disabled by default; static Bearer Token or loopback-only) ──
+    app.get('/metrics', (req: Request, res: Response) => {
+        const auth = authorizeMetricsRequest(req);
+        if (!auth.allowed) {
+            if (auth.status === 401) {
+                res.setHeader('WWW-Authenticate', 'Bearer realm="nms-metrics"');
+            }
+            return res.status(auth.status).type('text/plain').send(auth.reason || 'Forbidden');
+        }
+        res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).send(renderPrometheusMetrics());
     });
 
     // ── Rate Limiting ──────────────────────────────────────────
@@ -319,13 +372,17 @@ function setupGracefulShutdown(httpServer: HttpServer) {
         stopServerPanelSnapshotWarmLoop();
         stopTrafficStatsWarmLoop();
         telegramAlertService.stop();
+        backupScheduler.stop();
         subscriptionExpiryNotifier.stop();
+        stopCertificateRenewalLoop();
 
         const flushAndExit = (code: number) => {
             // Audit writes are coalesced on a timer; persist anything still pending
             // before the DB snapshot queue drains.
             Promise.resolve()
                 .then(() => (notificationService as any).flush?.())
+                .catch(() => {})
+                .then(() => subscriptionTokenStore.flush?.())
                 .catch(() => {})
                 .then(() => auditStore.flush())
                 .catch(() => {})
@@ -432,6 +489,8 @@ export async function startServer(options: { port?: number | string; host?: stri
     });
     startTrafficStatsWarmLoop();
     telegramAlertService.start();
+    backupScheduler.setOffsiteUploadHook((archive) => uploadBackupOffsite(archive));
+    backupScheduler.start();
     subscriptionExpiryNotifier.start();
     userLifecycleService.start();
     inboundPortProbeService.start();

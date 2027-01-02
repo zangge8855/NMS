@@ -26,6 +26,10 @@ export async function createAndSendInviteRegistrationEmail(payload: any = {}, de
         count: 1,
         usageLimit: payload?.usageLimit,
         subscriptionDays: payload?.subscriptionDays,
+        groupId: payload?.groupId,
+        trafficLimitBytes: payload?.trafficLimitBytes,
+        limitIp: payload?.limitIp,
+        expiresAt: payload?.expiresAt,
         targetEmail: email,
     });
 
@@ -36,6 +40,7 @@ export async function createAndSendInviteRegistrationEmail(payload: any = {}, de
             subscriptionDays: created.subscriptionDays,
             registrationUrl,
             targetEmail: email,
+            locale: payload?.locale,
         });
     } catch (error: any) {
         try {

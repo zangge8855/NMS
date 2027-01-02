@@ -4,11 +4,13 @@ import { useI18n } from '../../contexts/LanguageContext';
 import api from '../../api/client';
 import Header from '../Layout/Header';
 import {
+    HiOutlineArrowDownTray,
     HiOutlineArrowPath,
     HiOutlineDocumentText,
     HiOutlineFunnel,
     HiOutlinePauseCircle,
     HiOutlinePlayCircle,
+    HiOutlineSignal,
     HiOutlineServerStack,
     HiOutlineTrash,
     HiOutlineExclamationTriangle,
@@ -192,6 +194,7 @@ export default function Logs({ embedded = false, sourceMode = 'auto', displayLab
     const [count, setCount] = useState(100);
     const [fetchSummary, setFetchSummary] = useState<any>(() => logsBootstrapRef.current?.fetchSummary || null);
     const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
+    const [liveTailEnabled, setLiveTailEnabled] = useState(false);
     const [wrapLines, setWrapLines] = useState(true);
     const [immersiveMode, setImmersiveMode] = useState(false);
 
@@ -480,6 +483,15 @@ export default function Logs({ embedded = false, sourceMode = 'auto', displayLab
     }, [fetchLogs]);
 
     useEffect(() => {
+        if (!liveTailEnabled || !activeServerId) return undefined;
+        const timer = window.setInterval(() => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            void fetchLogs({ preserveCurrent: true, force: true });
+        }, 5000);
+        return () => window.clearInterval(timer);
+    }, [activeServerId, fetchLogs, liveTailEnabled]);
+
+    useEffect(() => {
         if (!immersiveMode) return undefined;
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
@@ -539,6 +551,26 @@ export default function Logs({ embedded = false, sourceMode = 'auto', displayLab
             tone: 'info',
             message: t('pages.logs.viewerCleared'),
         });
+    };
+
+    const exportLogsFile = () => {
+        if (!copiedLogText.trim()) {
+            toast.error(locale === 'en-US' ? 'No log lines to export' : '当前没有可导出的日志内容');
+            return;
+        }
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const targetSlug = isGlobal ? 'cluster' : String(activeServer?.name || activeServerId || 'node').replace(/[^a-zA-Z0-9_-]+/g, '_');
+        const filename = `nms-${targetSlug}-${resolvedSource}-${stamp}.log`;
+        const blob = new Blob([`${copiedLogText}\n`], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast.success(locale === 'en-US' ? `Exported ${filename}` : `已导出 ${filename}`);
     };
 
     const toggleServer = (serverId: any) => {
@@ -615,6 +647,18 @@ export default function Logs({ embedded = false, sourceMode = 'auto', displayLab
                             <div className="logs-toolbar-toggle-group" role="group" aria-label={locale === 'en-US' ? 'Viewer controls' : '查看控制'}>
                                 <button
                                     type="button"
+                                    className={`btn btn-sm ${liveTailEnabled ? 'btn-primary' : 'btn-secondary'}`}
+                                    aria-pressed={liveTailEnabled}
+                                    onClick={() => setLiveTailEnabled((value) => !value)}
+                                    title={locale === 'en-US'
+                                        ? (liveTailEnabled ? 'Stop 5s auto-refresh live tail' : 'Start 5s auto-refresh live tail')
+                                        : (liveTailEnabled ? '停止每 5 秒实时追踪' : '开启每 5 秒实时追踪')}
+                                >
+                                    <HiOutlineSignal />
+                                    {locale === 'en-US' ? (liveTailEnabled ? 'Live (5s)' : 'Live Tail') : (liveTailEnabled ? '实时追踪中' : '实时追踪')}
+                                </button>
+                                <button
+                                    type="button"
                                     className="btn btn-secondary btn-sm"
                                     aria-pressed={!autoScrollEnabled}
                                     onClick={() => setAutoScrollEnabled((value) => !value)}
@@ -646,6 +690,15 @@ export default function Logs({ embedded = false, sourceMode = 'auto', displayLab
                             <div className="logs-toolbar-primary-group">
                                 <button type="button" className="btn btn-secondary btn-sm" onClick={clearViewer} title={t('pages.logs.clearViewTitle')}>
                                     <HiOutlineTrash /> {t('pages.logs.clearView')}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={exportLogsFile}
+                                    disabled={filteredLogs.length === 0}
+                                    title={locale === 'en-US' ? 'Download filtered logs as .log' : '导出当前筛选日志为 .log 文件'}
+                                >
+                                    <HiOutlineArrowDownTray /> {locale === 'en-US' ? 'Export .log' : '导出 .log'}
                                 </button>
                                 <CopyFeedbackButton
                                     className="btn btn-secondary btn-sm"

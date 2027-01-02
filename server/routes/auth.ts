@@ -27,8 +27,10 @@ import {
     beginTwoFactorEnrollment,
     enableTwoFactor,
     disableTwoFactor,
+    regenerateTwoFactorBackupCodes,
     getTwoFactorStatus,
 } from '../services/authSessionService.js';
+import lifecycleStateStore from '../store/lifecycleStateStore.js';
 import userStore from '../store/userStore.js';
 import {
     createPasskeyRegistrationOptions,
@@ -43,6 +45,7 @@ import {
     buildUsersCsv,
     buildUsersExportFilename,
     bulkSetUsersEnabled,
+    bulkUpdateUsers,
     createManagedUser,
     deleteManagedUser,
     listUsers,
@@ -800,18 +803,44 @@ function assertOperatorCanManageUserTargets(
 }
 
 /**
- * GET /api/auth/users — 获取用户列表（支持分页）
- * Query: page (default 1), pageSize (default 50, max 200), search (optional)
+ * GET /api/auth/users — 获取用户列表（支持服务端筛选与分页）
+ * Query: page (default 1), pageSize (default 50, max 200), search, status, groupId, role
  */
 router.get('/users', authMiddleware, auditorOrAbove, (req, res) => {
     const allUsers = listUsers();
     const search = String(req.query.search || '').trim().toLowerCase();
+    const statusFilter = String(req.query.status || 'all').trim().toLowerCase();
+    const groupFilter = String(req.query.groupId || 'all').trim();
+    const roleFilter = String(req.query.role || 'all').trim().toLowerCase();
 
-    const filtered = search
-        ? allUsers.filter((u) =>
-            (u.username || '').toLowerCase().includes(search)
-            || (u.email || '').toLowerCase().includes(search))
-        : allUsers;
+    const lifecycleStates = lifecycleStateStore.getAllUserStates?.() || {};
+    const enriched = allUsers.map((u: any) => {
+        const subEmail = String(u?.subscriptionEmail || u?.email || '').trim().toLowerCase();
+        const ls = subEmail ? lifecycleStates[subEmail] : null;
+        return {
+            ...u,
+            autoSuspendedReason: ls?.autoSuspendedReason || null,
+        };
+    });
+
+    const filtered = enriched.filter((u: any) => {
+        if (roleFilter === 'user' && String(u.role || 'user') !== 'user') return false;
+        if (roleFilter === 'staff' && String(u.role || 'user') === 'user') return false;
+        if (search) {
+            const hay = `${u.username || ''} ${u.email || ''} ${u.subscriptionEmail || ''}`.toLowerCase();
+            if (!hay.includes(search)) return false;
+        }
+        if (statusFilter === 'enabled' && u.enabled === false) return false;
+        if (statusFilter === 'disabled' && u.enabled !== false) return false;
+        if (statusFilter === 'pending' && (u.enabled !== false || u.emailVerified === true)) return false;
+        if (statusFilter === 'auto_suspended' && !u.autoSuspendedReason) return false;
+        if (statusFilter === 'guest' && u.isGuest !== true) return false;
+        if (groupFilter && groupFilter !== 'all') {
+            if (groupFilter === 'ungrouped' && String(u.groupId || '').trim() !== '') return false;
+            if (groupFilter !== 'ungrouped' && String(u.groupId || '').trim() !== groupFilter) return false;
+        }
+        return true;
+    });
 
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
     const pageSize = Math.min(200, Math.max(1, Math.floor(Number(req.query.pageSize) || 50)));
@@ -820,7 +849,17 @@ router.get('/users', authMiddleware, auditorOrAbove, (req, res) => {
     const start = (page - 1) * pageSize;
     const obj = filtered.slice(start, start + pageSize);
 
-    res.json({ success: true, obj, total, page, pageSize, totalPages });
+    const nonStaff = enriched.filter((u: any) => String(u.role || 'user') === 'user');
+    const summaryCounts = {
+        totalUsers: nonStaff.length,
+        enabled: nonStaff.filter((u: any) => u.enabled !== false).length,
+        disabled: nonStaff.filter((u: any) => u.enabled === false).length,
+        pending: nonStaff.filter((u: any) => u.enabled === false && !u.emailVerified).length,
+        autoSuspended: nonStaff.filter((u: any) => Boolean(u.autoSuspendedReason)).length,
+        guest: nonStaff.filter((u: any) => u.isGuest === true).length,
+    };
+
+    res.json({ success: true, obj, total, page, pageSize, totalPages, summaryCounts });
 });
 
 /**
@@ -911,6 +950,42 @@ router.post('/users/bulk-set-enabled', authMiddleware, operatorOrAbove, async (r
         });
     } catch (err) {
         const error = toHttpError(err, 400, pickLocalizedText(locale, '批量更新用户状态失败', 'Failed to bulk update user status'));
+        return res.status(error.status).json({ success: false, msg: error.message });
+    }
+});
+
+// ── Bulk update users (group / expiry / traffic quota) ──
+router.post('/users/bulk-update', authMiddleware, operatorOrAbove, async (req, res) => {
+    if (!assertOperatorCanManageUserTargets(req, res, {
+        targetIds: Array.isArray(req.body?.userIds) ? req.body.userIds : [],
+    })) {
+        return;
+    }
+    const locale = resolveRequestLocale(req);
+    try {
+        const result = await bulkUpdateUsers(
+            req.body || {},
+            String(req.user?.username || 'admin'),
+            { locale, actorRole: req.user?.role }
+        );
+        invalidatePublicSubCache();
+        appendSecurityAudit('users_bulk_updated', req, {
+            total: result.total,
+            successCount: result.successCount,
+            failedCount: result.failedCount,
+            fields: result.appliedFields,
+        });
+        return res.json({
+            success: true,
+            msg: pickLocalizedText(
+                locale,
+                `批量更新完成：成功 ${result.successCount}/${result.total}`,
+                `Bulk update completed: ${result.successCount}/${result.total} succeeded`
+            ),
+            obj: result,
+        });
+    } catch (err) {
+        const error = toHttpError(err, 400, pickLocalizedText(locale, '批量更新用户失败', 'Failed to bulk update users'));
         return res.status(error.status).json({ success: false, msg: error.message });
     }
 });
@@ -1409,12 +1484,105 @@ router.post('/2fa/disable', authMiddleware, async (req, res) => {
         return res.json({
             success: true,
             msg: pickLocalizedText(locale, '2FA 已关闭', '2FA disabled'),
+            token: result.token,
+            persistent: result.persistent === true,
             obj: { enabled: false },
         });
     } catch (err) {
         const error = toHttpError(err, 400, pickLocalizedText(locale, '关闭 2FA 失败', 'Failed to disable 2FA'));
         return res.status(error.status).json({ success: false, msg: error.message });
     }
+});
+
+/**
+ * POST /api/auth/2fa/regenerate-backup-codes — 重新生成 2FA 备用恢复码
+ */
+router.post('/2fa/regenerate-backup-codes', authMiddleware, async (req, res) => {
+    const locale = resolveRequestLocale(req);
+    try {
+        const result = await regenerateTwoFactorBackupCodes(req.body, req.user, { locale });
+        appendSecurityAudit('account_2fa_backup_codes_regenerated', req, {
+            username: req.user?.username || '',
+            ...(result.audit || {}),
+        });
+        return res.json({
+            success: true,
+            msg: pickLocalizedText(locale, '已重新生成 10 个备用码，旧备用码已作废', '10 new backup codes generated; previous codes invalidated'),
+            obj: {
+                backupCodes: result.backupCodes,
+                remaining: result.remaining,
+            },
+        });
+    } catch (err) {
+        const error = toHttpError(err, 400, pickLocalizedText(locale, '重新生成备用码失败', 'Failed to regenerate backup codes'));
+        return res.status(error.status).json({ success: false, msg: error.message });
+    }
+});
+
+/**
+ * GET /api/auth/telegram/status — 获取当前用户的 Telegram 绑定状态
+ */
+router.get('/telegram/status', authMiddleware, (req, res) => {
+    const stored = userStore.getById(req.user?.userId) || userStore.getByUsername(req.user?.username);
+    if (!stored) {
+        return res.status(404).json({ success: false, msg: 'Account not found' });
+    }
+    const tgSettings = systemSettingsStore.getTelegram();
+    return res.json({
+        success: true,
+        obj: {
+            bound: Boolean(String(stored.tgId || '').trim()),
+            tgId: String(stored.tgId || '').trim(),
+            botEnabled: tgSettings.enabled === true && tgSettings.botTokenConfigured === true,
+        },
+    });
+});
+
+/**
+ * POST /api/auth/telegram/bind-code — 生成一次性 Telegram 绑定码（10 分钟有效）
+ */
+router.post('/telegram/bind-code', authMiddleware, (req, res) => {
+    const locale = resolveRequestLocale(req);
+    const stored = userStore.getById(req.user?.userId) || userStore.getByUsername(req.user?.username);
+    if (!stored) {
+        return res.status(404).json({ success: false, msg: pickLocalizedText(locale, '账号不存在', 'Account not found') });
+    }
+    try {
+        const issued = userStore.issueTelegramBindCode(stored.id, 10 * 60 * 1000);
+        appendSecurityAudit('account_telegram_bind_code_issued', req, {
+            userId: stored.id,
+            username: stored.username,
+        });
+        return res.json({
+            success: true,
+            msg: pickLocalizedText(locale, '已生成绑定码，请在 10 分钟内私聊 Bot 发送 /bind', 'Bind code generated; DM the bot with /bind within 10 minutes'),
+            obj: issued,
+        });
+    } catch (err) {
+        const error = toHttpError(err, 400, pickLocalizedText(locale, '生成绑定码失败', 'Failed to generate bind code'));
+        return res.status(error.status).json({ success: false, msg: error.message });
+    }
+});
+
+/**
+ * DELETE /api/auth/telegram/bind — 解绑当前账号的 Telegram
+ */
+router.delete('/telegram/bind', authMiddleware, (req, res) => {
+    const locale = resolveRequestLocale(req);
+    const stored = userStore.getById(req.user?.userId) || userStore.getByUsername(req.user?.username);
+    if (!stored) {
+        return res.status(404).json({ success: false, msg: pickLocalizedText(locale, '账号不存在', 'Account not found') });
+    }
+    userStore.setTelegramBinding(stored.id, '');
+    appendSecurityAudit('account_telegram_unbound', req, {
+        userId: stored.id,
+        username: stored.username,
+    });
+    return res.json({
+        success: true,
+        msg: pickLocalizedText(locale, '已解绑 Telegram 账号', 'Telegram account unlinked'),
+        obj: { bound: false, tgId: '' },
+    });
 });
 
 // ============================================================================
@@ -1672,7 +1840,15 @@ router.delete('/passkey/:id', authMiddleware, (req, res) => {
             username: req.user.username,
             passkeyId,
         });
-        return res.json({ success: true, msg: pickLocalizedText(locale, 'Passkey 已解绑', 'Passkey removed') });
+        const refreshedUser = userStore.getById(userId);
+        const session = refreshedUser
+            ? createDirectUserSession(refreshedUser, { rememberMe: req.user?.persistent === true })
+            : null;
+        return res.json({
+            success: true,
+            msg: pickLocalizedText(locale, 'Passkey 已解绑', 'Passkey removed'),
+            ...(session?.token ? { token: session.token, persistent: session.persistent === true } : {}),
+        });
     } catch (err) {
         const error = toHttpError(err, 400, pickLocalizedText(locale, '解绑 Passkey 失败', 'Failed to remove passkey'));
         return res.status(error.status).json({ success: false, msg: error.message });

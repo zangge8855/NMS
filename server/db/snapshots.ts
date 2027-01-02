@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { dbQuery, getDbConnectionStatus, isDbEnabled, isDbReady, type DbConnectionStatus } from './client.js';
+import { dbQuery, getDbConnectionStatus, isDbEnabled, isDbReady, onDbRecovered, type DbConnectionStatus } from './client.js';
 import { getDbSchemaName } from './schema.js';
 import { getStoreModes, type StoreModes } from './runtimeModes.js';
 import alertEngine from '../lib/alertEngine.js';
@@ -212,9 +212,42 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errMsg = 'Timeou
 }
 
 const pendingWritesMap = new Map<string, any>();
+const pausedWritesMap = new Map<string, any>();
+const retryAttemptsByKey = new Map<string, number>();
+let retryTimer: NodeJS.Timeout | null = null;
 let isProcessingQueue = false;
 let queuePauseDepth = 0;
 let flushResolvers: Array<() => void> = [];
+
+const MAX_BACKGROUND_RETRY_ATTEMPTS = 8;
+
+function scheduleRetryDrain(): void {
+    if (retryTimer || pendingWritesMap.size === 0 || queuePauseDepth > 0) return;
+    let maxAttempts = 1;
+    for (const attempts of retryAttemptsByKey.values()) {
+        if (attempts > maxAttempts) maxAttempts = attempts;
+    }
+    const delayMs = Math.min(30_000, 3_000 * Math.pow(2, Math.min(maxAttempts - 1, 3)));
+    retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (pendingWritesMap.size > 0 && queuePauseDepth === 0 && isDbEnabled() && isDbReady()) {
+            void processQueue();
+        }
+    }, delayMs);
+    if (typeof retryTimer?.unref === 'function') {
+        retryTimer.unref();
+    }
+}
+
+onDbRecovered(() => {
+    if (pendingWritesMap.size > 0 && queuePauseDepth === 0) {
+        if (retryTimer) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+        }
+        void processQueue();
+    }
+});
 
 export function pauseSnapshotQueue(): void {
     queuePauseDepth += 1;
@@ -225,6 +258,13 @@ export function resumeSnapshotQueue(): void {
         queuePauseDepth -= 1;
     }
     if (queuePauseDepth === 0) {
+        if (pausedWritesMap.size > 0) {
+            for (const [key, body] of pausedWritesMap.entries()) {
+                pendingWritesMap.set(key, body);
+            }
+            pausedWritesMap.clear();
+            state.pendingWrites = pendingWritesMap.size;
+        }
         if (pendingWritesMap.size > 0) {
             void processQueue();
         } else if (!isProcessingQueue && flushResolvers.length > 0) {
@@ -242,21 +282,33 @@ export function isSnapshotQueuePaused(): boolean {
 export function clearPendingSnapshotWrites(keys?: string[]): void {
     if (!keys || keys.length === 0) {
         pendingWritesMap.clear();
+        pausedWritesMap.clear();
+        retryAttemptsByKey.clear();
     } else {
         for (const key of keys) {
-            pendingWritesMap.delete(String(key || '').trim());
+            const normalized = String(key || '').trim();
+            pendingWritesMap.delete(normalized);
+            pausedWritesMap.delete(normalized);
+            retryAttemptsByKey.delete(normalized);
         }
     }
-    state.pendingWrites = pendingWritesMap.size;
+    state.pendingWrites = pendingWritesMap.size + pausedWritesMap.size;
 }
 
 async function processQueue(): Promise<void> {
     if (isProcessingQueue || queuePauseDepth > 0) return;
+    if (!isDbEnabled() || !isDbReady()) {
+        if (pendingWritesMap.size > 0) {
+            scheduleRetryDrain();
+        }
+        return;
+    }
     isProcessingQueue = true;
     try {
-        while (pendingWritesMap.size > 0 && queuePauseDepth === 0) {
+        while (pendingWritesMap.size > 0 && queuePauseDepth === 0 && isDbEnabled() && isDbReady()) {
             const entries = Array.from(pendingWritesMap.entries());
             pendingWritesMap.clear();
+            let hadRetryableFailure = false;
             for (const [key, body] of entries) {
                 let success = false;
                 let lastErr: any = null;
@@ -286,6 +338,7 @@ async function processQueue(): Promise<void> {
 
                 if (success) {
                     alertEngine.recordSuccess();
+                    retryAttemptsByKey.delete(key);
                     state.writesSucceeded += 1;
                     state.lastWriteAt = new Date().toISOString();
                 } else {
@@ -293,12 +346,27 @@ async function processQueue(): Promise<void> {
                     alertEngine.recordFailure(key, errMsg);
                     state.writesFailed += 1;
                     state.lastError = errMsg;
+                    const attempts = (retryAttemptsByKey.get(key) || 0) + 1;
+                    if (attempts <= MAX_BACKGROUND_RETRY_ATTEMPTS) {
+                        retryAttemptsByKey.set(key, attempts);
+                        // Preserve newer payload if another write arrived while this attempt was in flight
+                        if (!pendingWritesMap.has(key)) {
+                            pendingWritesMap.set(key, body);
+                        }
+                        hadRetryableFailure = true;
+                    } else {
+                        retryAttemptsByKey.delete(key);
+                    }
                 }
+            }
+            if (hadRetryableFailure) {
+                scheduleRetryDrain();
+                break;
             }
         }
     } finally {
         isProcessingQueue = false;
-        state.pendingWrites = pendingWritesMap.size;
+        state.pendingWrites = pendingWritesMap.size + pausedWritesMap.size;
         if (flushResolvers.length > 0) {
             const resolvers = flushResolvers;
             flushResolvers = [];
@@ -308,16 +376,26 @@ async function processQueue(): Promise<void> {
 }
 
 export function queueSnapshotWrite(storeKey: string, payload: any, options: SnapshotRedactionOptions = {}): void {
-    if (!isDbEnabled() || !isDbReady()) return;
-    if (queuePauseDepth > 0) return;
+    if (!isDbEnabled()) return;
     const key = String(storeKey || '').trim();
     if (!key) return;
 
     const body = applyPrivacyRedaction(key, payload, options);
-
     state.writesQueued += 1;
+
+    if (queuePauseDepth > 0) {
+        pausedWritesMap.set(key, body);
+        state.pendingWrites = pendingWritesMap.size + pausedWritesMap.size;
+        return;
+    }
+
     pendingWritesMap.set(key, body);
-    state.pendingWrites = pendingWritesMap.size;
+    state.pendingWrites = pendingWritesMap.size + pausedWritesMap.size;
+
+    if (!isDbReady()) {
+        scheduleRetryDrain();
+        return;
+    }
 
     void processQueue();
 }

@@ -424,6 +424,7 @@ export default function ModalShell({
                 <ModalCloseContext.Provider value={contextValue}>
                     <div
                         ref={overlayRef}
+                        role="presentation"
                         className={`modal-overlay${dirtyNudge ? ' is-dirty-nudge' : ''}`}
                         data-state={isOpen ? 'open' : 'closed'}
                         data-dirty={isDirty ? 'true' : 'false'}
@@ -479,7 +480,6 @@ export default function ModalShell({
                 >
                     <div
                         className="modal confirm-modal modal-discard-confirm"
-                        onClick={(event) => event.stopPropagation()}
                     >
                         <div className="modal-header">
                             <h3 className="modal-title">{resolvedDiscardTitle}</h3>

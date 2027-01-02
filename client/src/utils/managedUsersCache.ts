@@ -67,28 +67,33 @@ export async function fetchManagedUsers(api: any, options: FetchManagedUsersOpti
     }
 
     const requestGeneration = cacheGeneration;
-    const request = api.get('/auth/users')
+    const request = api.get('/auth/users', { params: { page: 1, pageSize: 200 } })
         .then(async (response: any) => {
             if (requestGeneration !== cacheGeneration) {
                 return [];
             }
             let combined = Array.isArray(response?.data?.obj) ? [...response.data.obj] : [];
-            const totalPages = Math.min(20, Number(response?.data?.totalPages || 1));
-            const pageSize = Number(response?.data?.pageSize || 50);
+            const totalPages = Math.max(1, Number(response?.data?.totalPages || 1));
+            const pageSize = Math.max(1, Number(response?.data?.pageSize || 200));
             if (totalPages > 1) {
-                const pagePromises: Promise<any>[] = [];
-                for (let page = 2; page <= totalPages; page += 1) {
-                    pagePromises.push(
-                        api.get('/auth/users', { params: { page, pageSize } }).catch(() => null)
-                    );
-                }
-                const extraPages = await Promise.all(pagePromises);
-                if (requestGeneration !== cacheGeneration) {
-                    return [];
-                }
-                for (const extra of extraPages) {
-                    if (Array.isArray(extra?.data?.obj)) {
-                        combined = combined.concat(extra.data.obj);
+                // Fetch remaining pages in bounded batches of 5 so clusters with >1,000 users
+                // are never silently truncated while avoiding request storms.
+                for (let batchStart = 2; batchStart <= totalPages; batchStart += 5) {
+                    const batchPromises: Promise<any>[] = [];
+                    const batchEnd = Math.min(totalPages, batchStart + 4);
+                    for (let page = batchStart; page <= batchEnd; page += 1) {
+                        batchPromises.push(
+                            api.get('/auth/users', { params: { page, pageSize } }).catch(() => null)
+                        );
+                    }
+                    const extraPages = await Promise.all(batchPromises);
+                    if (requestGeneration !== cacheGeneration) {
+                        return [];
+                    }
+                    for (const extra of extraPages) {
+                        if (Array.isArray(extra?.data?.obj)) {
+                            combined = combined.concat(extra.data.obj);
+                        }
                     }
                 }
             }

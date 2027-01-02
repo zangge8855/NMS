@@ -1,15 +1,23 @@
 import http from 'http';
 import https from 'https';
 import axios, { type AxiosInstance } from 'axios';
+import config from '../config.js';
 import serverStore from '../store/serverStore.js';
 import { isSuiPanelServer } from './panelType.js';
 import { ensureSuiPanelClient } from './suiPanelAdapter.js';
+import { createSsrfSafeLookup } from './ssrfProtection.js';
+
+const panelSafeLookup = createSsrfSafeLookup({
+    label: 'Panel server',
+    allowPrivate: () => config.servers?.allowPrivateServerUrl === true,
+});
 
 const sharedHttpAgent = new http.Agent({
     keepAlive: true,
     maxSockets: 50,
     maxFreeSockets: 10,
     timeout: 60000,
+    lookup: panelSafeLookup as any,
 });
 
 const sharedHttpsAgent = new https.Agent({
@@ -17,6 +25,7 @@ const sharedHttpsAgent = new https.Agent({
     maxSockets: 50,
     maxFreeSockets: 10,
     timeout: 60000,
+    lookup: panelSafeLookup as any,
 });
 
 const CSRF_HEADER_NAME = 'X-CSRF-Token';

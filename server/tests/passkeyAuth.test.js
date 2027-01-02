@@ -145,7 +145,7 @@ describe('Passkey Authentication Endpoints', () => {
         const passkeysAfterRename = userStore.getPasskeys(testUser.id);
         assert.equal(passkeysAfterRename[0].deviceName, 'Updated MacBook Pro');
 
-        // Delete
+        // Delete (bumps tokenVersion, revokes prior token, and mints a fresh token for caller)
         const delRes = await invokeApp(app, {
             method: 'DELETE',
             url: `/api/auth/passkey/${fakePasskey.id}`,
@@ -155,6 +155,16 @@ describe('Passkey Authentication Endpoints', () => {
         });
         assert.equal(delRes.statusCode, 200);
         assert.equal(delRes.json.success, true);
+        assert.ok(delRes.json.token, 'should mint a fresh token after passkey deletion');
+
+        // Old token should now be revoked
+        const oldCheckRes = await invokeApp(app, {
+            method: 'GET',
+            url: '/api/auth/passkey/list',
+            headers: { Authorization: `Bearer ${userToken}` },
+        });
+        assert.equal(oldCheckRes.statusCode, 401);
+        userToken = delRes.json.token;
 
         // Verify deleted
         const passkeysAfterDel = userStore.getPasskeys(testUser.id);

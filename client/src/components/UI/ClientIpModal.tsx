@@ -90,7 +90,7 @@ export default function ClientIpModal({
 
     return (
         <ModalShell isOpen={isOpen} onClose={onClose}>
-            <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
+            <div className="modal modal-lg">
                 <div className="modal-header">
                     <div>
                         <h3 className="modal-title">{title || copy.title}</h3>

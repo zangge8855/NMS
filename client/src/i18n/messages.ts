@@ -1,13 +1,9 @@
-import zhCNMessages from './messages.zh';
-
 export const DEFAULT_LOCALE = 'zh-CN';
 export const VALID_LOCALES = ['zh-CN', 'en-US'];
 
-const messages: Record<string, any> = {
-  'zh-CN': zhCNMessages,
-};
+const messages: Record<string, any> = {};
 
-let enLoadPromise: Promise<void> | null = null;
+const localeLoadPromises: Partial<Record<string, Promise<void>>> = {};
 
 export function registerLocaleMessages(locale: string, dictionary: Record<string, any>): void {
   if (!locale || !dictionary || typeof dictionary !== 'object') return;
@@ -22,19 +18,20 @@ export function isLocaleLoaded(locale?: string | null): boolean {
 export async function ensureLocaleLoaded(locale?: string | null): Promise<void> {
   const language = (locale && VALID_LOCALES.includes(locale)) ? locale : DEFAULT_LOCALE;
   if (messages[language]) return;
-  if (language === 'en-US') {
-    if (!enLoadPromise) {
-      enLoadPromise = import('./messages.en')
-        .then((mod) => {
-          messages['en-US'] = mod.default;
-        })
-        .catch((err) => {
-          enLoadPromise = null;
-          throw err;
-        });
-    }
-    await enLoadPromise;
+  if (!localeLoadPromises[language]) {
+    const loader = language === 'en-US'
+      ? () => import('./messages.en')
+      : () => import('./messages.zh');
+    localeLoadPromises[language] = loader()
+      .then((mod) => {
+        messages[language] = mod.default;
+      })
+      .catch((err) => {
+        delete localeLoadPromises[language];
+        throw err;
+      });
   }
+  await localeLoadPromises[language];
 }
 
 function walkMessageTree(tree: any, path: string): any {

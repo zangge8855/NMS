@@ -24,6 +24,8 @@ const UDP_OR_NON_TCP_PROTOCOLS = new Set([
 
 const UDP_TRANSPORTS = new Set(['kcp', 'mkcp', 'quic']);
 
+export type ManualFailoverOverride = 'exclude' | 'include';
+
 export interface InboundProbeItem {
     key: string;
     serverId: string;
@@ -39,7 +41,10 @@ export interface InboundProbeItem {
     latencyMs: number;
     consecutiveFailures: number;
     excluded: boolean;
+    manualOverride: ManualFailoverOverride | null;
+    serverHealth: string;
     lastCheckedAt: string | null;
+    lastFailedAt: string | null;
     lastError: string;
 }
 
@@ -252,6 +257,7 @@ export class InboundPortProbeService {
     bootTimer: NodeJS.Timeout | null;
     currentIntervalMs: number;
     itemsByKey: Map<string, InboundProbeItem>;
+    manualOverrides: Map<string, ManualFailoverOverride>;
     circuitBreakerOpen: boolean;
     lastRunAt: string | null;
     lastFailureRatio: number;
@@ -266,6 +272,7 @@ export class InboundPortProbeService {
         this.bootTimer = null;
         this.currentIntervalMs = 120 * 1000;
         this.itemsByKey = new Map();
+        this.manualOverrides = new Map();
         this.circuitBreakerOpen = false;
         this.lastRunAt = null;
         this.lastFailureRatio = 0;
@@ -282,6 +289,12 @@ export class InboundPortProbeService {
         for (const key of Array.from(this.itemsByKey.keys())) {
             if (key.startsWith(prefix)) {
                 this.itemsByKey.delete(key);
+                removed = true;
+            }
+        }
+        for (const key of Array.from(this.manualOverrides.keys())) {
+            if (key.startsWith(prefix)) {
+                this.manualOverrides.delete(key);
                 removed = true;
             }
         }
@@ -441,55 +454,83 @@ export class InboundPortProbeService {
             }
             const failureRatio = probeableTargets.length > 0 ? failedThisRound / probeableTargets.length : 0;
             const prevCircuitOpen = this.circuitBreakerOpen;
-            const nextCircuitOpen = probeableTargets.length >= 3 && failureRatio > cfg.circuitBreakerRatio;
+            // Cover both small clusters (1-2 ports: trip on 100% failure so NMS egress outage never
+            // wipes all nodes) and larger clusters (>= threshold using inclusive >= comparison).
+            const nextCircuitOpen = (probeableTargets.length >= 2 && failureRatio >= cfg.circuitBreakerRatio)
+                || (probeableTargets.length === 1 && failureRatio >= 1);
             this.circuitBreakerOpen = nextCircuitOpen;
             this.lastFailureRatio = Number(failureRatio.toFixed(3));
             this.lastRunAt = nowIso;
 
+            const serverById = new Map<string, any>(allServers.map((s: any) => [String(s.id), s]));
             const nextMap = new Map<string, InboundProbeItem>();
             const newlyExcluded: InboundProbeItem[] = [];
             const newlyRecovered: InboundProbeItem[] = [];
 
             for (const target of probeTargets) {
                 const prev = this.itemsByKey.get(target.key);
+                const manualOverride = this.manualOverrides.get(target.key) || null;
+                const parentServer = serverById.get(target.serverId);
+                const serverHealth = String(parentServer?.health || 'healthy').trim().toLowerCase() || 'healthy';
+
                 if (!target.probeable) {
+                    const isUdp = target.skippedReason === 'udp_protocol' || target.skippedReason === 'udp_transport';
+                    // UDP/QUIC inbounds track parent node health + manual override (no active packet probing).
+                    const udpNodeUnhealthy = isUdp && (serverHealth === 'unreachable' || serverHealth === 'maintenance');
+                    const excluded = manualOverride === 'exclude'
+                        ? true
+                        : (manualOverride === 'include' ? false : udpNodeUnhealthy);
                     nextMap.set(target.key, {
                         ...target,
-                        reachable: null,
+                        reachable: isUdp ? !udpNodeUnhealthy : null,
                         latencyMs: -1,
                         consecutiveFailures: 0,
-                        excluded: false,
+                        excluded,
+                        manualOverride,
+                        serverHealth,
                         lastCheckedAt: nowIso,
-                        lastError: '',
+                        lastFailedAt: prev?.lastFailedAt || null,
+                        lastError: udpNodeUnhealthy ? `Node status: ${serverHealth}` : '',
                     });
                     continue;
                 }
 
                 const res = endpointResults.get(`${target.host}:${target.port}`) || { ok: false, latencyMs: -1, error: 'Probe missing' };
+                const nextLastFailedAt = res.ok ? (prev?.lastFailedAt || null) : nowIso;
 
                 if (nextCircuitOpen) {
-                    // Circuit breaker tripped: freeze consecutive failure counters and NEVER exclude ports
+                    // Circuit breaker tripped: freeze consecutive failure counters and NEVER auto-exclude ports
+                    const excluded = manualOverride === 'exclude';
                     nextMap.set(target.key, {
                         ...target,
                         reachable: res.ok,
                         latencyMs: res.latencyMs,
                         consecutiveFailures: prev?.consecutiveFailures || 0,
-                        excluded: false,
+                        excluded,
+                        manualOverride,
+                        serverHealth,
                         lastCheckedAt: nowIso,
+                        lastFailedAt: nextLastFailedAt,
                         lastError: res.ok ? '' : String(res.error || 'TCP probe failed'),
                     });
                     continue;
                 }
 
                 const consecutiveFailures = res.ok ? 0 : (Number(prev?.consecutiveFailures || 0) + 1);
-                const excluded = !res.ok && consecutiveFailures >= cfg.failureThreshold;
+                const autoExcluded = !res.ok && consecutiveFailures >= cfg.failureThreshold;
+                const excluded = manualOverride === 'exclude'
+                    ? true
+                    : (manualOverride === 'include' ? false : autoExcluded);
                 const item: InboundProbeItem = {
                     ...target,
                     reachable: res.ok,
                     latencyMs: res.latencyMs,
                     consecutiveFailures,
                     excluded,
+                    manualOverride,
+                    serverHealth,
                     lastCheckedAt: nowIso,
+                    lastFailedAt: nextLastFailedAt,
                     lastError: res.ok ? '' : String(res.error || 'TCP probe failed'),
                 };
                 nextMap.set(target.key, item);
@@ -570,19 +611,96 @@ export class InboundPortProbeService {
 
     isInboundExcluded(serverId: string, inboundId: string | number): boolean {
         const cfg = this._getConfig();
-        if (!cfg.failoverEnabled || this.circuitBreakerOpen) return false;
         const key = `${String(serverId || '').trim()}:${String(inboundId ?? '').trim()}`;
+        const manual = this.manualOverrides.get(key);
+        if (manual === 'exclude') return true;
+        if (manual === 'include') return false;
+        if (!cfg.failoverEnabled || this.circuitBreakerOpen) return false;
         return this.itemsByKey.get(key)?.excluded === true;
     }
 
     getExcludedInboundKeys(): Set<string> {
         const cfg = this._getConfig();
         const set = new Set<string>();
+        for (const [key, mode] of this.manualOverrides.entries()) {
+            if (mode === 'exclude') set.add(key);
+        }
         if (!cfg.failoverEnabled || this.circuitBreakerOpen) return set;
         for (const item of this.itemsByKey.values()) {
+            const manual = this.manualOverrides.get(item.key);
+            if (manual === 'include') continue;
             if (item.excluded) set.add(item.key);
         }
         return set;
+    }
+
+    isCircuitBreakerOpen(): boolean {
+        return this.circuitBreakerOpen === true;
+    }
+
+    setManualOverride(serverId: string, inboundId: string | number, mode: ManualFailoverOverride | null): InboundProbeItem | null {
+        const key = `${String(serverId || '').trim()}:${String(inboundId ?? '').trim()}`;
+        if (!key || key === ':') return null;
+        if (mode === 'exclude' || mode === 'include') {
+            this.manualOverrides.set(key, mode);
+        } else {
+            this.manualOverrides.delete(key);
+        }
+        const existing = this.itemsByKey.get(key);
+        if (existing) {
+            const cfg = this._getConfig();
+            const isUdp = existing.skippedReason === 'udp_protocol' || existing.skippedReason === 'udp_transport';
+            const autoExcluded = existing.probeable
+                ? (!this.circuitBreakerOpen && existing.reachable === false && existing.consecutiveFailures >= cfg.failureThreshold)
+                : (isUdp && (existing.serverHealth === 'unreachable' || existing.serverHealth === 'maintenance'));
+            const nextExcluded = mode === 'exclude' ? true : (mode === 'include' ? false : autoExcluded);
+            const updated: InboundProbeItem = {
+                ...existing,
+                manualOverride: mode || null,
+                excluded: nextExcluded,
+            };
+            this.itemsByKey.set(key, updated);
+            this.onStateChanged?.();
+            return updated;
+        }
+        this.onStateChanged?.();
+        return null;
+    }
+
+    async probeSingleInbound(serverId: string, inboundId: string | number): Promise<InboundProbeItem | null> {
+        const d = this._getDeps();
+        const cfg = this._getConfig();
+        const key = `${String(serverId || '').trim()}:${String(inboundId ?? '').trim()}`;
+        const existing = this.itemsByKey.get(key);
+        if (!existing) {
+            await this.probeAll({ force: true });
+            return this.itemsByKey.get(key) || null;
+        }
+        const nowIso = new Date(d.now()).toISOString();
+        if (!existing.probeable || !existing.host) {
+            return existing;
+        }
+        const res = await d.tcpProbe(existing.host, existing.port, cfg.probeTimeoutMs);
+        const manualOverride = this.manualOverrides.get(key) || null;
+        const consecutiveFailures = res.ok ? 0 : (Number(existing.consecutiveFailures || 0) + 1);
+        const autoExcluded = !this.circuitBreakerOpen && !res.ok && consecutiveFailures >= cfg.failureThreshold;
+        const excluded = manualOverride === 'exclude'
+            ? true
+            : (manualOverride === 'include' ? false : autoExcluded);
+        const updated: InboundProbeItem = {
+            ...existing,
+            reachable: res.ok,
+            latencyMs: res.latencyMs,
+            consecutiveFailures,
+            excluded,
+            manualOverride,
+            lastCheckedAt: nowIso,
+            lastFailedAt: res.ok ? existing.lastFailedAt : nowIso,
+            lastError: res.ok ? '' : String(res.error || 'TCP probe failed'),
+        };
+        this.itemsByKey.set(key, updated);
+        this.onStateChanged?.();
+        return updated;
     }
 
     getStatus(): { summary: PortProbeSummary; items: InboundProbeItem[]; config: any } {
@@ -672,6 +790,7 @@ export class InboundPortProbeService {
         this.stop();
         this.inFlight = false;
         this.itemsByKey.clear();
+        this.manualOverrides.clear();
         this.circuitBreakerOpen = false;
         this.lastRunAt = null;
         this.lastFailureRatio = 0;

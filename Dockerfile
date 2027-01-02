@@ -28,16 +28,17 @@ ENV NODE_ENV=production \
     DATA_DIR=/app/data
 WORKDIR /app
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-noto-cjk \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY --from=server-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=server-deps --chown=node:node /app/server/node_modules ./server/node_modules
 COPY --chown=node:node server/ ./server/
 COPY --from=client-build --chown=node:node /app/client/dist ./client/dist
 
-RUN mkdir -p /app/data /app/logs \
+# Remove non-runtime test & mock helper scripts to keep the production image lean
+RUN rm -rf /app/server/tests \
+    /app/server/scripts/fakeSuiPanel.js \
+    /app/server/scripts/review_*.js \
+    /app/server/scripts/seed_demo.js \
+    && mkdir -p /app/data /app/logs \
     && chown -R node:node /app/data /app/logs
 
 VOLUME ["/app/data", "/app/logs"]
@@ -47,7 +48,7 @@ USER node
 
 # Node 22 ships fetch, so the slim image needs no curl/wget for the probe.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-    CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+    CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/api/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 # start_production.js runs the startup preflight (weak credentials, unreadable
 # data files, missing client build) and generates/persists JWT_SECRET and

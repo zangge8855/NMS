@@ -132,7 +132,7 @@ export function PanelFormModal({
     if (!isOpen) return null;
     return (
         <ModalShell isOpen={isOpen} onClose={saving ? undefined : onClose}>
-            <div className={`modal ${wide ? 'modal-lg' : ''} pf-modal`} onClick={(event) => event.stopPropagation()}>
+            <div className={`modal ${wide ? 'modal-lg' : ''} pf-modal`}>
                 <form
                     onSubmit={(event) => {
                         event.preventDefault();

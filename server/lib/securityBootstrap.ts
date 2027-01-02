@@ -140,9 +140,15 @@ function rotateCredentialSecret(nextSecret: string) {
     const telegram = systemSettingsStore.getTelegram();
     const settingsRotation = systemSettingsStore.rotateCredentials({ dryRun: false });
     const certificateRotation = certificateStore.rotateCredentials({ dryRun: false });
+    const userRotation = userStore.rotateCredentials({ dryRun: false });
     const telegramRotated = Boolean(telegram.botTokenConfigured && settingsRotation.rotatedFields > 0);
 
-    config.credentials.legacySecrets = previousLegacySecrets.filter((item) => item && item !== nextSecret);
+    // Keep previousSecret in CREDENTIALS_LEGACY_SECRETS so previously created
+    // `.nmsbak` archives remain decryptable after secret rotation.
+    const nextLegacySecrets = Array.from(
+        new Set([previousSecret, ...previousLegacySecrets].filter((item) => item && item !== nextSecret))
+    );
+    config.credentials.legacySecrets = nextLegacySecrets;
     process.env.CREDENTIALS_LEGACY_SECRETS = config.credentials.legacySecrets.join(',');
 
     return {
@@ -151,6 +157,7 @@ function rotateCredentialSecret(nextSecret: string) {
         telegramRotated,
         settingsRotation,
         certificateRotation,
+        userRotation,
         legacySecrets: config.credentials.legacySecrets,
     };
 }
@@ -197,7 +204,6 @@ export function applySecurityBootstrap(payload: any = {}, currentUser: any = {})
     };
 
     const envFile = resolveSecurityEnvFile();
-    writeEnvSecurityOverrides(envFile, envUpdates);
 
     const updatedAdmin = userStore.update(currentAdmin.id, {
         username: nextValues.adminUsername,
@@ -226,6 +232,8 @@ export function applySecurityBootstrap(payload: any = {}, currentUser: any = {})
         throw new Error('安全启动向导仍存在未解决项，请检查输入值');
     }
 
+    // Persist runtime.env only after admin update and credential/token rotations succeed
+    // so a mid-rotation failure cannot leave runtime.env diverged from stored ciphertexts.
     writeEnvSecurityOverrides(envFile, {
         ...envUpdates,
         CREDENTIALS_LEGACY_SECRETS: Array.isArray(config.credentials?.legacySecrets)

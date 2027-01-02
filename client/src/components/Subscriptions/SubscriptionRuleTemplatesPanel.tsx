@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     HiOutlineArrowPath,
     HiOutlineCheck,
     HiOutlineCodeBracket,
     HiOutlineDocumentDuplicate,
+    HiOutlineExclamationTriangle,
     HiOutlinePlus,
     HiOutlineStar,
     HiOutlineTrash,
@@ -12,6 +13,8 @@ import toast from 'react-hot-toast';
 import api from '../../api/client';
 import { useI18n } from '../../contexts/LanguageContext';
 import { useConfirm } from '../../contexts/ConfirmContext';
+import { useOptionalServer } from '../../contexts/ServerContext';
+import { getManagedUsersSnapshotMeta } from '../../utils/managedUsersCache';
 import CopyFeedbackButton from '../UI/CopyFeedbackButton';
 import { getErrorMessage } from '../../utils/format';
 
@@ -123,6 +126,8 @@ export default function SubscriptionRuleTemplatesPanel({
     localeRef.current = locale;
     const previewSeqRef = useRef(0);
     const confirmAction = useConfirm();
+    const serverContext = useOptionalServer();
+    const servers = useMemo(() => serverContext?.servers ?? [], [serverContext?.servers]);
 
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -135,6 +140,87 @@ export default function SubscriptionRuleTemplatesPanel({
     const [directRulesText, setDirectRulesText] = useState('');
     const [proxyRulesText, setProxyRulesText] = useState('');
     const [savedSnapshot, setSavedSnapshot] = useState<string>('');
+    const [selectedPreviewEmail, setSelectedPreviewEmail] = useState<string>(previewEmail || '');
+
+    useEffect(() => {
+        if (previewEmail && !selectedPreviewEmail) {
+            setSelectedPreviewEmail(previewEmail);
+        }
+    }, [previewEmail, selectedPreviewEmail]);
+
+    const previewUserOptions = useMemo(() => {
+        const cached = getManagedUsersSnapshotMeta().users || [];
+        const emails = new Set<string>();
+        const list: Array<{ email: string; label: string }> = [];
+        if (previewEmail) {
+            const norm = String(previewEmail).trim().toLowerCase();
+            if (norm && !emails.has(norm)) {
+                emails.add(norm);
+                list.push({ email: norm, label: norm });
+            }
+        }
+        cached.forEach((u: any) => {
+            const email = String(u?.subscriptionEmail || u?.email || '').trim().toLowerCase();
+            if (!email || emails.has(email)) return;
+            emails.add(email);
+            list.push({ email, label: u?.username ? `${u.username} (${email})` : email });
+        });
+        return list.slice(0, 60);
+    }, [previewEmail]);
+
+    const validationErrors = useMemo(() => {
+        const regionErrors: Record<number, string> = {};
+        const regions: RegionGroup[] = Array.isArray(draft?.regionGroups) ? draft.regionGroups : [];
+        if (draft?.regionAutoGroup) {
+            regions.forEach((reg, idx) => {
+                const pat = String(reg?.pattern || '').trim();
+                if (!pat) return;
+                try {
+                    new RegExp(pat, 'i');
+                } catch (err: any) {
+                    regionErrors[idx] = String(err?.message || (isEn ? 'Invalid regular expression' : '正则表达式语法错误'));
+                }
+            });
+        }
+
+        let singboxJsonError = '';
+        const sbOverride = String(draft?.singboxOverrideJson || '').trim();
+        if (sbOverride) {
+            try {
+                const parsed = JSON.parse(sbOverride);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    singboxJsonError = isEn ? 'sing-box override must be a JSON object.' : 'sing-box 覆写必须是 JSON 对象。';
+                }
+            } catch (err: any) {
+                singboxJsonError = isEn
+                    ? `Invalid JSON: ${err?.message || 'parse error'}`
+                    : `JSON 语法错误：${err?.message || '解析失败'}`;
+            }
+        }
+
+        let mihomoYamlError = '';
+        const yamlOverride = String(draft?.mihomoOverrideYaml || '').trim();
+        if (yamlOverride) {
+            const badLineIdx = yamlOverride.split(/\r?\n/).findIndex((raw) => {
+                const line = raw.trim();
+                if (!line || line.startsWith('#') || line.startsWith('-')) return false;
+                return !/^[A-Za-z0-9_.-]+\s*:(?:\s|$)/.test(line);
+            });
+            if (badLineIdx >= 0) {
+                mihomoYamlError = isEn
+                    ? `Line ${badLineIdx + 1}: expected "key: value" or "- item" YAML syntax.`
+                    : `第 ${badLineIdx + 1} 行 YAML 语法异常，请使用 key: value 或 - 列表格式。`;
+            }
+        }
+
+        const hasBlockingError = Object.keys(regionErrors).length > 0 || Boolean(singboxJsonError) || Boolean(mihomoYamlError);
+        return { regionErrors, singboxJsonError, mihomoYamlError, hasBlockingError };
+    }, [draft?.mihomoOverrideYaml, draft?.regionAutoGroup, draft?.regionGroups, draft?.singboxOverrideJson, isEn]);
+
+    const serverMatchNames = useMemo(
+        () => servers.map((s: any) => String(s?.name || s?.remark || s?.id || '').trim()).filter(Boolean),
+        [servers]
+    );
 
     const serializeEditorState = useCallback((nextDraft: any, directText: string, proxyText: string) => JSON.stringify({
         name: String(nextDraft?.name || ''),
@@ -176,6 +262,7 @@ export default function SubscriptionRuleTemplatesPanel({
         content: string;
         usedSampleLinks: boolean;
         linkCount: number;
+        warnings?: string[];
     } | null>(null);
 
     const hydrateEditor = useCallback((tpl: RuleTemplate) => {
@@ -285,6 +372,10 @@ export default function SubscriptionRuleTemplatesPanel({
             toast.error(isEn ? 'Template name is required' : '请先填写规则模板名称');
             return;
         }
+        if (!isBuiltinEditing && validationErrors.hasBlockingError) {
+            toast.error(isEn ? 'Please fix regex or override syntax errors before saving' : '保存前请先修正正则或高级覆写语法错误');
+            return;
+        }
         setSaving(true);
         try {
             const payload = { ...buildPayload(), name: trimmedName || draft.name };
@@ -344,13 +435,14 @@ export default function SubscriptionRuleTemplatesPanel({
         }
     };
 
-    const handlePreviewCompile = async (fmt = previewFormat) => {
+    const handlePreviewCompile = async (fmt = previewFormat, emailOverride?: string) => {
         const seq = ++previewSeqRef.current;
+        const effectiveEmail = String(emailOverride !== undefined ? emailOverride : (selectedPreviewEmail || previewEmail || '')).trim();
         setPreviewLoading(true);
         try {
             const res = await api.post('/subscriptions/rule-templates/preview', {
                 format: fmt,
-                email: previewEmail || undefined,
+                email: effectiveEmail || undefined,
                 template: buildPayload(),
                 previewAsUser: true,
             });
@@ -693,47 +785,73 @@ export default function SubscriptionRuleTemplatesPanel({
                                                 </button>
                                             )}
                                         </div>
-                                        {(draft.regionGroups || []).map((reg: RegionGroup, idx: number) => (
-                                            <div key={reg.id || idx} className="rule-region-row">
-                                                <input
-                                                    className="form-input form-input-sm"
-                                                    value={reg.name}
-                                                    disabled={!canEdit}
-                                                    placeholder={isEn ? 'Group Name' : '分组名称'}
-                                                    aria-label={isEn ? `Region name ${idx + 1}` : `地区名称 ${idx + 1}`}
-                                                    onChange={(e) => {
-                                                        const next = [...draft.regionGroups];
-                                                        next[idx] = { ...reg, name: e.target.value };
-                                                        setDraft({ ...draft, regionGroups: next });
-                                                    }}
-                                                />
-                                                <input
-                                                    className="form-input form-input-sm font-mono text-xs"
-                                                    value={reg.pattern}
-                                                    disabled={!canEdit}
-                                                    placeholder="HK|Hong Kong"
-                                                    aria-label={isEn ? `Region regex ${idx + 1}` : `地区匹配正则 ${idx + 1}`}
-                                                    onChange={(e) => {
-                                                        const next = [...draft.regionGroups];
-                                                        next[idx] = { ...reg, pattern: e.target.value };
-                                                        setDraft({ ...draft, regionGroups: next });
-                                                    }}
-                                                />
-                                                {canEdit && (
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-secondary btn-sm"
-                                                        aria-label={isEn ? 'Remove region' : '删除地区'}
-                                                        onClick={() => {
-                                                            const next = draft.regionGroups.filter((_: any, i: number) => i !== idx);
+                                        {(draft.regionGroups || []).map((reg: RegionGroup, idx: number) => {
+                                            const regexErr = validationErrors.regionErrors[idx];
+                                            let matchedServers: string[] = [];
+                                            if (!regexErr && String(reg.pattern || '').trim() && serverMatchNames.length > 0) {
+                                                try {
+                                                    const re = new RegExp(reg.pattern, 'i');
+                                                    matchedServers = serverMatchNames.filter((name) => re.test(name));
+                                                } catch {
+                                                    matchedServers = [];
+                                                }
+                                            }
+                                            return (
+                                            <div key={reg.id || idx} className="flex flex-col gap-1">
+                                                <div className="rule-region-row">
+                                                    <input
+                                                        className="form-input form-input-sm"
+                                                        value={reg.name}
+                                                        disabled={!canEdit}
+                                                        placeholder={isEn ? 'Group Name' : '分组名称'}
+                                                        aria-label={isEn ? `Region name ${idx + 1}` : `地区名称 ${idx + 1}`}
+                                                        onChange={(e) => {
+                                                            const next = [...draft.regionGroups];
+                                                            next[idx] = { ...reg, name: e.target.value };
                                                             setDraft({ ...draft, regionGroups: next });
                                                         }}
-                                                    >
-                                                        <HiOutlineTrash />
-                                                    </button>
-                                                )}
+                                                    />
+                                                    <input
+                                                        className="form-input form-input-sm font-mono text-xs"
+                                                        value={reg.pattern}
+                                                        disabled={!canEdit}
+                                                        placeholder="HK|Hong Kong"
+                                                        aria-label={isEn ? `Region regex ${idx + 1}` : `地区匹配正则 ${idx + 1}`}
+                                                        aria-invalid={Boolean(regexErr)}
+                                                        onChange={(e) => {
+                                                            const next = [...draft.regionGroups];
+                                                            next[idx] = { ...reg, pattern: e.target.value };
+                                                            setDraft({ ...draft, regionGroups: next });
+                                                        }}
+                                                    />
+                                                    {canEdit && (
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-secondary btn-sm"
+                                                            aria-label={isEn ? 'Remove region' : '删除地区'}
+                                                            onClick={() => {
+                                                                const next = draft.regionGroups.filter((_: any, i: number) => i !== idx);
+                                                                setDraft({ ...draft, regionGroups: next });
+                                                            }}
+                                                        >
+                                                            <HiOutlineTrash />
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                {regexErr ? (
+                                                    <div className="text-xs text-danger" role="alert">{regexErr}</div>
+                                                ) : serverMatchNames.length > 0 && String(reg.pattern || '').trim() ? (
+                                                    <div className="text-xs text-muted">
+                                                        {matchedServers.length > 0
+                                                            ? (isEn
+                                                                ? `Matches ${matchedServers.length} node(s): ${matchedServers.slice(0, 4).join(', ')}${matchedServers.length > 4 ? '…' : ''}`
+                                                                : `匹配 ${matchedServers.length} 个节点：${matchedServers.slice(0, 4).join('、')}${matchedServers.length > 4 ? '…' : ''}`)
+                                                            : (isEn ? 'Matches 0 current nodes' : '当前未命中任何已接入节点')}
+                                                    </div>
+                                                ) : null}
                                             </div>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
                                 )}
 
@@ -749,10 +867,14 @@ export default function SubscriptionRuleTemplatesPanel({
                                                 className="form-input font-mono text-xs"
                                                 rows={4}
                                                 disabled={!canEdit}
+                                                aria-invalid={Boolean(validationErrors.mihomoYamlError)}
                                                 value={draft.mihomoOverrideYaml || ''}
                                                 placeholder={'log-level: warning\nrules:\n  - DOMAIN,custom.example.com,DIRECT'}
                                                 onChange={(e) => setDraft({ ...draft, mihomoOverrideYaml: e.target.value })}
                                             />
+                                            {validationErrors.mihomoYamlError && (
+                                                <div className="text-xs text-danger mt-1" role="alert">{validationErrors.mihomoYamlError}</div>
+                                            )}
                                         </div>
                                         <div className="form-group mb-0">
                                             <label htmlFor="rule-tpl-sb-override" className="form-label">sing-box JSON Override</label>
@@ -761,10 +883,14 @@ export default function SubscriptionRuleTemplatesPanel({
                                                 className="form-input font-mono text-xs"
                                                 rows={4}
                                                 disabled={!canEdit}
+                                                aria-invalid={Boolean(validationErrors.singboxJsonError)}
                                                 value={draft.singboxOverrideJson || ''}
                                                 placeholder={'{"log":{"level":"warn"}}'}
                                                 onChange={(e) => setDraft({ ...draft, singboxOverrideJson: e.target.value })}
                                             />
+                                            {validationErrors.singboxJsonError && (
+                                                <div className="text-xs text-danger mt-1" role="alert">{validationErrors.singboxJsonError}</div>
+                                            )}
                                         </div>
                                         <div className="form-group mb-0">
                                             <label htmlFor="rule-tpl-surge-override" className="form-label">Surge CONF Override</label>
@@ -793,6 +919,25 @@ export default function SubscriptionRuleTemplatesPanel({
                             <h2 className="card-title">{isEn ? 'Live Compiled Config Preview' : '实时编译配置预览'}</h2>
                         </div>
                         <div className="auto-actions-row">
+                            {previewUserOptions.length > 0 && (
+                                <select
+                                    className="form-select form-select-sm"
+                                    aria-label={isEn ? 'Preview user' : '选择预览用户'}
+                                    value={selectedPreviewEmail}
+                                    onChange={(e) => {
+                                        const nextEmail = e.target.value;
+                                        setSelectedPreviewEmail(nextEmail);
+                                        if (previewResult) {
+                                            void handlePreviewCompile(previewFormat, nextEmail);
+                                        }
+                                    }}
+                                >
+                                    <option value="">{isEn ? 'Sample Nodes' : '示例节点（默认）'}</option>
+                                    {previewUserOptions.map((item) => (
+                                        <option key={item.email} value={item.email}>{item.label}</option>
+                                    ))}
+                                </select>
+                            )}
                             <select
                                 className="form-select form-select-sm"
                                 aria-label={isEn ? 'Preview format' : '预览客户端格式'}
@@ -836,10 +981,21 @@ export default function SubscriptionRuleTemplatesPanel({
                         ) : (
                             <div className="auto-panel-stack">
                                 <div className="text-xs text-muted">
-                                    {previewResult.usedSampleLinks || !previewEmail
+                                    {previewResult.usedSampleLinks || !(selectedPreviewEmail || previewEmail)
                                         ? (isEn ? 'Rendered using sample HK/JP/US preview nodes.' : '当前用户无活跃节点，已使用 HK/JP/US 示例节点渲染预览。')
-                                        : (isEn ? `Rendered using ${previewResult.linkCount} live links for ${previewEmail}.` : `已基于 ${previewEmail} 的 ${previewResult.linkCount} 条真实订阅节点实时编译。`)}
+                                        : (isEn ? `Rendered using ${previewResult.linkCount} live links for ${selectedPreviewEmail || previewEmail}.` : `已基于 ${selectedPreviewEmail || previewEmail} 的 ${previewResult.linkCount} 条真实订阅节点实时编译。`)}
                                 </div>
+                                {Array.isArray(previewResult.warnings) && previewResult.warnings.length > 0 && (
+                                    <div className="p-3 rounded border border-warning bg-surface-soft text-xs flex flex-col gap-1" role="status">
+                                        <div className="font-semibold text-warning flex items-center gap-1">
+                                            <HiOutlineExclamationTriangle aria-hidden="true" />
+                                            <span>{isEn ? 'Compatibility Warnings' : '兼容性提示'}</span>
+                                        </div>
+                                        {previewResult.warnings.map((warn, idx) => (
+                                            <div key={idx} className="text-muted">• {warn}</div>
+                                        ))}
+                                    </div>
+                                )}
                                 <pre
                                     className="rule-preview-code"
                                     tabIndex={0}

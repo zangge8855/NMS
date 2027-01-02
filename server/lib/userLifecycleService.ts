@@ -446,18 +446,26 @@ export class UserLifecycleService {
 
             const extraClients = Array.isArray(user?.extraClients) ? user.extraClients : [];
             const trafficSummary = aggregateUserTrafficFromSnapshots(email, snapshots, extraClients);
+            const policyAllowedServerIds = allServers
+                .filter((s: any) => {
+                    if (policy.serverScopeMode === 'none') return false;
+                    if (policy.blockedServerIds?.includes(s.id)) return false;
+                    if (policy.serverScopeMode === 'selected') {
+                        return policy.allowedServerIds?.includes(s.id);
+                    }
+                    return true;
+                })
+                .map((s: any) => String(s.id));
+            const unavailableAllowedServerIds = policyAllowedServerIds.filter((sid) => {
+                const srv = serversById.get(sid);
+                const snap = snapshotsByServerId.get(sid);
+                const snapshotFailed = Boolean(snap && (snap.inboundsError || snap.error || snap.ok === false));
+                const markedUnreachable = String(srv?.health || '').trim().toLowerCase() === 'unreachable';
+                return snapshotFailed || markedUnreachable;
+            });
             const targetServerIds = trafficSummary.matchedServerIds.length > 0
-                ? trafficSummary.matchedServerIds
-                : allServers
-                    .filter((s: any) => {
-                        if (policy.serverScopeMode === 'none') return false;
-                        if (policy.blockedServerIds?.includes(s.id)) return false;
-                        if (policy.serverScopeMode === 'selected') {
-                            return policy.allowedServerIds?.includes(s.id);
-                        }
-                        return true;
-                    })
-                    .map((s: any) => String(s.id));
+                ? Array.from(new Set([...trafficSummary.matchedServerIds, ...unavailableAllowedServerIds]))
+                : policyAllowedServerIds;
             const targetServerNames = targetServerIds.map((sid) => String(serversById.get(sid)?.name || sid));
 
             // 1. Scheduled Traffic Reset
@@ -669,6 +677,24 @@ export class UserLifecycleService {
             try {
                 await this._executeServerAction(server, item.action, item.email, policy, extraClients, []);
                 d.lifecycleStateStore.removePendingAction(item.id);
+                // Synchronize user lifecycle state when a previously queued action succeeds on replay
+                // (e.g., if every target node was offline during the original run so userState wasn't advanced).
+                const nowIso = new Date(d.now()).toISOString();
+                const currentUserState = d.lifecycleStateStore.getUserState(item.email);
+                if (item.action === 'reset_traffic' && item.periodKey && currentUserState.lastResetPeriodKey !== item.periodKey) {
+                    d.lifecycleStateStore.setUserState(item.email, {
+                        lastResetPeriodKey: item.periodKey,
+                        lastResetAt: nowIso,
+                    });
+                } else if (item.action === 'disable_client' && currentUserState.autoSuspendedReason === null) {
+                    const suspendReason: AutoSuspendReason = item.reason === 'expired' ? 'expired' : 'quota_exhausted';
+                    d.lifecycleStateStore.setUserState(item.email, {
+                        autoSuspendedReason: suspendReason,
+                        autoSuspendedAt: nowIso,
+                    });
+                } else if (item.action === 'enable_client' && currentUserState.autoSuspendedReason !== null) {
+                    d.lifecycleStateStore.clearAutoSuspension(item.email);
+                }
                 d.invalidateServerPanelSnapshotCache(server.id);
                 d.invalidatePublicSubCache(item.email);
                 succeeded += 1;
@@ -706,16 +732,22 @@ export class UserLifecycleService {
         const result = await this.replayPendingActions({ serverId, trigger: 'recovery' });
         if (result.succeeded > 0 || result.failed > 0) {
             const server = d.serverStore.getById?.(serverId);
-            d.auditStore.append({
-                eventType: 'lifecycle_pending_replayed',
-                actor: 'system:lifecycle',
-                outcome: result.failed > 0 ? 'partial' : 'success',
-                details: {
+            const appendAudit = d.auditStore?.appendEvent || d.auditStore?.append;
+            if (typeof appendAudit === 'function') {
+                appendAudit.call(d.auditStore, {
+                    event: 'lifecycle_pending_replayed',
+                    eventType: 'lifecycle_pending_replayed',
+                    actor: 'system:lifecycle',
+                    actorRole: 'system',
                     serverId,
-                    serverName: server?.name || serverId,
-                    ...result,
-                },
-            });
+                    outcome: result.failed > 0 ? 'partial' : 'success',
+                    details: {
+                        serverId,
+                        serverName: server?.name || serverId,
+                        ...result,
+                    },
+                });
+            }
             d.notificationService.notify({
                 type: 'lifecycle_recovery_replay',
                 severity: result.failed > 0 ? SEVERITY.WARNING : SEVERITY.INFO,
@@ -822,12 +854,17 @@ export class UserLifecycleService {
                     replayedFailed: replayResult.failed,
                 };
                 if (!effectiveDryRun && (replayResult.succeeded > 0 || replayResult.failed > 0)) {
-                    d.auditStore.append({
-                        eventType: 'lifecycle_pending_replayed',
-                        actor,
-                        outcome: replayResult.failed > 0 ? 'partial' : 'success',
-                        details: replayResult,
-                    });
+                    const appendAudit = d.auditStore?.appendEvent || d.auditStore?.append;
+                    if (typeof appendAudit === 'function') {
+                        appendAudit.call(d.auditStore, {
+                            event: 'lifecycle_pending_replayed',
+                            eventType: 'lifecycle_pending_replayed',
+                            actor,
+                            actorRole: trigger === 'scheduler' ? 'system' : 'admin',
+                            outcome: replayResult.failed > 0 ? 'partial' : 'success',
+                            details: replayResult,
+                        });
+                    }
                 }
                 return {
                     summary: replaySummary,
@@ -858,14 +895,26 @@ export class UserLifecycleService {
             const failures: Array<{ serverId: string; serverName: string; email: string; action: string; error: string }> = [];
             const affectedEmails = new Set<string>();
             const affectedServerIds = new Set<string>();
+            const failedResetEmails = new Set<string>();
 
             if (!effectiveDryRun) {
                 for (const planned of evaluation.actions) {
+                    // Guard against flapping: if an over-quota user's traffic reset failed on any
+                    // required node in this same run, do not blindly re-enable them before reset completes.
+                    if (
+                        planned.action === 'enable_client'
+                        && planned.reason === 'restore_from_quota_exhausted'
+                        && failedResetEmails.has(planned.email)
+                    ) {
+                        continue;
+                    }
+
                     const entry = usersByEmail.get(planned.email);
                     const policy = entry?.policy || {};
                     const extraClients = Array.isArray(entry?.user?.extraClients) ? entry.user.extraClients : [];
 
                     let serverSuccessCount = 0;
+                    let serverFailureCount = 0;
                     for (const serverId of planned.targetServerIds) {
                         const server = serversById.get(serverId);
                         if (!server) continue;
@@ -876,6 +925,7 @@ export class UserLifecycleService {
                             serverSuccessCount += 1;
                             affectedServerIds.add(serverId);
                         } catch (error: any) {
+                            serverFailureCount += 1;
                             const errMsg = String(error?.message || 'Panel execution failed');
                             d.lifecycleStateStore.enqueuePendingAction({
                                 serverId,
@@ -895,6 +945,10 @@ export class UserLifecycleService {
                                 error: errMsg,
                             });
                         }
+                    }
+
+                    if (planned.action === 'reset_traffic' && planned.targetServerIds.length > 0 && serverSuccessCount === 0 && serverFailureCount > 0) {
+                        failedResetEmails.add(planned.email);
                     }
 
                     // Only advance lifecycle state & succeeded counts when at least one
@@ -953,24 +1007,51 @@ export class UserLifecycleService {
             d.lifecycleStateStore.recordRunSummary(summary);
 
             if (hasActivity) {
-                d.auditStore.append({
-                    eventType: 'lifecycle_automation_run',
-                    actor,
-                    outcome: failures.length > 0 || replayResult.failed > 0 ? 'partial' : 'success',
-                    details: {
-                        ...summary,
-                        failureCount: failures.length,
-                    },
-                });
+                const appendAudit = d.auditStore?.appendEvent || d.auditStore?.append;
+                if (typeof appendAudit === 'function') {
+                    appendAudit.call(d.auditStore, {
+                        event: 'lifecycle_automation_run',
+                        eventType: 'lifecycle_automation_run',
+                        actor,
+                        actorRole: trigger === 'scheduler' ? 'system' : 'admin',
+                        outcome: failures.length > 0 || replayResult.failed > 0 ? 'partial' : 'success',
+                        details: {
+                            ...summary,
+                            failureCount: failures.length,
+                        },
+                    });
+                }
 
-                if (typeof d.jobStore?.append === 'function') {
+                const totalOps = resets + disabledExpired + disabledQuota + restored + replayResult.attempted;
+                const succeededOps = resets + disabledExpired + disabledQuota + restored + replayResult.succeeded;
+                const failedOps = failures.length + replayResult.failed;
+                if (typeof d.jobStore?.appendBatch === 'function') {
+                    d.jobStore.appendBatch({
+                        type: 'lifecycle_automation',
+                        action: trigger === 'manual' ? 'manual_run' : 'scheduled_run',
+                        actor,
+                        output: {
+                            summary: {
+                                total: totalOps,
+                                success: succeededOps,
+                                failed: failedOps,
+                                ...summary,
+                            },
+                            results: failures.slice(0, 50),
+                        },
+                        requestSnapshot: {
+                            trigger,
+                            dryRun: effectiveDryRun,
+                        },
+                    });
+                } else if (typeof d.jobStore?.append === 'function') {
                     d.jobStore.append({
                         type: 'lifecycle_automation',
                         action: trigger === 'manual' ? 'manual_run' : 'scheduled_run',
                         actor,
-                        total: resets + disabledExpired + disabledQuota + restored + replayResult.attempted,
-                        succeeded: resets + disabledExpired + disabledQuota + restored + replayResult.succeeded,
-                        failed: failures.length + replayResult.failed,
+                        total: totalOps,
+                        succeeded: succeededOps,
+                        failed: failedOps,
                         summary,
                         results: failures.slice(0, 50),
                     });

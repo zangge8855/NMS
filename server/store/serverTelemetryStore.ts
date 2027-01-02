@@ -294,6 +294,30 @@ class ServerTelemetryStore {
             byServerId: Object.fromEntries(items.map((item) => [item.serverId, item])),
         };
     }
+
+    removeServerSamples(serverId: string): boolean {
+        const id = String(serverId || '').trim();
+        if (!id || !Object.prototype.hasOwnProperty.call(this.samplesByServerId, id)) return false;
+        delete this.samplesByServerId[id];
+        this.pendingOfflineByServerId.delete(id);
+        this.persist();
+        return true;
+    }
+
+    exportState(): { samplesByServerId: Record<string, any[]> } {
+        return {
+            samplesByServerId: JSON.parse(JSON.stringify(this.samplesByServerId || {})),
+        };
+    }
+
+    importState(snapshot: any = {}): void {
+        const raw = snapshot?.samplesByServerId && typeof snapshot.samplesByServerId === 'object'
+            ? snapshot.samplesByServerId
+            : (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot : {});
+        this.samplesByServerId = JSON.parse(JSON.stringify(raw));
+        this.pendingOfflineByServerId.clear();
+        this.persist();
+    }
 }
 
 const serverTelemetryStore = new ServerTelemetryStore();

@@ -1,3 +1,4 @@
+@layer pages {
 /*
  * Module layouts.
  * Several components kept class names whose rules were removed together with the
@@ -2976,4 +2977,5 @@
     :root .servers-page .servers-table :is(.servers-actions-column, .servers-actions-cell) {
         min-width: 220px;
     }
+}
 }

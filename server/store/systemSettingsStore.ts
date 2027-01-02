@@ -41,6 +41,7 @@ const ALLOWED_KEYS: Record<string, Set<string>> = {
         'converterClashConfigUrl',
         'converterSingboxConfigUrl',
         'converterSurgeConfigUrl',
+        'ruleSetMirrorPrefix',
     ]),
     auditIpGeo: new Set([
         'enabled',
@@ -54,6 +55,8 @@ const ALLOWED_KEYS: Record<string, Set<string>> = {
         'botToken',
         'clearBotToken',
         'chatId',
+        'allowedUserIds',
+        'locale',
         'commandMenuEnabled',
         'opsDigestIntervalMinutes',
         'dailyDigestIntervalHours',
@@ -93,10 +96,47 @@ const ALLOWED_KEYS: Record<string, Set<string>> = {
         'failoverCircuitBreakerRatio',
         'failoverHideMaintenanceNodes',
     ]),
+    backup: new Set([
+        'localScheduledEnabled',
+        'localScheduleTime',
+        'localRetentionCount',
+        'offsiteEnabled',
+        'offsiteProvider',
+        'offsiteRetentionCount',
+        's3Endpoint',
+        's3Region',
+        's3Bucket',
+        's3Prefix',
+        's3AccessKeyId',
+        'clearS3AccessKeyId',
+        's3SecretAccessKey',
+        'clearS3SecretAccessKey',
+        's3ForcePathStyle',
+        'webdavUrl',
+        'webdavUsername',
+        'webdavPassword',
+        'clearWebdavPassword',
+        'webdavPrefix',
+    ]),
+    alerts: new Set([
+        'emailEnabled',
+        'emailRecipients',
+        'quietHoursEnabled',
+        'quietHoursStart',
+        'quietHoursEnd',
+        'quietHoursTimezone',
+        'destinations',
+    ]),
+    metrics: new Set([
+        'enabled',
+        'bearerToken',
+        'clearBearerToken',
+        'allowLoopbackWithoutToken',
+    ]),
 };
 
 const GEO_PROVIDERS = new Set<string>(['ip_api', 'ipip_myip']);
-const WEBHOOK_CHANNELS = new Set<string>(['bark', 'discord', 'feishu', 'lark', 'wechat', 'wechatwork', 'custom']);
+const WEBHOOK_CHANNELS = new Set<string>(['bark', 'discord', 'feishu', 'lark', 'wechat', 'wechatwork', 'slack', 'dingtalk', 'custom']);
 const WEBHOOK_EVENT_KEYS = ['nodeOffline', 'trafficAlert', 'certExpiring'];
 const CAMOUFLAGE_TEMPLATES = new Set<string>(['corporate', 'nginx', 'blog']);
 const RESERVED_SITE_ACCESS_PATHS = [
@@ -547,6 +587,8 @@ export class SystemSettingsStore {
             botTokenConfigured: !!botToken,
             botTokenPreview: maskTelegramTokenPreview(botToken),
             chatId: String(section.chatId || '').trim(),
+            allowedUserIds: Array.isArray(section.allowedUserIds) ? [...section.allowedUserIds] : [],
+            locale: section.locale === 'en-US' ? 'en-US' : 'zh-CN',
             commandMenuEnabled: section.commandMenuEnabled === true,
             opsDigestIntervalMinutes: Number(section.opsDigestIntervalMinutes || 0),
             dailyDigestIntervalHours: Number(section.dailyDigestIntervalHours || 0),
@@ -571,6 +613,69 @@ export class SystemSettingsStore {
             secret: rawSecret ? WEBHOOK_MASKED_SENTINEL : '',
             secretConfigured: Boolean(rawSecret),
             events: { ...(section?.events || {}) },
+        };
+    }
+
+    _buildPublicBackup(section: any = {}): any {
+        const hasS3Key = Boolean(String(section?.s3AccessKeyIdEnc || '').trim());
+        const hasS3Secret = Boolean(String(section?.s3SecretAccessKeyEnc || '').trim());
+        const hasWebdavPass = Boolean(String(section?.webdavPasswordEnc || '').trim());
+        return {
+            localScheduledEnabled: section?.localScheduledEnabled === true,
+            localScheduleTime: normalizeDailyBackupTime(section?.localScheduleTime, '03:00'),
+            localRetentionCount: normalizeInt(section?.localRetentionCount, 14, { min: 1, max: 365 }),
+            offsiteEnabled: section?.offsiteEnabled === true,
+            offsiteProvider: section?.offsiteProvider === 'webdav' ? 'webdav' : 's3',
+            offsiteRetentionCount: normalizeInt(section?.offsiteRetentionCount, 14, { min: 1, max: 365 }),
+            s3Endpoint: String(section?.s3Endpoint || ''),
+            s3Region: String(section?.s3Region || 'auto'),
+            s3Bucket: String(section?.s3Bucket || ''),
+            s3Prefix: String(section?.s3Prefix || 'nms-backups/'),
+            s3AccessKeyId: hasS3Key ? WEBHOOK_MASKED_SENTINEL : '',
+            s3AccessKeyIdConfigured: hasS3Key,
+            s3SecretAccessKey: hasS3Secret ? WEBHOOK_MASKED_SENTINEL : '',
+            s3SecretAccessKeyConfigured: hasS3Secret,
+            s3ForcePathStyle: section?.s3ForcePathStyle !== false,
+            webdavUrl: String(section?.webdavUrl || ''),
+            webdavUsername: String(section?.webdavUsername || ''),
+            webdavPassword: hasWebdavPass ? WEBHOOK_MASKED_SENTINEL : '',
+            webdavPasswordConfigured: hasWebdavPass,
+            webdavPrefix: String(section?.webdavPrefix || 'nms-backups/'),
+        };
+    }
+
+    _buildPublicAlerts(section: any = {}): any {
+        const destinations = (Array.isArray(section?.destinations) ? section.destinations : []).map((dest: any) => ({
+            id: String(dest?.id || ''),
+            name: String(dest?.name || ''),
+            enabled: dest?.enabled !== false,
+            channel: String(dest?.channel || 'custom'),
+            url: String(dest?.url || ''),
+            barkKey: dest?.barkKeyEnc ? WEBHOOK_MASKED_SENTINEL : '',
+            barkKeyConfigured: Boolean(dest?.barkKeyEnc),
+            secret: dest?.secretEnc ? WEBHOOK_MASKED_SENTINEL : '',
+            secretConfigured: Boolean(dest?.secretEnc),
+            minSeverity: String(dest?.minSeverity || 'warning'),
+            events: { ...(dest?.events || {}) },
+        }));
+        return {
+            emailEnabled: section?.emailEnabled === true,
+            emailRecipients: Array.isArray(section?.emailRecipients) ? [...section.emailRecipients] : [],
+            quietHoursEnabled: section?.quietHoursEnabled === true,
+            quietHoursStart: String(section?.quietHoursStart || '23:00'),
+            quietHoursEnd: String(section?.quietHoursEnd || '07:00'),
+            quietHoursTimezone: String(section?.quietHoursTimezone || 'Asia/Shanghai'),
+            destinations,
+        };
+    }
+
+    _buildPublicMetrics(section: any = {}): any {
+        const hasToken = Boolean(String(section?.bearerTokenEnc || '').trim());
+        return {
+            enabled: section?.enabled === true,
+            bearerToken: hasToken ? WEBHOOK_MASKED_SENTINEL : '',
+            bearerTokenConfigured: hasToken,
+            allowLoopbackWithoutToken: section?.allowLoopbackWithoutToken === true,
         };
     }
 
@@ -610,6 +715,7 @@ export class SystemSettingsStore {
                 converterClashConfigUrl: String(config.subscription?.converter?.clashConfigUrl || '').trim(),
                 converterSingboxConfigUrl: String(config.subscription?.converter?.singboxConfigUrl || '').trim(),
                 converterSurgeConfigUrl: String(config.subscription?.converter?.surgeConfigUrl || '').trim(),
+                ruleSetMirrorPrefix: String(process.env.SUB_RULESET_MIRROR_PREFIX || '').trim(),
             },
             geofiles: {
                 customSources: [],
@@ -625,6 +731,8 @@ export class SystemSettingsStore {
                 enabled: false,
                 botTokenEnc: '',
                 chatId: '',
+                allowedUserIds: [],
+                locale: 'zh-CN',
                 commandMenuEnabled: config.telegram?.commandMenuEnabled === true,
                 opsDigestIntervalMinutes: 30,
                 dailyDigestIntervalHours: 24,
@@ -662,6 +770,39 @@ export class SystemSettingsStore {
                 failoverFailureThreshold: 2,
                 failoverCircuitBreakerRatio: 0.7,
                 failoverHideMaintenanceNodes: true,
+            },
+            backup: {
+                localScheduledEnabled: false,
+                localScheduleTime: '03:00',
+                localRetentionCount: 14,
+                offsiteEnabled: false,
+                offsiteProvider: 's3',
+                offsiteRetentionCount: 14,
+                s3Endpoint: '',
+                s3Region: 'auto',
+                s3Bucket: '',
+                s3Prefix: 'nms-backups/',
+                s3AccessKeyIdEnc: '',
+                s3SecretAccessKeyEnc: '',
+                s3ForcePathStyle: true,
+                webdavUrl: '',
+                webdavUsername: '',
+                webdavPasswordEnc: '',
+                webdavPrefix: 'nms-backups/',
+            },
+            alerts: {
+                emailEnabled: false,
+                emailRecipients: [],
+                quietHoursEnabled: false,
+                quietHoursStart: '23:00',
+                quietHoursEnd: '07:00',
+                quietHoursTimezone: 'Asia/Shanghai',
+                destinations: [],
+            },
+            metrics: {
+                enabled: false,
+                bearerTokenEnc: '',
+                allowLoopbackWithoutToken: false,
             },
             serverOrder: [],
             inboundOrder: {},
@@ -733,6 +874,7 @@ export class SystemSettingsStore {
             converterClashConfigUrl: normalizeHttpUrl(input.converterClashConfigUrl, fallback.converterClashConfigUrl),
             converterSingboxConfigUrl: normalizeHttpUrl(input.converterSingboxConfigUrl, fallback.converterSingboxConfigUrl),
             converterSurgeConfigUrl: normalizeHttpUrl(input.converterSurgeConfigUrl, fallback.converterSurgeConfigUrl),
+            ruleSetMirrorPrefix: normalizeHttpUrl(input.ruleSetMirrorPrefix, fallback.ruleSetMirrorPrefix),
         };
     }
 
@@ -767,10 +909,23 @@ export class SystemSettingsStore {
             botTokenEnc = rawBotTokenEnc;
         }
 
+        const rawAllowed = input.allowedUserIds !== undefined ? input.allowedUserIds : fallback.allowedUserIds;
+        const allowedUserIds: string[] = Array.from(new Set(
+            (Array.isArray(rawAllowed)
+                ? rawAllowed
+                : String(rawAllowed || '').split(/[\s,;]+/))
+                .map((item: any) => String(item || '').trim())
+                .filter((item: string) => /^-?\d+$/.test(item))
+        ));
+        const rawLocale = String(input.locale ?? fallback.locale ?? 'zh-CN').trim();
+        const locale = rawLocale === 'en-US' ? 'en-US' : 'zh-CN';
+
         return {
             enabled: normalizeBoolean(input.enabled, fallback.enabled),
             botTokenEnc,
             chatId: normalizeTelegramChatId(input.chatId, fallback.chatId),
+            allowedUserIds,
+            locale,
             commandMenuEnabled: normalizeBoolean(input.commandMenuEnabled, fallback.commandMenuEnabled),
             opsDigestIntervalMinutes: normalizeInt(input.opsDigestIntervalMinutes, fallback.opsDigestIntervalMinutes, { min: 0, max: 1440 }),
             dailyDigestIntervalHours: normalizeInt(input.dailyDigestIntervalHours, fallback.dailyDigestIntervalHours, { min: 0, max: 168 }),
@@ -841,6 +996,9 @@ export class SystemSettingsStore {
         const webhookFallback = mergeSection(defaults.webhook, fallbackRoot.webhook);
         const geofilesFallback = mergeSection(defaults.geofiles, fallbackRoot.geofiles);
         const automationFallback = mergeSection(defaults.automation, fallbackRoot.automation);
+        const backupFallback = mergeSection(defaults.backup, fallbackRoot.backup);
+        const alertsFallback = mergeSection(defaults.alerts, fallbackRoot.alerts);
+        const metricsFallback = mergeSection(defaults.metrics, fallbackRoot.metrics);
         const serverOrderFallback = normalizeIdList(fallbackRoot.serverOrder);
         const inboundOrderFallback = normalizeInboundOrderMap(fallbackRoot.inboundOrder);
         const inboundRemarksFallback = normalizeInboundRemarksMap(fallbackRoot.inboundRemarks);
@@ -858,6 +1016,9 @@ export class SystemSettingsStore {
         const webhookInput = mergeSection(defaults.webhook, input.webhook);
         const geofilesInput = mergeSection(defaults.geofiles, input.geofiles);
         const automationInput = mergeSection(defaults.automation, input.automation);
+        const backupInput = mergeSection(defaults.backup, input.backup);
+        const alertsInput = mergeSection(defaults.alerts, input.alerts);
+        const metricsInput = mergeSection(defaults.metrics, input.metrics);
         const serverOrderInput = normalizeIdList(input.serverOrder);
         const inboundOrderInput = normalizeInboundOrderMap(input.inboundOrder);
         const inboundRemarksInput = normalizeInboundRemarksMap(input.inboundRemarks);
@@ -885,6 +1046,9 @@ export class SystemSettingsStore {
             webhook: this._normalizeWebhook(webhookInput, webhookFallback),
             geofiles: this._normalizeGeofiles(geofilesInput, geofilesFallback),
             automation: this._normalizeAutomation(automationInput, automationFallback),
+            backup: this._normalizeBackup(backupInput, backupFallback),
+            alerts: this._normalizeAlerts(alertsInput, alertsFallback),
+            metrics: this._normalizeMetrics(metricsInput, metricsFallback),
             serverOrder: hasServerOrder ? serverOrderInput : (serverOrderInput.length > 0 ? serverOrderInput : serverOrderFallback),
             inboundOrder: hasInboundOrder ? inboundOrderInput : (Object.keys(inboundOrderInput).length > 0 ? inboundOrderInput : inboundOrderFallback),
             inboundRemarks: hasInboundRemarks ? inboundRemarksInput : (Object.keys(inboundRemarksInput).length > 0 ? inboundRemarksInput : inboundRemarksFallback),
@@ -925,6 +1089,118 @@ export class SystemSettingsStore {
             failoverFailureThreshold: normalizeInt(input?.failoverFailureThreshold, fallback?.failoverFailureThreshold ?? 2, { min: 1, max: 10 }),
             failoverCircuitBreakerRatio: Number(resolvedRatio.toFixed(2)),
             failoverHideMaintenanceNodes: normalizeBoolean(input?.failoverHideMaintenanceNodes, fallback?.failoverHideMaintenanceNodes !== false),
+        };
+    }
+
+    _encodeSecretInput(input: any, plainKey: string, encKey: string, clearKey: string, fallback: any): string {
+        const encode = (val: unknown): string => {
+            const raw = String(val ?? '').trim();
+            if (!raw) return '';
+            if (this._isEncryptedCredentialValue(raw)) return raw;
+            return this._encryptWithPrefix(raw.slice(0, 1024), CREDENTIAL_ENC_PREFIX);
+        };
+        let encoded = encode(fallback?.[encKey] ?? fallback?.[plainKey] ?? '');
+        if (input?.[clearKey] === true) {
+            encoded = '';
+        } else if (Object.prototype.hasOwnProperty.call(input || {}, plainKey)) {
+            const candidate = String(input[plainKey] ?? '').trim();
+            if (candidate !== WEBHOOK_MASKED_SENTINEL) {
+                encoded = encode(candidate);
+            }
+        } else if (Object.prototype.hasOwnProperty.call(input || {}, encKey)) {
+            encoded = encode(input[encKey]);
+        }
+        return encoded;
+    }
+
+    _normalizeBackup(input: any = {}, fallback: any = {}): any {
+        return {
+            localScheduledEnabled: normalizeBoolean(input?.localScheduledEnabled, fallback?.localScheduledEnabled === true),
+            localScheduleTime: normalizeDailyBackupTime(input?.localScheduleTime, fallback?.localScheduleTime || '03:00'),
+            localRetentionCount: normalizeInt(input?.localRetentionCount, fallback?.localRetentionCount ?? 14, { min: 1, max: 365 }),
+            offsiteEnabled: normalizeBoolean(input?.offsiteEnabled, fallback?.offsiteEnabled === true),
+            offsiteProvider: String(input?.offsiteProvider ?? fallback?.offsiteProvider ?? 's3').trim().toLowerCase() === 'webdav' ? 'webdav' : 's3',
+            offsiteRetentionCount: normalizeInt(input?.offsiteRetentionCount, fallback?.offsiteRetentionCount ?? 14, { min: 1, max: 365 }),
+            s3Endpoint: String(input?.s3Endpoint ?? fallback?.s3Endpoint ?? '').trim().slice(0, 512),
+            s3Region: String(input?.s3Region ?? fallback?.s3Region ?? 'auto').trim().slice(0, 64) || 'auto',
+            s3Bucket: String(input?.s3Bucket ?? fallback?.s3Bucket ?? '').trim().slice(0, 128),
+            s3Prefix: String(input?.s3Prefix ?? fallback?.s3Prefix ?? 'nms-backups/').trim().slice(0, 256),
+            s3AccessKeyIdEnc: this._encodeSecretInput(input, 's3AccessKeyId', 's3AccessKeyIdEnc', 'clearS3AccessKeyId', fallback),
+            s3SecretAccessKeyEnc: this._encodeSecretInput(input, 's3SecretAccessKey', 's3SecretAccessKeyEnc', 'clearS3SecretAccessKey', fallback),
+            s3ForcePathStyle: normalizeBoolean(input?.s3ForcePathStyle, fallback?.s3ForcePathStyle !== false),
+            webdavUrl: String(input?.webdavUrl ?? fallback?.webdavUrl ?? '').trim().slice(0, 512),
+            webdavUsername: String(input?.webdavUsername ?? fallback?.webdavUsername ?? '').trim().slice(0, 256),
+            webdavPasswordEnc: this._encodeSecretInput(input, 'webdavPassword', 'webdavPasswordEnc', 'clearWebdavPassword', fallback),
+            webdavPrefix: String(input?.webdavPrefix ?? fallback?.webdavPrefix ?? 'nms-backups/').trim().slice(0, 256),
+        };
+    }
+
+    _normalizeAlerts(input: any = {}, fallback: any = {}): any {
+        const rawRecipients = input?.emailRecipients !== undefined ? input.emailRecipients : fallback?.emailRecipients;
+        const emailRecipients = Array.from(new Set(
+            (Array.isArray(rawRecipients) ? rawRecipients : String(rawRecipients || '').split(/[\s,;]+/))
+                .map((item: any) => String(item || '').trim().toLowerCase())
+                .filter((item: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item))
+        )).slice(0, 20);
+
+        const existingDestById = new Map<string, any>(
+            (Array.isArray(fallback?.destinations) ? fallback.destinations : [])
+                .filter((d: any) => d && d.id)
+                .map((d: any) => [String(d.id), d])
+        );
+        const rawDests = Array.isArray(input?.destinations) ? input.destinations : (Array.isArray(fallback?.destinations) ? fallback.destinations : []);
+        const destinations = rawDests.slice(0, 20).map((dest: any) => {
+            const id = String(dest?.id || '').trim() || crypto.randomUUID();
+            const prev = existingDestById.get(id) || {};
+            const channelRaw = String(dest?.channel || prev.channel || 'custom').trim().toLowerCase();
+            const channel = WEBHOOK_CHANNELS.has(channelRaw) ? channelRaw : 'custom';
+            const minSeverityRaw = String(dest?.minSeverity || prev.minSeverity || 'warning').trim().toLowerCase();
+            const minSeverity = ['info', 'warning', 'critical'].includes(minSeverityRaw) ? minSeverityRaw : 'warning';
+            const inputEvents = dest?.events && typeof dest.events === 'object' ? dest.events : {};
+            const events: Record<string, boolean> = {};
+            for (const key of WEBHOOK_EVENT_KEYS) {
+                events[key] = normalizeBoolean(inputEvents[key], prev.events?.[key] !== false);
+            }
+            return {
+                id,
+                name: String(dest?.name ?? prev.name ?? channel).trim().slice(0, 80) || channel,
+                enabled: normalizeBoolean(dest?.enabled, prev.enabled !== false),
+                channel,
+                url: String(dest?.url ?? prev.url ?? '').trim().slice(0, 1024),
+                barkKeyEnc: this._encodeSecretInput(dest, 'barkKey', 'barkKeyEnc', 'clearBarkKey', prev),
+                secretEnc: this._encodeSecretInput(dest, 'secret', 'secretEnc', 'clearSecret', prev),
+                minSeverity,
+                events,
+            };
+        });
+
+        const rawTz = String(input?.quietHoursTimezone ?? fallback?.quietHoursTimezone ?? 'Asia/Shanghai').trim();
+        let quietHoursTimezone = 'Asia/Shanghai';
+        if (rawTz) {
+            try {
+                Intl.DateTimeFormat('en-US', { timeZone: rawTz });
+                quietHoursTimezone = rawTz;
+            } catch {
+                quietHoursTimezone = 'Asia/Shanghai';
+            }
+        }
+
+        return {
+            emailEnabled: normalizeBoolean(input?.emailEnabled, fallback?.emailEnabled === true),
+            emailRecipients,
+            quietHoursEnabled: normalizeBoolean(input?.quietHoursEnabled, fallback?.quietHoursEnabled === true),
+            quietHoursStart: normalizeDailyBackupTime(input?.quietHoursStart, fallback?.quietHoursStart || '23:00'),
+            quietHoursEnd: normalizeDailyBackupTime(input?.quietHoursEnd, fallback?.quietHoursEnd || '07:00'),
+            quietHoursTimezone,
+            destinations,
+        };
+    }
+
+    _normalizeMetrics(input: any = {}, fallback: any = {}): any {
+        return {
+            enabled: normalizeBoolean(input?.enabled, fallback?.enabled === true),
+            bearerTokenEnc: this._encodeSecretInput(input, 'bearerToken', 'bearerTokenEnc', 'clearBearerToken', fallback),
+            allowLoopbackWithoutToken: normalizeBoolean(input?.allowLoopbackWithoutToken, fallback?.allowLoopbackWithoutToken === true),
         };
     }
 
@@ -982,7 +1258,65 @@ export class SystemSettingsStore {
         const snapshot = safeClone(this.settings) || this._normalizeSettings();
         snapshot.telegram = this._buildPublicTelegram(this.settings?.telegram || {});
         snapshot.webhook = this._buildPublicWebhook(this.settings?.webhook || {});
+        snapshot.backup = this._buildPublicBackup(this.settings?.backup || {});
+        snapshot.alerts = this._buildPublicAlerts(this.settings?.alerts || {});
+        snapshot.metrics = this._buildPublicMetrics(this.settings?.metrics || {});
         return snapshot;
+    }
+
+    getBackup(): any {
+        const section = this.settings?.backup || this._defaults().backup;
+        return {
+            localScheduledEnabled: section.localScheduledEnabled === true,
+            localScheduleTime: normalizeDailyBackupTime(section.localScheduleTime, '03:00'),
+            localRetentionCount: Number(section.localRetentionCount || 14),
+            offsiteEnabled: section.offsiteEnabled === true,
+            offsiteProvider: section.offsiteProvider === 'webdav' ? 'webdav' : 's3',
+            offsiteRetentionCount: Number(section.offsiteRetentionCount || 14),
+            s3Endpoint: String(section.s3Endpoint || ''),
+            s3Region: String(section.s3Region || 'auto'),
+            s3Bucket: String(section.s3Bucket || ''),
+            s3Prefix: String(section.s3Prefix || 'nms-backups/'),
+            s3AccessKeyId: this._decryptCredentialDetailed(section.s3AccessKeyIdEnc || '').value,
+            s3SecretAccessKey: this._decryptCredentialDetailed(section.s3SecretAccessKeyEnc || '').value,
+            s3ForcePathStyle: section.s3ForcePathStyle !== false,
+            webdavUrl: String(section.webdavUrl || ''),
+            webdavUsername: String(section.webdavUsername || ''),
+            webdavPassword: this._decryptCredentialDetailed(section.webdavPasswordEnc || '').value,
+            webdavPrefix: String(section.webdavPrefix || 'nms-backups/'),
+        };
+    }
+
+    getAlerts(): any {
+        const section = this.settings?.alerts || this._defaults().alerts;
+        return {
+            emailEnabled: section.emailEnabled === true,
+            emailRecipients: Array.isArray(section.emailRecipients) ? [...section.emailRecipients] : [],
+            quietHoursEnabled: section.quietHoursEnabled === true,
+            quietHoursStart: String(section.quietHoursStart || '23:00'),
+            quietHoursEnd: String(section.quietHoursEnd || '07:00'),
+            quietHoursTimezone: String(section.quietHoursTimezone || 'Asia/Shanghai'),
+            destinations: (Array.isArray(section.destinations) ? section.destinations : []).map((d: any) => ({
+                id: String(d.id || ''),
+                name: String(d.name || ''),
+                enabled: d.enabled !== false,
+                channel: String(d.channel || 'custom'),
+                url: String(d.url || ''),
+                barkKey: this._decryptCredentialDetailed(d.barkKeyEnc || '').value,
+                secret: this._decryptCredentialDetailed(d.secretEnc || '').value,
+                minSeverity: String(d.minSeverity || 'warning'),
+                events: { ...(d.events || {}) },
+            })),
+        };
+    }
+
+    getMetrics(): any {
+        const section = this.settings?.metrics || this._defaults().metrics;
+        return {
+            enabled: section.enabled === true,
+            bearerToken: this._decryptCredentialDetailed(section.bearerTokenEnc || '').value,
+            allowLoopbackWithoutToken: section.allowLoopbackWithoutToken === true,
+        };
     }
 
     getSettings(): any {
@@ -1042,6 +1376,8 @@ export class SystemSettingsStore {
             botTokenConfigured: !!botToken,
             botTokenPreview: maskTelegramTokenPreview(botToken),
             chatId: String(section.chatId || '').trim(),
+            allowedUserIds: Array.isArray(section.allowedUserIds) ? [...section.allowedUserIds] : [],
+            locale: section.locale === 'en-US' ? 'en-US' : 'zh-CN',
             commandMenuEnabled: section.commandMenuEnabled === true,
             opsDigestIntervalMinutes: Number(section.opsDigestIntervalMinutes || 0),
             dailyDigestIntervalHours: Number(section.dailyDigestIntervalHours || 0),
@@ -1431,6 +1767,19 @@ export class SystemSettingsStore {
             const { secretConfigured: _sc, barkKeyConfigured: _bc, ...restWebhook } = sanitizedPatch.webhook;
             sanitizedPatch.webhook = restWebhook;
         }
+        if (sanitizedPatch?.backup && typeof sanitizedPatch.backup === 'object' && !Array.isArray(sanitizedPatch.backup)) {
+            const {
+                s3AccessKeyIdConfigured: _a,
+                s3SecretAccessKeyConfigured: _b,
+                webdavPasswordConfigured: _c,
+                ...restBackup
+            } = sanitizedPatch.backup;
+            sanitizedPatch.backup = restBackup;
+        }
+        if (sanitizedPatch?.metrics && typeof sanitizedPatch.metrics === 'object' && !Array.isArray(sanitizedPatch.metrics)) {
+            const { bearerTokenConfigured: _bt, ...restMetrics } = sanitizedPatch.metrics;
+            sanitizedPatch.metrics = restMetrics;
+        }
         this._assertAllowedPayload(sanitizedPatch);
         if (sanitizedPatch.site && Object.prototype.hasOwnProperty.call(sanitizedPatch.site, 'accessPath')) {
             const normalizedAccessPath = normalizeSiteAccessPath(sanitizedPatch.site.accessPath, '');
@@ -1453,6 +1802,9 @@ export class SystemSettingsStore {
             webhook: mergeSection(this.settings.webhook, sanitizedPatch.webhook),
             geofiles: mergeSection(this.settings.geofiles, sanitizedPatch.geofiles),
             automation: mergeSection(this.settings.automation, sanitizedPatch.automation),
+            backup: mergeSection(this.settings.backup, sanitizedPatch.backup),
+            alerts: mergeSection(this.settings.alerts, sanitizedPatch.alerts),
+            metrics: mergeSection(this.settings.metrics, sanitizedPatch.metrics),
             serverOrder: this.settings.serverOrder,
             inboundOrder: this.settings.inboundOrder,
             inboundRemarks: this.settings.inboundRemarks,
@@ -1533,6 +1885,33 @@ export class SystemSettingsStore {
             );
             delete nextSettings.webhook.barkKeyEnc;
             delete nextSettings.webhook.secretEnc;
+        }
+        if (nextSettings.backup) {
+            nextSettings.backup.s3AccessKeyIdEnc = rotateField(
+                nextSettings.backup.s3AccessKeyIdEnc,
+                (plain) => this._encryptWithPrefixForce(plain, CREDENTIAL_ENC_PREFIX)
+            );
+            nextSettings.backup.s3SecretAccessKeyEnc = rotateField(
+                nextSettings.backup.s3SecretAccessKeyEnc,
+                (plain) => this._encryptWithPrefixForce(plain, CREDENTIAL_ENC_PREFIX)
+            );
+            nextSettings.backup.webdavPasswordEnc = rotateField(
+                nextSettings.backup.webdavPasswordEnc,
+                (plain) => this._encryptWithPrefixForce(plain, CREDENTIAL_ENC_PREFIX)
+            );
+        }
+        if (nextSettings.alerts && Array.isArray(nextSettings.alerts.destinations)) {
+            nextSettings.alerts.destinations = nextSettings.alerts.destinations.map((dest: any) => ({
+                ...dest,
+                barkKeyEnc: rotateField(dest?.barkKeyEnc, (plain) => this._encryptWithPrefixForce(plain, CREDENTIAL_ENC_PREFIX)),
+                secretEnc: rotateField(dest?.secretEnc, (plain) => this._encryptWithPrefixForce(plain, CREDENTIAL_ENC_PREFIX)),
+            }));
+        }
+        if (nextSettings.metrics) {
+            nextSettings.metrics.bearerTokenEnc = rotateField(
+                nextSettings.metrics.bearerTokenEnc,
+                (plain) => this._encryptWithPrefixForce(plain, CREDENTIAL_ENC_PREFIX)
+            );
         }
 
         if (!dryRun && rotatedFields > 0) {

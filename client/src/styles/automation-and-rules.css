@@ -1,3 +1,4 @@
+@layer pages {
 /* ==========================================================================
    Automation, Port Failover & Subscription Rule Templates
    Harmonized with Meridian Control Plane tokens (theme.css & identity.css).
@@ -897,4 +898,5 @@ html:root[data-theme] .servers-mobile-order-actions .btn-icon:disabled {
     width: 100%;
     min-width: 0;
   }
+}
 }

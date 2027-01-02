@@ -448,14 +448,60 @@ function StatCard({ card, loading }) {
     const hasUpDown = Number.isFinite(card.upBytes) && Number.isFinite(card.downBytes) && (card.upBytes + card.downBytes) > 0;
     const upShare = hasUpDown ? Math.max(4, Math.min(96, Math.round((card.upBytes / (card.upBytes + card.downBytes)) * 100))) : 0;
 
+    if (clickable) {
+        return (
+            <div
+                className="card dashboard-stat-card clickable"
+                data-tone={card.tone || 'neutral'}
+                onClick={card.onClick}
+                onKeyDown={handleKeyDown}
+                role="button"
+                tabIndex={0}
+            >
+                {hasHead && (
+                    <div className="dashboard-stat-card-head">
+                        <div className="dashboard-stat-card-copy">
+                            {card.label && <span className="dashboard-stat-card-label">{card.label}</span>}
+                            {card.kicker && <span className="dashboard-stat-card-kicker">{card.kicker}</span>}
+                        </div>
+                    </div>
+                )}
+                <div className="dashboard-stat-card-body">
+                    <div className="dashboard-stat-card-primary">
+                        <div className="card-value dashboard-stat-card-value" title={renderedValueTitle}>
+                            {loading ? (
+                                <div
+                                    className="skeleton dashboard-stat-card-skeleton mt-1"
+                                    style={{ width: card.skeletonWidth || 'clamp(7.5rem, 44%, 11rem)', height: '2.35rem' }}
+                                />
+                            ) : (
+                                renderedValue
+                            )}
+                        </div>
+                        {card.delta ? (
+                            <span className="dashboard-stat-card-delta" data-tone={card.deltaTone || card.tone || 'neutral'}>
+                                {card.delta}
+                            </span>
+                        ) : null}
+                    </div>
+                    {hasUpDown && !loading ? (
+                        <div className="dashboard-stat-card-split" aria-label={card.sub}>
+                            <div className="dashboard-stat-card-split-bar">
+                                <span className="dashboard-stat-card-split-up" style={{ width: `${upShare}%` }} />
+                                <span className="dashboard-stat-card-split-down" style={{ width: `${100 - upShare}%` }} />
+                            </div>
+                        </div>
+                    ) : null}
+                    {card.sub ? <div className="card-subtitle dashboard-stat-card-sub" title={card.sub}>{card.sub}</div> : null}
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div
-            className={`card dashboard-stat-card${clickable ? ' clickable' : ''}`}
+            className="card dashboard-stat-card"
             data-tone={card.tone || 'neutral'}
-            onClick={clickable ? card.onClick : undefined}
-            onKeyDown={handleKeyDown}
-            role={clickable ? 'button' : undefined}
-            tabIndex={clickable ? 0 : undefined}
         >
             {hasHead && (
                 <div className="dashboard-stat-card-head">

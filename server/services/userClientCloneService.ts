@@ -405,3 +405,237 @@ export async function removeUserExtraClientBinding(
         panelWarning,
     };
 }
+
+export async function migrateUserClientBetweenServers(
+    userId: string,
+    payload: any = {},
+    actor: string = 'admin',
+    deps: any = {}
+) {
+    const locale = normalizeAppLocale(deps?.locale, 'zh-CN');
+    const usersRepo = deps.userRepository || userRepository;
+    const serversRepo = deps.serverRepository || serverRepository;
+    const policyRepo = deps.userPolicyRepository || userPolicyRepository;
+    const groupRepo = deps.userGroupRepository || userGroupRepository;
+    const overrideRepo = deps.overrideRepository || clientEntitlementOverrideRepository;
+    const listInbounds = deps.listPanelInbounds || listPanelInbounds;
+    const addClient = deps.postAddClient || postAddClient;
+    const deleteClient = deps.postDeleteClientFromInboundCompat || postDeleteClientFromInboundCompat;
+    const { postUpdateClient } = await import('../lib/clientEntitlements.js');
+    const updateClient = deps.postUpdateClient || postUpdateClient;
+
+    const user = usersRepo.getById(String(userId || '').trim());
+    if (!user) {
+        throw createHttpError(404, pickLocalizedText(locale, '用户不存在', 'User not found'));
+    }
+
+    const sourceServerId = normalizeText(payload.sourceServerId);
+    const sourceInboundId = normalizeText(payload.sourceInboundId);
+    const targetServerId = normalizeText(payload.targetServerId);
+    const targetInboundId = normalizeText(payload.targetInboundId);
+    const sourceActionRaw = normalizeText(payload.sourceAction || 'keep').toLowerCase();
+    const sourceAction: 'keep' | 'disable' | 'delete' =
+        sourceActionRaw === 'delete' || sourceActionRaw === 'disable' ? sourceActionRaw : 'keep';
+    const rotateCredentials = payload.rotateCredentials === true;
+    const preserveRemainingQuota = payload.preserveRemainingQuota !== false;
+
+    if (!sourceServerId || !sourceInboundId || !targetServerId || !targetInboundId) {
+        throw createHttpError(400, pickLocalizedText(locale, '请选择源节点入站和目标节点入站', 'Source and target server/inbound are required'));
+    }
+    if (sourceServerId === targetServerId && sourceInboundId === targetInboundId) {
+        throw createHttpError(400, pickLocalizedText(locale, '源入站与目标入站不能相同', 'Source and target inbound must differ'));
+    }
+
+    const sourceServer = serversRepo.getById(sourceServerId);
+    const targetServer = serversRepo.getById(targetServerId);
+    if (!sourceServer || !targetServer) {
+        throw createHttpError(404, pickLocalizedText(locale, '源服务器或目标服务器不存在', 'Source or target server not found'));
+    }
+
+    const [{ client: sourcePanelClient, inbounds: sourceInbounds }, { client: targetPanelClient, inbounds: targetInbounds }] = await Promise.all([
+        listInbounds(sourceServerId),
+        listInbounds(targetServerId),
+    ]);
+
+    const sourceInbound = (Array.isArray(sourceInbounds) ? sourceInbounds : []).find((ib: any) => String(ib?.id) === sourceInboundId);
+    const targetInbound = (Array.isArray(targetInbounds) ? targetInbounds : []).find((ib: any) => String(ib?.id) === targetInboundId);
+    if (!sourceInbound || !targetInbound) {
+        throw createHttpError(404, pickLocalizedText(locale, '源入站或目标入站不存在', 'Source or target inbound not found'));
+    }
+
+    const sourceProtocol = normalizeProtocol(sourceInbound.protocol);
+    const targetProtocol = normalizeProtocol(targetInbound.protocol);
+    if (!isManagedClientProtocol(targetProtocol, targetInbound)) {
+        throw createHttpError(400, pickLocalizedText(locale, '目标入站协议不支持迁移客户端', 'Target inbound protocol does not support client migration'));
+    }
+
+    const subscriptionEmail = normalizeEmail(user.subscriptionEmail || user.email);
+    const requestedSourceEmail = normalizeEmail(payload.sourceClientEmail);
+    const candidateEmails = new Set([requestedSourceEmail, subscriptionEmail, normalizeEmail(user.email)].filter(Boolean));
+    const sourceClients = parseInboundClients(sourceInbound);
+    const sourceClient = sourceClients.find((item: any) => candidateEmails.has(normalizeEmail(item?.email))) || null;
+    if (!sourceClient) {
+        throw createHttpError(404, pickLocalizedText(locale, '源入站中未找到该用户客户端', 'User client not found on source inbound'));
+    }
+
+    const sourceIdentifier = resolveClientIdentifier(sourceClient, sourceProtocol);
+    const sourceStats = (Array.isArray(sourceInbound?.clientStats) ? sourceInbound.clientStats : [])
+        .find((stat: any) => normalizeEmail(stat?.email) === normalizeEmail(sourceClient.email));
+    const usedBytes = Math.max(0, Number(sourceStats?.up || 0)) + Math.max(0, Number(sourceStats?.down || 0));
+
+    const rawPolicy = subscriptionEmail ? policyRepo.get(subscriptionEmail) : null;
+    const group = user.groupId ? groupRepo.getById(user.groupId) : null;
+    const effectivePolicy = resolveEffectivePolicy(user, rawPolicy, group);
+    const sourceOverride = sourceIdentifier ? overrideRepo.get(sourceServerId, sourceInboundId, sourceIdentifier) : null;
+
+    const baseLimitBytes = Number(sourceClient.totalGB || sourceOverride?.trafficLimitBytes || effectivePolicy?.trafficLimitBytes || 0);
+    const migratedTrafficLimitBytes = preserveRemainingQuota && baseLimitBytes > 0
+        ? Math.max(1, baseLimitBytes - usedBytes)
+        : baseLimitBytes;
+    const migratedExpiryTime = Number(sourceClient.expiryTime || sourceOverride?.expiryTime || effectivePolicy?.expiryTime || 0);
+    const migratedLimitIp = Number(sourceClient.limitIp ?? sourceOverride?.limitIp ?? effectivePolicy?.limitIp ?? 0);
+
+    const existingTargetEmails = new Set<string>();
+    for (const ib of Array.isArray(targetInbounds) ? targetInbounds : []) {
+        for (const c of parseInboundClients(ib)) {
+            const key = normalizeEmail(c?.email);
+            if (key) existingTargetEmails.add(key);
+        }
+    }
+
+    const desiredTargetEmail = normalizeText(payload.targetClientEmail) || normalizeText(sourceClient.email) || subscriptionEmail || normalizeText(user.username);
+    const targetClientEmail = existingTargetEmails.has(desiredTargetEmail.toLowerCase())
+        ? buildAutoClientEmail(desiredTargetEmail, targetServer.name || 'migrated', existingTargetEmails)
+        : desiredTargetEmail;
+
+    const fresh = createFreshCredentials();
+    const sharedCredentials = rotateCredentials
+        ? fresh
+        : {
+            uuid: normalizeText(sourceClient.id || sourceClient.uuid) || fresh.uuid,
+            password: normalizeText(sourceClient.password || sourceClient.auth || sourceClient.auth_str) || fresh.password,
+            ss2022Key16: fresh.ss2022Key16,
+            ss2022Key32: fresh.ss2022Key32,
+            subId: normalizeText(sourceClient.subId) || fresh.subId,
+        };
+
+    const entitlement = {
+        trafficLimitBytes: migratedTrafficLimitBytes,
+        expiryTime: migratedExpiryTime,
+        limitIp: migratedLimitIp,
+        speedLimitUp: Number(sourceOverride?.speedLimitUp ?? effectivePolicy?.speedLimitUp ?? 0),
+        speedLimitDown: Number(sourceOverride?.speedLimitDown ?? effectivePolicy?.speedLimitDown ?? 0),
+        tgId: sourceClient.tgId ?? effectivePolicy?.tgId ?? '',
+        group: normalizeText(sourceClient.group || effectivePolicy?.group),
+        comment: normalizeText(sourceClient.comment || effectivePolicy?.comment),
+        reset: Number(sourceClient.reset || effectivePolicy?.reset || 0),
+    };
+
+    const clientData = buildManagedClientData({
+        email: targetClientEmail,
+        protocol: targetProtocol,
+        inbound: targetInbound,
+        sharedCredentials,
+        entitlement,
+        resolveFlow: resolveFlowForInbound,
+    });
+    applyExtraProtocolCredentials(clientData, targetProtocol, sharedCredentials.password);
+    clientData.enable = sourceClient.enable !== false;
+
+    // Step 1: Create on target node FIRST (source remains completely untouched if this fails)
+    await addClient(targetPanelClient, targetInbound.id, clientData, { protocol: targetProtocol });
+
+    // Step 2: Verify target node actually persisted the migrated client before mutating source
+    const { inbounds: verifiedTargetInbounds } = await listInbounds(targetServerId);
+    const verifiedTargetInbound = (Array.isArray(verifiedTargetInbounds) ? verifiedTargetInbounds : [])
+        .find((ib: any) => String(ib?.id) === targetInboundId);
+    const verifiedClient = verifiedTargetInbound
+        ? parseInboundClients(verifiedTargetInbound).find((item: any) => normalizeEmail(item?.email) === normalizeEmail(targetClientEmail))
+        : null;
+    if (!verifiedClient) {
+        throw createHttpError(
+            502,
+            pickLocalizedText(
+                locale,
+                '目标节点创建校验失败，未检测到迁移后的客户端；源节点保持原状未作修改',
+                'Target node creation verification failed; source node was left untouched'
+            )
+        );
+    }
+
+    const targetIdentifier = resolveClientIdentifier(verifiedClient, targetProtocol) || resolveClientIdentifier(clientData, targetProtocol);
+    if (targetIdentifier && (sourceOverride || (preserveRemainingQuota && baseLimitBytes > 0 && usedBytes > 0))) {
+        overrideRepo.upsert({
+            serverId: targetServerId,
+            inboundId: String(targetInbound.id),
+            clientIdentifier: targetIdentifier,
+            email: targetClientEmail,
+            trafficLimitBytes: migratedTrafficLimitBytes,
+            expiryTime: migratedExpiryTime,
+            limitIp: migratedLimitIp,
+        }, `migrate:${actor}`);
+    }
+
+    // Step 3: Apply requested source action ONLY after target verification succeeded
+    let sourceActionApplied: 'kept' | 'disabled' | 'deleted' | 'failed' = 'kept';
+    let sourceActionError = '';
+    if (sourceAction === 'disable') {
+        try {
+            const disabledClient = {
+                ...applyEntitlementToClient(sourceClient, entitlement),
+                enable: false,
+            };
+            await updateClient(sourcePanelClient, sourceInbound.id, sourceIdentifier, disabledClient, { protocol: sourceProtocol });
+            sourceActionApplied = 'disabled';
+        } catch (err: any) {
+            sourceActionApplied = 'failed';
+            sourceActionError = String(err?.response?.data?.msg || err?.message || 'Failed to disable source client');
+        }
+    } else if (sourceAction === 'delete') {
+        try {
+            await deleteClient(sourcePanelClient, sourceInbound.id, sourceIdentifier, {
+                email: sourceClient.email,
+                protocol: sourceProtocol,
+                sourceClient,
+            });
+            if (sourceIdentifier) {
+                overrideRepo.remove(sourceServerId, String(sourceInbound.id), sourceIdentifier);
+            }
+            sourceActionApplied = 'deleted';
+        } catch (err: any) {
+            sourceActionApplied = 'failed';
+            sourceActionError = String(err?.response?.data?.msg || err?.message || 'Failed to delete source client');
+        }
+    }
+
+    const invalidatePanel = deps.invalidateServerPanelSnapshotCache || invalidateServerPanelSnapshotCache;
+    invalidatePanel(sourceServerId);
+    invalidatePanel(targetServerId);
+    const invalidateSub = deps.invalidatePublicSubCache || invalidatePublicSubCache;
+    if (subscriptionEmail) invalidateSub(subscriptionEmail);
+    invalidateSub();
+
+    return {
+        userId: user.id,
+        source: {
+            serverId: sourceServerId,
+            serverName: sourceServer.name,
+            inboundId: sourceInboundId,
+            clientEmail: sourceClient.email,
+            usedBytes,
+            actionRequested: sourceAction,
+            actionApplied: sourceActionApplied,
+            ...(sourceActionError ? { actionError: sourceActionError } : {}),
+        },
+        target: {
+            serverId: targetServerId,
+            serverName: targetServer.name,
+            inboundId: targetInboundId,
+            clientEmail: targetClientEmail,
+            clientIdentifier: targetIdentifier,
+            trafficLimitBytes: migratedTrafficLimitBytes,
+            expiryTime: migratedExpiryTime,
+            rotatedCredentials: rotateCredentials,
+        },
+    };
+}

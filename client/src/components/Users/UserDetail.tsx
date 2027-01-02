@@ -76,6 +76,10 @@ import {
     HiOutlineAdjustmentsHorizontal,
     HiOutlineTrash,
     HiOutlineArrowTopRightOnSquare,
+    HiOutlineWrenchScrewdriver,
+    HiOutlineArrowsRightLeft,
+    HiOutlineCheckCircle,
+    HiOutlineExclamationTriangle,
 } from 'react-icons/hi2';
 
 function normalizeInactiveReason(reason: any, locale = 'zh-CN') {
@@ -890,6 +894,31 @@ export default function UserDetail() {
     const [quotaSaving, setQuotaSaving] = useState(false);
     const [deletingBindingId, setDeletingBindingId] = useState('');
     const [ruleTemplateNameById, setRuleTemplateNameById] = useState<Record<string, string>>({});
+    // Diagnostics state
+    const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+    const [diagnosticsResult, setDiagnosticsResult] = useState<any>(null);
+    const [diagnosticsError, setDiagnosticsError] = useState('');
+    // Cross-node migration state
+    const [migrateModalTarget, setMigrateModalTarget] = useState<any>(null);
+    const [migrateForm, setMigrateForm] = useState({
+        targetServerId: '',
+        targetInboundId: '',
+        sourceAction: 'disable' as 'keep' | 'disable' | 'delete',
+        preserveRemainingQuota: true,
+        rotateCredentials: false,
+    });
+    const [migrateSubmitting, setMigrateSubmitting] = useState(false);
+    const [migrateResult, setMigrateResult] = useState<any>(null);
+    // Inline user edit modal state
+    const [inlineEditOpen, setInlineEditOpen] = useState(false);
+    const [inlineEditSaving, setInlineEditSaving] = useState(false);
+    const [inlineEditGroups, setInlineEditGroups] = useState<any[]>([]);
+    const [inlineEditForm, setInlineEditForm] = useState({
+        username: '',
+        email: '',
+        subscriptionEmail: '',
+        groupId: '',
+    });
 
     const activeRuleTemplateId = String(
         (detail?.effectivePolicy || detail?.policy)?.subscriptionRuleTemplateId || ''
@@ -1433,6 +1462,184 @@ export default function UserDetail() {
             expiryDate: toLocalDateTimeInput(clientRow?.expiryTime || 0),
             limitIp: String(normalizeLimitIp(clientRow?.limitIp || 0)),
         });
+    };
+
+    const runConnectionDiagnostics = async () => {
+        if (!detail?.user?.id || diagnosticsLoading) return;
+        setDiagnosticsLoading(true);
+        setDiagnosticsError('');
+        try {
+            const res = await api.get(`/users/${encodeURIComponent(detail.user.id)}/diagnostics`);
+            if (isMountedRef.current) {
+                setDiagnosticsResult(res.data?.obj || null);
+            }
+        } catch (err) {
+            if (isMountedRef.current) {
+                const msg = getErrorMessage(err, locale === 'en-US' ? 'Diagnostics failed' : '连接诊断失败', locale);
+                setDiagnosticsError(msg);
+                toast.error(msg);
+            }
+        } finally {
+            if (isMountedRef.current) {
+                setDiagnosticsLoading(false);
+            }
+        }
+    };
+
+    const handleDiagnosticQuickAction = async (actionType?: string) => {
+        if (!actionType || !detail?.user) return;
+        if (actionType === 'enable_user') {
+            await handleToggleEnabled();
+            void runConnectionDiagnostics();
+            return;
+        }
+        if (actionType === 'issue_token') {
+            try {
+                await api.post(`/users/${encodeURIComponent(detail.user.id)}/tokens`, { name: 'diagnostic-quick-issue' });
+                toast.success(locale === 'en-US' ? 'Subscription token issued' : '已签发新的订阅令牌');
+                void loadSubscription({ quiet: true });
+                void runConnectionDiagnostics();
+            } catch (err) {
+                toast.error(getErrorMessage(err, copy.labels.actionFailed, locale));
+            }
+            return;
+        }
+        if (actionType === 'open_failover') {
+            navigate('/subscriptions?tab=failover');
+            return;
+        }
+        if (actionType === 'open_servers') {
+            navigate('/servers');
+            return;
+        }
+        if (actionType === 'provision' || actionType === 'open_policy') {
+            navigate(`/clients?edit=${encodeURIComponent(detail.user.id)}`);
+        }
+    };
+
+    const openMigrateModal = async (clientRow: any) => {
+        const alternativeServers = servers.filter((srv: any) => String(srv?.id) !== String(clientRow?.serverId));
+        const defaultTargetServerId = String(alternativeServers[0]?.id || servers[0]?.id || '');
+        setMigrateResult(null);
+        setMigrateModalTarget(clientRow);
+        setMigrateForm({
+            targetServerId: defaultTargetServerId,
+            targetInboundId: '',
+            sourceAction: 'disable',
+            preserveRemainingQuota: true,
+            rotateCredentials: false,
+        });
+        if (defaultTargetServerId) {
+            const loaded = await ensureServerInboundsLoaded(defaultTargetServerId);
+            const resolvedInboundId = pickDefaultInboundId(loaded);
+            if (isMountedRef.current && resolvedInboundId) {
+                setMigrateForm((prev) => (prev.targetServerId === defaultTargetServerId ? { ...prev, targetInboundId: resolvedInboundId } : prev));
+            }
+        }
+    };
+
+    const handleMigrateServerChange = async (nextServerId: string) => {
+        setMigrateForm((prev) => ({ ...prev, targetServerId: nextServerId, targetInboundId: '' }));
+        const loaded = await ensureServerInboundsLoaded(nextServerId);
+        const resolvedInboundId = pickDefaultInboundId(loaded);
+        if (isMountedRef.current) {
+            setMigrateForm((prev) => (prev.targetServerId === nextServerId ? { ...prev, targetInboundId: resolvedInboundId } : prev));
+        }
+    };
+
+    const submitMigrateClient = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!detail?.user?.id || !migrateModalTarget || migrateSubmitting) return;
+        if (!migrateForm.targetServerId || !migrateForm.targetInboundId) {
+            toast.error(locale === 'en-US' ? 'Select target server and inbound' : '请选择目标服务器与入站');
+            return;
+        }
+        setMigrateSubmitting(true);
+        try {
+            const res = await api.post(`/users/${encodeURIComponent(detail.user.id)}/clients/migrate`, {
+                sourceServerId: migrateModalTarget.serverId,
+                sourceInboundId: String(migrateModalTarget.inboundId),
+                sourceClientEmail: migrateModalTarget.email,
+                targetServerId: migrateForm.targetServerId,
+                targetInboundId: migrateForm.targetInboundId,
+                sourceAction: migrateForm.sourceAction,
+                preserveRemainingQuota: migrateForm.preserveRemainingQuota,
+                rotateCredentials: migrateForm.rotateCredentials,
+            });
+            if (res.data?.success) {
+                setMigrateResult(res.data?.obj || null);
+                toast.success(res.data?.msg || (locale === 'en-US' ? 'Client migrated safely' : '客户端已安全迁移'));
+                invalidateManagedUsersCache();
+                invalidateServerPanelDataCache();
+                await fetchClients({ force: true, preserveCurrent: true });
+                loadSubscription({ quiet: true });
+            } else {
+                toast.error(res.data?.msg || copy.labels.actionFailed);
+            }
+        } catch (err) {
+            toast.error(getErrorMessage(err, locale === 'en-US' ? 'Migration failed; source left untouched' : '跨节点迁移失败，源节点保持原状', locale));
+        } finally {
+            if (isMountedRef.current) {
+                setMigrateSubmitting(false);
+            }
+        }
+    };
+
+    const openInlineEditModal = async () => {
+        if (!detail?.user) return;
+        setInlineEditForm({
+            username: String(detail.user.username || ''),
+            email: String(detail.user.email || ''),
+            subscriptionEmail: String(detail.user.subscriptionEmail || detail.user.email || ''),
+            groupId: String(detail.user.groupId || ''),
+        });
+        setInlineEditOpen(true);
+        if (inlineEditGroups.length === 0) {
+            try {
+                const res = await api.get('/user-groups');
+                if (isMountedRef.current && Array.isArray(res.data?.obj)) {
+                    setInlineEditGroups(res.data.obj);
+                }
+            } catch {
+                // optional group list
+            }
+        }
+    };
+
+    const submitInlineEdit = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!detail?.user?.id || inlineEditSaving) return;
+        const trimmedUsername = inlineEditForm.username.trim();
+        if (!trimmedUsername) {
+            toast.error(locale === 'en-US' ? 'Username is required' : '用户名不能为空');
+            return;
+        }
+        setInlineEditSaving(true);
+        try {
+            const res = await api.put(`/auth/users/${encodeURIComponent(detail.user.id)}`, {
+                username: trimmedUsername,
+                email: inlineEditForm.email.trim(),
+                subscriptionEmail: inlineEditForm.subscriptionEmail.trim(),
+                groupId: inlineEditForm.groupId,
+            });
+            if (res.data?.success) {
+                toast.success(res.data?.msg || (locale === 'en-US' ? 'User updated' : '用户资料已更新'));
+                setInlineEditOpen(false);
+                invalidateManagedUsersCache();
+                invalidateServerPanelDataCache();
+                const updatedDetail = await fetchDetail({ preserveCurrent: true });
+                void fetchClients({ force: true, preserveCurrent: true, userOverride: updatedDetail?.user });
+                void loadSubscription({ quiet: true });
+            } else {
+                toast.error(res.data?.msg || copy.labels.actionFailed);
+            }
+        } catch (err) {
+            toast.error(getErrorMessage(err, copy.labels.actionFailed, locale));
+        } finally {
+            if (isMountedRef.current) {
+                setInlineEditSaving(false);
+            }
+        }
     };
 
     const closeQuotaModal = () => {
@@ -2099,6 +2306,16 @@ export default function UserDetail() {
                         >
                             <HiOutlineDocumentDuplicate /> {locale === 'en-US' ? 'Clone' : '复制'}
                         </button>
+                        {servers.length > 0 && (
+                            <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => void openMigrateModal(client)}
+                                title={locale === 'en-US' ? 'Migrate to another node safely' : '安全跨节点迁移'}
+                            >
+                                <HiOutlineArrowsRightLeft /> {locale === 'en-US' ? 'Migrate' : '迁移'}
+                            </button>
+                        )}
                         <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -2205,7 +2422,7 @@ export default function UserDetail() {
                                     >
                                         {user.enabled ? <><HiOutlineNoSymbol /> {copy.labels.disableUser}</> : <><HiOutlinePlayCircle /> {copy.labels.enableUser}</>}
                                     </button>
-                                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate(`/clients?edit=${user.id}`)}>
+                                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void openInlineEditModal()}>
                                         <HiOutlinePencilSquare /> {t('comp.common.edit')}
                                     </button>
                                 </>
@@ -2310,6 +2527,97 @@ export default function UserDetail() {
                                         </div>
                                     );
                                 })()}
+
+                                {/* One-click Connection Diagnostics */}
+                                <div className="card mt-4">
+                                    <div className="card-header">
+                                        <div className="flex items-center gap-2">
+                                            <HiOutlineWrenchScrewdriver />
+                                            <h3 className="card-title text-sm">
+                                                {locale === 'en-US' ? 'One-Click Connection Diagnostics' : '一键连接诊断'}
+                                            </h3>
+                                            {diagnosticsResult && (
+                                                <span className={`badge ${diagnosticsResult.status === 'healthy' ? 'badge-success' : diagnosticsResult.status === 'degraded' ? 'badge-warning' : 'badge-danger'}`}>
+                                                    {diagnosticsResult.status === 'healthy'
+                                                        ? (locale === 'en-US' ? 'Healthy' : '正常')
+                                                        : diagnosticsResult.status === 'degraded'
+                                                            ? (locale === 'en-US' ? 'Degraded' : '部分异常')
+                                                            : (locale === 'en-US' ? 'Blocked' : '不可用')}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            className="btn btn-primary btn-sm"
+                                            onClick={() => void runConnectionDiagnostics()}
+                                            disabled={diagnosticsLoading}
+                                        >
+                                            {diagnosticsLoading
+                                                ? <span className="spinner" />
+                                                : <><HiOutlineWrenchScrewdriver /> {diagnosticsResult ? (locale === 'en-US' ? 'Re-run Diagnostics' : '重新诊断') : (locale === 'en-US' ? 'Run Diagnostics' : '开始诊断')}</>}
+                                        </button>
+                                    </div>
+                                    <div className="card-body">
+                                        {diagnosticsError && (
+                                            <div className="text-sm text-danger mb-2" role="alert">{diagnosticsError}</div>
+                                        )}
+                                        {!diagnosticsResult ? (
+                                            <p className="text-xs text-muted mb-0">
+                                                {locale === 'en-US'
+                                                    ? 'Inspect account status, email binding, group/policy scope, node health, failover exclusions, traffic quota, and active tokens in one click.'
+                                                    : '一键排查账号启停/自动暂停、邮箱绑定、分组策略、节点健康/维护、容灾摘除、配额到期与订阅令牌状态。'}
+                                            </p>
+                                        ) : (
+                                            <div className="flex flex-col gap-3">
+                                                <div className="flex flex-wrap gap-3 text-xs text-muted">
+                                                    <span>{locale === 'en-US' ? 'Allowed Servers' : '允许节点'}: <strong>{diagnosticsResult.summary?.allowedServers ?? 0}/{diagnosticsResult.summary?.totalServers ?? 0}</strong></span>
+                                                    <span>{locale === 'en-US' ? 'Active Clients' : '活跃客户端'}: <strong>{diagnosticsResult.summary?.activeClients ?? 0}/{diagnosticsResult.summary?.matchedClients ?? 0}</strong></span>
+                                                    <span>{locale === 'en-US' ? 'Failover Excluded' : '容灾摘除'}: <strong>{diagnosticsResult.summary?.excludedByFailover ?? 0}</strong></span>
+                                                    <span>{locale === 'en-US' ? 'Active Tokens' : '有效令牌'}: <strong>{diagnosticsResult.summary?.activeTokens ?? 0}</strong></span>
+                                                </div>
+                                                <div className="flex flex-col gap-2">
+                                                    {(diagnosticsResult.checks || []).map((check: any) => (
+                                                        <div
+                                                            key={check.id}
+                                                            className="p-3 rounded border border-stroke-soft bg-surface-soft flex items-start justify-between gap-3 flex-wrap"
+                                                        >
+                                                            <div className="flex items-start gap-2 flex-1">
+                                                                {check.severity === 'ok'
+                                                                    ? <HiOutlineCheckCircle className="text-success shrink-0 mt-0.5" />
+                                                                    : <HiOutlineExclamationTriangle className={`${check.severity === 'error' ? 'text-danger' : 'text-warning'} shrink-0 mt-0.5`} />}
+                                                                <div>
+                                                                    <div className="text-sm font-medium">
+                                                                        {locale === 'en-US' ? check.titleEn : check.titleZh}
+                                                                    </div>
+                                                                    <div className="text-xs text-muted mt-0.5">
+                                                                        {locale === 'en-US' ? check.detailEn : check.detailZh}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                            {check.actionType && canManageThisUser && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-secondary btn-xs shrink-0"
+                                                                    onClick={() => void handleDiagnosticQuickAction(check.actionType)}
+                                                                >
+                                                                    {check.actionType === 'enable_user'
+                                                                        ? (locale === 'en-US' ? 'Enable User' : '立即启用')
+                                                                        : check.actionType === 'issue_token'
+                                                                            ? (locale === 'en-US' ? 'Issue Token' : '签发令牌')
+                                                                            : check.actionType === 'open_failover'
+                                                                                ? (locale === 'en-US' ? 'Open Failover' : '查看容灾')
+                                                                                : check.actionType === 'open_servers'
+                                                                                    ? (locale === 'en-US' ? 'Open Servers' : '查看节点')
+                                                                                    : (locale === 'en-US' ? 'Edit Policy' : '调整策略')}
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
                             </div>
                         )}
 
@@ -2331,6 +2639,13 @@ export default function UserDetail() {
                                     )}
                                     actions={(
                                         <div className="flex gap-2 flex-wrap">
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary btn-sm"
+                                                onClick={() => navigate('/subscriptions?tab=templates')}
+                                            >
+                                                <HiOutlineArrowTopRightOnSquare /> {locale === 'en-US' ? 'Rule Templates' : '管理规则模板'}
+                                            </button>
                                             <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadSubscription()} disabled={subscriptionLoading}>
                                                 {subscriptionLoading ? <span className="spinner" /> : <><HiOutlineArrowPath /> {copy.labels.refresh}</>}
                                             </button>
@@ -2724,7 +3039,7 @@ export default function UserDetail() {
 
             {canMutate && clientAdjustOpen && (
                 <ModalShell isOpen={clientAdjustOpen} onClose={() => setClientAdjustOpen(false)}>
-                    <div className="modal modal-md" onClick={(event) => event.stopPropagation()}>
+                    <div className="modal modal-md">
                         <div className="modal-header">
                             <h3 className="modal-title">{t('comp.users.batchAdjustTitle')}</h3>
                             <button
@@ -2808,7 +3123,7 @@ export default function UserDetail() {
 
             {canManageThisUser && cloneModalOpen && (
                 <ModalShell isOpen={cloneModalOpen} onClose={closeCloneModal}>
-                    <div className="modal modal-md" onClick={(event) => event.stopPropagation()}>
+                    <div className="modal modal-md">
                         <div className="modal-header">
                             <h3 className="modal-title">
                                 {locale === 'en-US' ? 'Clone Client' : '复制客户端'}
@@ -3061,7 +3376,7 @@ export default function UserDetail() {
 
             {canManageThisUser && quotaModalTarget && (
                 <ModalShell isOpen={Boolean(quotaModalTarget)} onClose={closeQuotaModal}>
-                    <div className="modal modal-md" onClick={(event) => event.stopPropagation()}>
+                    <div className="modal modal-md">
                         <div className="modal-header">
                             <h3 className="modal-title">
                                 {locale === 'en-US' ? 'Node Quota' : '节点限额'}
@@ -3181,6 +3496,222 @@ export default function UserDetail() {
                                 </button>
                                 <button type="submit" className="btn btn-primary" disabled={quotaSaving}>
                                     {quotaSaving ? <span className="spinner" /> : (locale === 'en-US' ? 'Save' : '保存')}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </ModalShell>
+            )}
+
+            {canManageThisUser && migrateModalTarget && (
+                <ModalShell isOpen={Boolean(migrateModalTarget)} onClose={() => { if (!migrateSubmitting) { setMigrateModalTarget(null); setMigrateResult(null); } }}>
+                    <div className="modal modal-md">
+                        <div className="modal-header">
+                            <h3 className="modal-title">
+                                {locale === 'en-US' ? 'Safe Cross-Node Migration' : '跨节点安全迁移'}
+                            </h3>
+                            <button
+                                type="button"
+                                className="modal-close"
+                                onClick={() => { setMigrateModalTarget(null); setMigrateResult(null); }}
+                                disabled={migrateSubmitting}
+                                aria-label={t('comp.common.close')}
+                                title={t('comp.common.close')}
+                            >
+                                <HiOutlineXMark />
+                            </button>
+                        </div>
+                        {migrateResult ? (
+                            <div className="modal-body">
+                                <div className="p-3 rounded bg-surface-soft border border-stroke-soft text-sm flex flex-col gap-2">
+                                    <div className="font-semibold text-success">
+                                        {locale === 'en-US' ? 'Migration verified & completed' : '目标节点校验通过，迁移完成'}
+                                    </div>
+                                    <div className="text-xs text-muted">
+                                        {locale === 'en-US' ? 'Source:' : '源节点：'} {migrateResult.source?.serverName} ({migrateResult.source?.actionApplied})
+                                    </div>
+                                    <div className="text-xs text-muted">
+                                        {locale === 'en-US' ? 'Target:' : '目标节点：'} {migrateResult.target?.serverName} · <code>{migrateResult.target?.clientEmail}</code>
+                                    </div>
+                                    {migrateResult.source?.actionError && (
+                                        <div className="text-xs text-warning">{migrateResult.source.actionError}</div>
+                                    )}
+                                </div>
+                                <div className="modal-footer px-0 pb-0 mt-4">
+                                    <button type="button" className="btn btn-primary" onClick={() => { setMigrateModalTarget(null); setMigrateResult(null); }}>
+                                        {locale === 'en-US' ? 'Done' : '完成'}
+                                    </button>
+                                </div>
+                            </div>
+                        ) : (
+                            <form onSubmit={submitMigrateClient}>
+                                <div className="modal-body">
+                                    <div className="mb-3 p-3 rounded bg-surface-soft border border-stroke-soft text-xs">
+                                        <div><strong>{locale === 'en-US' ? 'Source:' : '源客户端：'}</strong> {migrateModalTarget.serverName} / {migrateModalTarget.inboundRemark || migrateModalTarget.inboundId} (<code>{migrateModalTarget.email}</code>)</div>
+                                        <div className="text-muted mt-1">
+                                            {locale === 'en-US'
+                                                ? 'Creates & verifies the client on the target node FIRST before modifying the source node.'
+                                                : '将先在目标节点创建并回读校验成功后，再按所选动作处理源节点；目标失败时源节点零变动。'}
+                                        </div>
+                                    </div>
+                                    <div className="form-group">
+                                        <label htmlFor="user-detail-migrate-server" className="form-label">{locale === 'en-US' ? 'Target Server' : '目标服务器'} *</label>
+                                        <select
+                                            id="user-detail-migrate-server"
+                                            className="form-select"
+                                            value={migrateForm.targetServerId}
+                                            onChange={(e) => void handleMigrateServerChange(e.target.value)}
+                                            required
+                                        >
+                                            <option value="">{locale === 'en-US' ? 'Select target server' : '请选择目标服务器'}</option>
+                                            {servers.map((srv: any) => (
+                                                <option key={srv.id} value={srv.id}>{formatOptionWithFlag(srv.name, srv)}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div className="form-group">
+                                        <label htmlFor="user-detail-migrate-inbound" className="form-label">{locale === 'en-US' ? 'Target Inbound' : '目标入站'} *</label>
+                                        <select
+                                            id="user-detail-migrate-inbound"
+                                            className="form-select"
+                                            value={migrateForm.targetInboundId}
+                                            onChange={(e) => setMigrateForm((prev) => ({ ...prev, targetInboundId: e.target.value }))}
+                                            disabled={!migrateForm.targetServerId || cloneLoadingInbounds}
+                                            required
+                                        >
+                                            <option value="">{locale === 'en-US' ? 'Select target inbound' : '请选择目标入站'}</option>
+                                            {(serverInboundsByServerId[migrateForm.targetServerId] || []).map((ib: any) => (
+                                                <option key={String(ib.id)} value={String(ib.id)}>
+                                                    {`${ib.remark || ib.protocol} (${String(ib.protocol || '').toUpperCase()}:${ib.port})`}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div className="form-group">
+                                        <label htmlFor="user-detail-migrate-source-action" className="form-label">{locale === 'en-US' ? 'After Target Verified' : '目标校验成功后源节点处理'}</label>
+                                        <select
+                                            id="user-detail-migrate-source-action"
+                                            className="form-select"
+                                            value={migrateForm.sourceAction}
+                                            onChange={(e) => setMigrateForm((prev) => ({ ...prev, sourceAction: e.target.value as 'keep' | 'disable' | 'delete' }))}
+                                        >
+                                            <option value="disable">{locale === 'en-US' ? 'Disable source client (Recommended)' : '停用源节点客户端（推荐）'}</option>
+                                            <option value="keep">{locale === 'en-US' ? 'Keep source client active' : '保留源节点客户端不变'}</option>
+                                            <option value="delete">{locale === 'en-US' ? 'Delete source client' : '删除源节点客户端'}</option>
+                                        </select>
+                                    </div>
+                                    <div className="flex flex-col gap-2">
+                                        <label className="flex items-center gap-2 text-sm">
+                                            <input
+                                                type="checkbox"
+                                                checked={migrateForm.preserveRemainingQuota}
+                                                onChange={(e) => setMigrateForm((prev) => ({ ...prev, preserveRemainingQuota: e.target.checked }))}
+                                            />
+                                            <span>{locale === 'en-US' ? 'Carry over remaining quota (deduct source used bytes)' : '继承剩余配额（自动扣除源节点已用流量）'}</span>
+                                        </label>
+                                        <label className="flex items-center gap-2 text-sm">
+                                            <input
+                                                type="checkbox"
+                                                checked={migrateForm.rotateCredentials}
+                                                onChange={(e) => setMigrateForm((prev) => ({ ...prev, rotateCredentials: e.target.checked }))}
+                                            />
+                                            <span>{locale === 'en-US' ? 'Rotate UUID/password (default preserves existing credentials)' : '同时轮换 UUID / 密码（默认沿用原凭据）'}</span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <div className="modal-footer">
+                                    <button type="button" className="btn btn-secondary" onClick={() => setMigrateModalTarget(null)} disabled={migrateSubmitting}>
+                                        {t('comp.common.cancel')}
+                                    </button>
+                                    <button type="submit" className="btn btn-primary" disabled={migrateSubmitting || !migrateForm.targetServerId || !migrateForm.targetInboundId}>
+                                        {migrateSubmitting ? <span className="spinner" /> : (locale === 'en-US' ? 'Start Migration' : '开始迁移')}
+                                    </button>
+                                </div>
+                            </form>
+                        )}
+                    </div>
+                </ModalShell>
+            )}
+
+            {canManageThisUser && inlineEditOpen && (
+                <ModalShell isOpen={inlineEditOpen} onClose={() => { if (!inlineEditSaving) setInlineEditOpen(false); }}>
+                    <div className="modal modal-md">
+                        <div className="modal-header">
+                            <h3 className="modal-title">{locale === 'en-US' ? 'Edit User Profile' : '编辑用户资料'}</h3>
+                            <button
+                                type="button"
+                                className="modal-close"
+                                onClick={() => setInlineEditOpen(false)}
+                                disabled={inlineEditSaving}
+                                aria-label={t('comp.common.close')}
+                                title={t('comp.common.close')}
+                            >
+                                <HiOutlineXMark />
+                            </button>
+                        </div>
+                        <form onSubmit={submitInlineEdit}>
+                            <div className="modal-body">
+                                <div className="form-group">
+                                    <label htmlFor="user-detail-edit-username" className="form-label">{locale === 'en-US' ? 'Username' : '用户名'} *</label>
+                                    <input
+                                        id="user-detail-edit-username"
+                                        className="form-input"
+                                        value={inlineEditForm.username}
+                                        onChange={(e) => setInlineEditForm((prev) => ({ ...prev, username: e.target.value }))}
+                                        required
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label htmlFor="user-detail-edit-email" className="form-label">{locale === 'en-US' ? 'Login Email' : '登录邮箱'}</label>
+                                    <input
+                                        id="user-detail-edit-email"
+                                        type="email"
+                                        className="form-input"
+                                        value={inlineEditForm.email}
+                                        onChange={(e) => setInlineEditForm((prev) => ({ ...prev, email: e.target.value }))}
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label htmlFor="user-detail-edit-sub-email" className="form-label">{copy.labels.subscriptionEmail}</label>
+                                    <input
+                                        id="user-detail-edit-sub-email"
+                                        type="email"
+                                        className="form-input"
+                                        value={inlineEditForm.subscriptionEmail}
+                                        onChange={(e) => setInlineEditForm((prev) => ({ ...prev, subscriptionEmail: e.target.value }))}
+                                    />
+                                </div>
+                                <div className="form-group mb-0">
+                                    <label htmlFor="user-detail-edit-group" className="form-label">{locale === 'en-US' ? 'User Group' : '所属用户分组'}</label>
+                                    <select
+                                        id="user-detail-edit-group"
+                                        className="form-select"
+                                        value={inlineEditForm.groupId}
+                                        onChange={(e) => setInlineEditForm((prev) => ({ ...prev, groupId: e.target.value }))}
+                                    >
+                                        <option value="">{locale === 'en-US' ? 'No group (individual policy)' : '未分组（使用个人策略）'}</option>
+                                        {inlineEditGroups.map((grp: any) => (
+                                            <option key={grp.id} value={grp.id}>{grp.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="modal-footer">
+                                <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm mr-auto"
+                                    onClick={() => {
+                                        setInlineEditOpen(false);
+                                        navigate(`/clients?edit=${encodeURIComponent(user.id)}`);
+                                    }}
+                                >
+                                    {locale === 'en-US' ? 'Full Policy Editor' : '完整策略编辑'}
+                                </button>
+                                <button type="button" className="btn btn-secondary" onClick={() => setInlineEditOpen(false)} disabled={inlineEditSaving}>
+                                    {t('comp.common.cancel')}
+                                </button>
+                                <button type="submit" className="btn btn-primary" disabled={inlineEditSaving}>
+                                    {inlineEditSaving ? <span className="spinner" /> : (locale === 'en-US' ? 'Save' : '保存')}
                                 </button>
                             </div>
                         </form>

@@ -80,7 +80,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             {children}
             <ModalShell isOpen={Boolean(dialog?.open)} onClose={() => closeDialog(false)}>
                 {dialog && (
-                    <div className="modal confirm-modal" onClick={(event) => event.stopPropagation()}>
+                    <div className="modal confirm-modal">
                         <div className="modal-header">
                             <h3 className="modal-title">{dialog.title}</h3>
                         </div>

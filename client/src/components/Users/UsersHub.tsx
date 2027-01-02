@@ -47,11 +47,14 @@ import {
 import { fetchServerPanelData, invalidateServerPanelDataCache } from '../../utils/serverPanelDataCache';
 import { readSessionSnapshot, SESSION_SNAPSHOT_EVENT, writeSessionSnapshot } from '../../utils/sessionSnapshot';
 import { handleRovingTabKeyDown } from '../../utils/rovingTabs';
-import SubscriptionClientLinks from '../Subscriptions/SubscriptionClientLinks';
-import ModalShell from '../UI/ModalShell';
-import ModalDirtyBadge from '../UI/ModalDirtyBadge';
 import ActionsDropdown from '../UI/ActionsDropdown';
 import CountryFlag from '../UI/CountryFlag';
+import UserGroupModal from './modals/UserGroupModal';
+import UserCreateModal from './modals/UserCreateModal';
+import UserEditModal from './modals/UserEditModal';
+import UserProvisionModal from './modals/UserProvisionModal';
+import GuestPassModal from './modals/GuestPassModal';
+import BulkUpdateUsersModal from './modals/BulkUpdateUsersModal';
 import toast from 'react-hot-toast';
 import {
     HiOutlinePlusCircle,
@@ -406,7 +409,34 @@ export default function UsersHub() {
     };
     const [selectedIds, setSelectedIds] = useState(new Set());
     const [bulkLoading, setBulkLoading] = useState(false);
-    const [activeDirectoryView, setActiveDirectoryView] = useState('users');
+    const [bulkUpdateOpen, setBulkUpdateOpen] = useState(false);
+    const [bulkUpdateGroupId, setBulkUpdateGroupId] = useState('__unchanged__');
+    const [bulkUpdateExpiryDays, setBulkUpdateExpiryDays] = useState('');
+    const [bulkUpdateTrafficGb, setBulkUpdateTrafficGb] = useState('');
+    const [bulkUpdateSaving, setBulkUpdateSaving] = useState(false);
+    const [groupFilter, setGroupFilter] = useState('all');
+    const [currentPage, setCurrentPage] = useState(1);
+    const [pageSize, setPageSize] = useState(50);
+    const [activeDirectoryView, setActiveDirectoryViewState] = useState(() => (
+        String(searchParams.get('tab') || '').trim().toLowerCase() === 'groups' ? 'groups' : 'users'
+    ));
+    const setActiveDirectoryView = (nextView: string) => {
+        const normalized = nextView === 'groups' ? 'groups' : 'users';
+        setActiveDirectoryViewState(normalized);
+        setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            if (normalized === 'groups') {
+                next.set('tab', 'groups');
+            } else {
+                next.delete('tab');
+            }
+            return next;
+        }, { replace: true });
+    };
+    useEffect(() => {
+        const tabFromUrl = String(searchParams.get('tab') || '').trim().toLowerCase() === 'groups' ? 'groups' : 'users';
+        setActiveDirectoryViewState((prev) => (prev === tabFromUrl ? prev : tabFromUrl));
+    }, [searchParams]);
     const [userGroups, setUserGroups] = useState([]);
     const [groupsLoading, setGroupsLoading] = useState(false);
     const [groupModalOpen, setGroupModalOpen] = useState(false);
@@ -443,7 +473,8 @@ export default function UsersHub() {
 
     useEffect(() => {
         setSelectedIds(new Set());
-    }, [deferredSearchTerm, statusFilter]);
+        setCurrentPage(1);
+    }, [deferredSearchTerm, statusFilter, groupFilter]);
 
     // Provision modal
     const [provisionOpen, setProvisionOpen] = useState(false);
@@ -461,7 +492,7 @@ export default function UsersHub() {
     const [provisionComment, setProvisionComment] = useState('');
     const [provisionReset, setProvisionReset] = useState('0');
     const [provisionResult, setProvisionResult] = useState(null);
-    const [provisionSelectedInboundKeys, setProvisionSelectedInboundKeys] = useState(new Set());
+    const [provisionSelectedInboundKeys, setProvisionSelectedInboundKeys] = useState<Set<string>>(new Set());
     const [inboundExpiries, setInboundExpiries] = useState(() => statsBootstrapRef.current?.inboundExpiries || []);
     const [allInbounds, setAllInbounds] = useState(() => statsBootstrapRef.current?.allInbounds || []);
 
@@ -854,6 +885,10 @@ export default function UsersHub() {
     const statusCounts = useMemo(() => {
         let total = allOrderedUsers.length;
         let active = 0;
+        let pending = 0;
+        let online = 0;
+        let unprovisioned = 0;
+        let autoSuspended = 0;
         let warningTraffic = 0;
         let expiring = 0;
         let expired = 0;
@@ -864,7 +899,11 @@ export default function UsersHub() {
 
         for (const user of allOrderedUsers) {
             if (user.status.key === 'active' || user.status.key === 'enabled') active++;
+            if (user.status.key === 'pending') pending++;
             if (user.status.key === 'disabled') disabled++;
+            if (Number(user.onlineSessions || 0) > 0) online++;
+            if (statsReady && Number(user.clientData?.count || 0) === 0 && user.role !== 'admin') unprovisioned++;
+            if (user.autoSuspendedReason) autoSuspended++;
             const trafficLimit = resolveEffectiveTrafficLimit(user);
             const trafficUsed = resolveClientUsed(user.clientData);
             if (trafficLimit > 0 && (trafficUsed / trafficLimit) >= 0.8) {
@@ -879,8 +918,8 @@ export default function UsersHub() {
             }
         }
 
-        return { total, active, warningTraffic, expiring, expired, disabled };
-    }, [allOrderedUsers]);
+        return { total, active, pending, online, unprovisioned, autoSuspended, warningTraffic, expiring, expired, disabled };
+    }, [allOrderedUsers, statsReady]);
 
     const filteredUsers = useMemo(() => {
         const search = String(deferredSearchTerm || '').trim().toLowerCase();
@@ -889,8 +928,23 @@ export default function UsersHub() {
 
         return allOrderedUsers
             .filter((user) => {
+                if (groupFilter !== 'all') {
+                    if (groupFilter === '__none__') {
+                        if (String(user.groupId || '').trim()) return false;
+                    } else if (String(user.groupId || '') !== groupFilter) {
+                        return false;
+                    }
+                }
                 if (statusFilter === 'active') {
                     if (user.status.key !== 'active' && user.status.key !== 'enabled') return false;
+                } else if (statusFilter === 'pending') {
+                    if (user.status.key !== 'pending') return false;
+                } else if (statusFilter === 'online') {
+                    if (!(Number(user.onlineSessions || 0) > 0)) return false;
+                } else if (statusFilter === 'unprovisioned') {
+                    if (!(statsReady && Number(user.clientData?.count || 0) === 0 && user.role !== 'admin')) return false;
+                } else if (statusFilter === 'auto_suspended') {
+                    if (!user.autoSuspendedReason) return false;
                 } else if (statusFilter === 'disabled') {
                     if (user.status.key !== 'disabled') return false;
                 } else if (statusFilter === 'warning_traffic') {
@@ -908,10 +962,10 @@ export default function UsersHub() {
                 }
 
                 if (!search) return true;
-                return [user.username, user.email, user.subscriptionEmail, user.status.label, user.onlineStatus.label]
+                return [user.username, user.email, user.subscriptionEmail, user.status.label, user.onlineStatus.label, user.groupName]
                     .some((v) => String(v || '').toLowerCase().includes(search));
             });
-    }, [allOrderedUsers, deferredSearchTerm, statusFilter]);
+    }, [allOrderedUsers, deferredSearchTerm, groupFilter, statsReady, statusFilter]);
 
     const enrichedUsers = useMemo(() => {
         const list = [...filteredUsers];
@@ -938,6 +992,55 @@ export default function UsersHub() {
             return sortDirection === 'desc' ? -res : res;
         });
     }, [filteredUsers, sequenceDirection, sortBy, sortDirection]);
+    const totalPages = Math.max(1, Math.ceil(enrichedUsers.length / pageSize));
+    const safeCurrentPage = Math.min(currentPage, totalPages);
+    const paginatedUsers = useMemo(() => {
+        const start = (safeCurrentPage - 1) * pageSize;
+        return enrichedUsers.slice(start, start + pageSize);
+    }, [enrichedUsers, pageSize, safeCurrentPage]);
+
+    const submitBulkUpdate = async (event: React.FormEvent) => {
+        event.preventDefault();
+        const userIds = Array.from(selectedIds);
+        if (userIds.length === 0) return;
+        const payload: Record<string, any> = { userIds };
+        if (bulkUpdateGroupId !== '__unchanged__') {
+            payload.groupId = bulkUpdateGroupId;
+        }
+        if (String(bulkUpdateExpiryDays).trim() !== '') {
+            payload.expiryDays = Number(bulkUpdateExpiryDays);
+        }
+        if (String(bulkUpdateTrafficGb).trim() !== '') {
+            payload.trafficLimitBytes = gigabytesInputToBytes(bulkUpdateTrafficGb);
+        }
+        if (Object.keys(payload).length <= 1) {
+            toast.error(locale === 'en-US' ? 'Specify at least one field to update' : '请至少填写一项需要批量调整的配置');
+            return;
+        }
+        setBulkUpdateSaving(true);
+        try {
+            const res = await api.post('/auth/users/bulk-update', payload);
+            if (res.data?.success) {
+                toast.success(res.data?.msg || (locale === 'en-US' ? 'Bulk update completed' : '批量调整已完成'));
+                setBulkUpdateOpen(false);
+                setBulkUpdateGroupId('__unchanged__');
+                setBulkUpdateExpiryDays('');
+                setBulkUpdateTrafficGb('');
+                setSelectedIds(new Set());
+                invalidateManagedUsersCache();
+                invalidateServerPanelDataCache();
+                await fetchGroups();
+                await fetchData({ forceUsers: true, forceStats: true });
+            } else {
+                toast.error(res.data?.msg || t('comp.common.operationFailed'));
+            }
+        } catch (err) {
+            toast.error(getErrorMessage(err, t('comp.common.operationFailed'), locale));
+        } finally {
+            setBulkUpdateSaving(false);
+        }
+    };
+
     const selectedUsers = useMemo(
         () => enrichedUsers.filter((user) => selectedIds.has(user.id)),
         [enrichedUsers, selectedIds]
@@ -2298,6 +2401,7 @@ export default function UsersHub() {
                                 <button
                                     type="button"
                                     className={`filter-chip ${statusFilter === 'all' ? 'active' : ''}`}
+                                    aria-pressed={statusFilter === 'all'}
                                     onClick={() => setStatusFilter('all')}
                                 >
                                     <span>{t('pages.usersHub.toolbar.allStatus')}</span>
@@ -2306,6 +2410,7 @@ export default function UsersHub() {
                                 <button
                                     type="button"
                                     className={`filter-chip ${statusFilter === 'active' || statusFilter === 'enabled' ? 'active' : ''}`}
+                                    aria-pressed={statusFilter === 'active' || statusFilter === 'enabled'}
                                     onClick={() => setStatusFilter('active')}
                                 >
                                     <span className="filter-chip-dot dot-success" />
@@ -2314,7 +2419,54 @@ export default function UsersHub() {
                                 </button>
                                 <button
                                     type="button"
+                                    className={`filter-chip ${statusFilter === 'online' ? 'active' : ''} ${statusCounts.online === 0 ? 'is-empty' : ''}`}
+                                    aria-pressed={statusFilter === 'online'}
+                                    onClick={() => setStatusFilter('online')}
+                                >
+                                    <span className="filter-chip-dot dot-success" />
+                                    <span>{locale === 'en-US' ? 'Online' : '当前在线'}</span>
+                                    <span className="filter-chip-count count-success">{statusCounts.online}</span>
+                                </button>
+                                {statusCounts.pending > 0 && (
+                                    <button
+                                        type="button"
+                                        className={`filter-chip ${statusFilter === 'pending' ? 'active' : ''}`}
+                                        aria-pressed={statusFilter === 'pending'}
+                                        onClick={() => setStatusFilter('pending')}
+                                    >
+                                        <span className="filter-chip-dot dot-warning" />
+                                        <span>{locale === 'en-US' ? 'Pending' : '待审批'}</span>
+                                        <span className="filter-chip-count count-warning">{statusCounts.pending}</span>
+                                    </button>
+                                )}
+                                {statusCounts.unprovisioned > 0 && (
+                                    <button
+                                        type="button"
+                                        className={`filter-chip ${statusFilter === 'unprovisioned' ? 'active' : ''}`}
+                                        aria-pressed={statusFilter === 'unprovisioned'}
+                                        onClick={() => setStatusFilter('unprovisioned')}
+                                    >
+                                        <span className="filter-chip-dot dot-muted" />
+                                        <span>{locale === 'en-US' ? '0 Nodes' : '未下发'}</span>
+                                        <span className="filter-chip-count">{statusCounts.unprovisioned}</span>
+                                    </button>
+                                )}
+                                {statusCounts.autoSuspended > 0 && (
+                                    <button
+                                        type="button"
+                                        className={`filter-chip ${statusFilter === 'auto_suspended' ? 'active' : ''}`}
+                                        aria-pressed={statusFilter === 'auto_suspended'}
+                                        onClick={() => setStatusFilter('auto_suspended')}
+                                    >
+                                        <span className="filter-chip-dot dot-warning" />
+                                        <span>{locale === 'en-US' ? 'Auto-Suspended' : '自动暂停'}</span>
+                                        <span className="filter-chip-count count-warning">{statusCounts.autoSuspended}</span>
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
                                     className={`filter-chip ${statusFilter === 'warning_traffic' ? 'active' : ''} ${statusCounts.warningTraffic === 0 ? 'is-empty' : ''}`}
+                                    aria-pressed={statusFilter === 'warning_traffic'}
                                     onClick={() => setStatusFilter('warning_traffic')}
                                 >
                                     <span className="filter-chip-dot dot-warning" />
@@ -2324,6 +2476,7 @@ export default function UsersHub() {
                                 <button
                                     type="button"
                                     className={`filter-chip ${statusFilter === 'expiring' ? 'active' : ''} ${statusCounts.expiring === 0 ? 'is-empty' : ''}`}
+                                    aria-pressed={statusFilter === 'expiring'}
                                     onClick={() => setStatusFilter('expiring')}
                                 >
                                     <span className="filter-chip-dot dot-warning" />
@@ -2333,6 +2486,7 @@ export default function UsersHub() {
                                 <button
                                     type="button"
                                     className={`filter-chip ${statusFilter === 'expired' ? 'active' : ''} ${statusCounts.expired === 0 ? 'is-empty' : ''}`}
+                                    aria-pressed={statusFilter === 'expired'}
                                     onClick={() => setStatusFilter('expired')}
                                 >
                                     <span className="filter-chip-dot dot-danger" />
@@ -2342,12 +2496,28 @@ export default function UsersHub() {
                                 <button
                                     type="button"
                                     className={`filter-chip ${statusFilter === 'disabled' ? 'active' : ''}`}
+                                    aria-pressed={statusFilter === 'disabled'}
                                     onClick={() => setStatusFilter('disabled')}
                                 >
                                     <span className="filter-chip-dot dot-muted" />
                                     <span>{t('pages.usersHub.toolbar.statusDisabled')}</span>
                                     <span className="filter-chip-count">{statusCounts.disabled}</span>
                                 </button>
+                                {userGroups.length > 0 && (
+                                    <select
+                                        className="form-select form-select-sm"
+                                        style={{ width: 'auto', minWidth: '130px' }}
+                                        aria-label={locale === 'en-US' ? 'Filter by group' : '按用户分组筛选'}
+                                        value={groupFilter}
+                                        onChange={(e) => setGroupFilter(e.target.value)}
+                                    >
+                                        <option value="all">{locale === 'en-US' ? 'All Groups' : '全部分组'}</option>
+                                        <option value="__none__">{locale === 'en-US' ? 'Ungrouped' : '未分组'}</option>
+                                        {userGroups.map((g: any) => (
+                                            <option key={g.id} value={g.id}>{g.name}</option>
+                                        ))}
+                                    </select>
+                                )}
                             </div>
                         </div>
                     )}
@@ -2399,6 +2569,14 @@ export default function UsersHub() {
                         <span className="bulk-toolbar-count">{t('pages.usersHub.toolbar.selected', { count: selectedIds.size })}</span>
                         <button type="button" className={bulkToggleClassName} onClick={() => handleBulkSetEnabled(bulkToggleEnable)} disabled={bulkLoading}>
                             {bulkLoading ? <span className="spinner" /> : bulkToggleIcon} {bulkToggleLabel}
+                        </button>
+                        <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => setBulkUpdateOpen(true)}
+                            disabled={bulkLoading}
+                        >
+                            <HiOutlinePencilSquare /> {locale === 'en-US' ? 'Bulk Group / Expiry / Quota' : '批量调分组 / 续期 / 流量'}
                         </button>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedIds(new Set())} disabled={bulkLoading}>
                             {t('pages.usersHub.toolbar.deselect')}
@@ -2456,7 +2634,7 @@ export default function UsersHub() {
                                 />
                             </div>
                         ) : (
-                            enrichedUsers.map((user, index) => renderMobileUserCard(user, index))
+                            paginatedUsers.map((user, index) => renderMobileUserCard(user, (safeCurrentPage - 1) * pageSize + index))
                         )}
                     </div>
                 ) : loading ? (
@@ -2561,7 +2739,8 @@ export default function UsersHub() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {enrichedUsers.map((user, index) => {
+                                {paginatedUsers.map((user, pageIdx) => {
+                                    const index = (safeCurrentPage - 1) * pageSize + pageIdx;
                                     const sequenceNumber = sequenceDirection === 'asc'
                                         ? index + 1
                                         : enrichedUsers.length - index;
@@ -2651,11 +2830,11 @@ export default function UsersHub() {
                                                 <td
                                                     data-label={t('pages.usersHub.cols.expiry')}
                                                     className="cell-mono table-cell-center users-expiry-cell"
-                                                    title={user.statsPending ? syncingCopy.detail : (user.clientData.count > 0 ? userExpiryLabel : '—')}
+                                                    title={user.statsPending ? syncingCopy.detail : userExpiryLabel}
                                                 >
                                                     {user.statsPending ? (
                                                         <span className="text-xs text-muted">{syncingCopy.detail}</span>
-                                                    ) : (user.clientData.count > 0 ? userExpiryLabel : '—')}
+                                                    ) : userExpiryLabel}
                                                 </td>
                                                 <td data-label={t('pages.usersHub.cols.actions')} className="table-cell-actions users-actions-cell" onClick={(e) => e.stopPropagation()}>
                                                     <div className="flex items-center justify-end gap-2 flex-wrap users-row-actions">
@@ -2667,6 +2846,45 @@ export default function UsersHub() {
                                 })}
                             </tbody>
                         </table>
+                    </div>
+                )}
+                {!loading && !primaryError && enrichedUsers.length > pageSize && (
+                    <div className="flex items-center justify-between flex-wrap gap-3 mt-4 text-sm">
+                        <div className="text-muted">
+                            {locale === 'en-US'
+                                ? `Showing ${(safeCurrentPage - 1) * pageSize + 1}–${Math.min(safeCurrentPage * pageSize, enrichedUsers.length)} of ${enrichedUsers.length}`
+                                : `第 ${(safeCurrentPage - 1) * pageSize + 1}–${Math.min(safeCurrentPage * pageSize, enrichedUsers.length)} 条，共 ${enrichedUsers.length} 条`}
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <select
+                                className="form-select form-select-sm"
+                                style={{ width: 'auto' }}
+                                aria-label={locale === 'en-US' ? 'Rows per page' : '每页条数'}
+                                value={pageSize}
+                                onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
+                            >
+                                <option value={50}>50 / {locale === 'en-US' ? 'page' : '页'}</option>
+                                <option value={100}>100 / {locale === 'en-US' ? 'page' : '页'}</option>
+                                <option value={200}>200 / {locale === 'en-US' ? 'page' : '页'}</option>
+                            </select>
+                            <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={safeCurrentPage <= 1}
+                                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                            >
+                                {locale === 'en-US' ? 'Prev' : '上一页'}
+                            </button>
+                            <span className="font-mono text-xs">{safeCurrentPage} / {totalPages}</span>
+                            <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={safeCurrentPage >= totalPages}
+                                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                            >
+                                {locale === 'en-US' ? 'Next' : '下一页'}
+                            </button>
+                        </div>
                     </div>
                 )}
                 </>
@@ -2774,1283 +2992,234 @@ export default function UsersHub() {
             </div>
 
             {canMutate && groupModalOpen && (
-                <ModalShell isOpen={groupModalOpen} onClose={groupSaving ? () => {} : closeGroupModal} isDirty={groupFormDirty} closeRef={groupCloseRef}>
-                    <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
-                        <div className="modal-header">
-                            <div className="modal-title-group">
-                                <h3 className="modal-title">{editingGroup ? t('pages.usersHub.groups.modal.titleEdit') : t('pages.usersHub.groups.modal.titleNew')}</h3>
-                                <ModalDirtyBadge show={groupFormDirty} />
-                            </div>
-                            <button type="button" className="modal-close" onClick={() => (groupCloseRef.current ? groupCloseRef.current() : closeGroupModal())} disabled={groupSaving} aria-label={t('pages.usersHub.groups.modal.close')} title={t('pages.usersHub.groups.modal.close')}><HiOutlineXMark /></button>
-                        </div>
-                        <form
-                            onSubmit={submitGroup}
-                            onChange={(e) => {
-                                const target = e.target as HTMLInputElement | null;
-                                if (target?.name === 'usersHubGroupMemberQuery') return;
-                                setGroupFormDirty(true);
-                            }}
-                        >
-                            <div className="modal-body">
-                                <div className="grid-auto-280-tight">
-                                    <div className="form-group">
-                                        <label htmlFor="users-hub-modal-name-label" className="form-label">{t('pages.usersHub.groups.modal.nameLabel')}</label>
-                                        <input id="users-hub-modal-name-label" name="usersHubModalNameLabel" className="form-input" value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder={t('pages.usersHub.groups.modal.namePlaceholder')} />
-                                    </div>
-                                    <div className="form-group">
-                                        <label htmlFor="users-hub-modal-status-label" className="form-label">{t('pages.usersHub.groups.modal.statusLabel')}</label>
-                                        <select id="users-hub-modal-status-label" name="usersHubModalStatusLabel" className="form-select" value={groupEnabled ? 'enabled' : 'disabled'} onChange={(e) => setGroupEnabled(e.target.value === 'enabled')}>
-                                            <option value="enabled">{t('pages.usersHub.groups.modal.statusEnable')}</option>
-                                            <option value="disabled">{t('pages.usersHub.groups.modal.statusDisable')}</option>
-                                        </select>
-                                    </div>
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="users-hub-modal-description-label" className="form-label">{t('pages.usersHub.groups.modal.descriptionLabel')}</label>
-                                    <input id="users-hub-modal-description-label" name="usersHubModalDescriptionLabel" className="form-input" value={groupDescription} onChange={(e) => setGroupDescription(e.target.value)} placeholder={t('pages.usersHub.groups.modal.descriptionPlaceholder')} />
-                                </div>
-
-                                <div className="mb-3">
-                                    <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-                                        <div>
-                                            <div className="text-sm font-medium">{t('pages.usersHub.groups.modal.stepInbounds')}</div>
-                                            <div className="text-xs text-muted">{t('pages.usersHub.groups.modal.stepInboundsHint')}</div>
-                                        </div>
-                                        <span className="badge badge-info">{t('pages.usersHub.groups.modal.selectedCount', { count: groupAllowedInboundKeys.length })}</span>
-                                    </div>
-                                    <div className="list-selection-container">
-                                        {allInbounds.length === 0 ? (
-                                            <EmptyState title={t('pages.usersHub.groups.modal.noAvailableInbounds')} size="compact" />
-                                        ) : allInbounds.map((inbound) => {
-                                            const srv = serverById.get(String(inbound.serverId || '').trim()) || { name: inbound.serverName, countryCode: inbound.serverCountryCode };
-                                            const inboundName = inbound.remark || inbound.protocol;
-                                            return (
-                                                <label key={inbound.key} className="list-selection-item">
-                                                    <input name="usersHubField3"
-                                                        type="checkbox"
-                                                        checked={groupAllowedInboundKeys.includes(inbound.key)}
-                                                        onChange={(e) => toggleGroupAllowedInbound(inbound.key, e.target.checked)}
-                                                        aria-label={`${t('pages.usersHub.groups.modal.assignAction')} ${inboundName}`}
-                                                    />
-                                                    <span className="list-selection-text">
-                                                        <span className="font-medium text-sm">
-                                                            <CountryFlag flag={resolveNodeFlag(inboundName, srv)} label={inboundName} />
-                                                            {inboundName}
-                                                        </span>
-                                                        <span className="text-xs text-muted">
-                                                            <CountryFlag flag={resolveServerFlag(srv)} label={inbound.serverName} />
-                                                            {inbound.serverName}
-                                                        </span>
-                                                    </span>
-                                                    <span className="badge badge-neutral text-xs ml-auto">{inbound.protocol}:{inbound.port}</span>
-                                                </label>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-
-                                <div className="mb-3">
-                                    <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-                                        <div>
-                                            <div className="text-sm font-medium">{t('pages.usersHub.groups.modal.stepMembers')}</div>
-                                            <div className="text-xs text-muted">{t('pages.usersHub.groups.modal.stepMembersHint')}</div>
-                                        </div>
-                                        <span className="badge badge-info">{t('pages.usersHub.groups.modal.selectedCount', { count: groupMemberIds.length })}</span>
-                                    </div>
-                                    <div className="flex items-center flex-wrap gap-2 mb-2">
-                                        <input name="usersHubGroupMemberQuery"
-                                            className="form-input"
-                                            value={groupMemberQuery}
-                                            onChange={(e) => setGroupMemberQuery(e.target.value)}
-                                            placeholder={t('pages.usersHub.groups.modal.memberSearchPlaceholder')}
-                                        />
-                                        <button
-                                            type="button"
-                                            className="btn btn-secondary btn-sm"
-                                            onClick={() => {
-                                                setGroupFormDirty(true);
-                                                setGroupMemberIds(Array.from(new Set([
-                                                    ...groupMemberIds,
-                                                    ...visibleGroupMemberCandidates.map((user) => user.id),
-                                                ])));
-                                            }}
-                                        >
-                                            {t('pages.usersHub.groups.modal.selectAllCurrent')}
-                                        </button>
-                                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setGroupFormDirty(true); setGroupMemberIds([]); }}>
-                                            {t('pages.usersHub.groups.modal.clearAll')}
-                                        </button>
-                                    </div>
-                                    <div className="list-selection-container">
-                                        {visibleGroupMemberCandidates.length === 0 ? (
-                                            <EmptyState title={t('pages.usersHub.groups.modal.noMatchingUsers')} size="compact" />
-                                        ) : visibleGroupMemberCandidates.map((user) => {
-                                            const currentGroupName = user.groupName || userGroupMap.get(String(user.groupId || ''))?.name || '';
-                                            const movingFromOtherGroup = currentGroupName && String(user.groupId || '') !== String(editingGroup?.id || '');
-                                            return (
-                                                <label key={user.id} className="list-selection-item">
-                                                    <input name="usersHubField4"
-                                                        type="checkbox"
-                                                        checked={groupMemberIds.includes(user.id)}
-                                                        onChange={(e) => toggleGroupMember(user.id, e.target.checked)}
-                                                    />
-                                                    <span className="list-selection-text">
-                                                        <span className="font-medium text-sm">{user.username}</span>
-                                                        <span className="text-xs text-muted">{user.subscriptionEmail || user.email || t('pages.usersHub.groups.modal.noSubEmail')}</span>
-                                                    </span>
-                                                    {currentGroupName ? (
-                                                        <span className={`badge ${movingFromOtherGroup ? 'badge-warning' : 'badge-neutral'} text-xs ml-auto`}>
-                                                            {movingFromOtherGroup ? t('pages.usersHub.groups.modal.moveFromGroup', { name: currentGroupName }) : currentGroupName}
-                                                        </span>
-                                                    ) : <span className="badge badge-neutral text-xs ml-auto">{t('pages.usersHub.groups.modal.ungrouped')}</span>}
-                                                </label>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <div className="text-sm font-medium mb-2">{t('pages.usersHub.groups.modal.limitsLabel')}</div>
-                                    <div className="grid-auto-280-tight">
-                                        <div className="form-group mb-0">
-                                            <label htmlFor="users-hub-modal-limit-ip-label" className="form-label">{t('pages.usersHub.groups.modal.limitIpLabel')}</label>
-                                            <input id="users-hub-modal-limit-ip-label" name="usersHubModalLimitIpLabel" className="form-input" type="number" min={0} value={groupLimitIp} onChange={(e) => setGroupLimitIp(e.target.value)} />
-                                        </div>
-                                        <div className="form-group mb-0">
-                                            <label htmlFor="users-hub-modal-limit-traffic-label" className="form-label">{t('pages.usersHub.groups.modal.limitTrafficLabel')}</label>
-                                            <div className="flex items-center gap-2">
-                                                <input id="users-hub-modal-limit-traffic-label" name="usersHubModalLimitTrafficLabel" className="form-input" type="number" min={0} step="0.5" value={groupTrafficLimitGb} onChange={(e) => setGroupTrafficLimitGb(e.target.value)} />
-                                                <span className="text-sm text-muted">GB</span>
-                                            </div>
-                                        </div>
-                                        <div className="form-group mb-0">
-                                            <label htmlFor="users-hub-group-reset-cycle" className="form-label">
-                                                {locale === 'en-US' ? 'Traffic Reset Cycle' : '自动流量重置周期'}
-                                            </label>
-                                            <select
-                                                id="users-hub-group-reset-cycle"
-                                                name="usersHubGroupResetCycle"
-                                                className="form-select"
-                                                value={groupTrafficResetCycle}
-                                                onChange={(e) => setGroupTrafficResetCycle(e.target.value)}
-                                            >
-                                                <option value="none">{locale === 'en-US' ? 'None' : '不重置'}</option>
-                                                <option value="hourly">{locale === 'en-US' ? 'Hourly' : '每小时'}</option>
-                                                <option value="daily">{locale === 'en-US' ? 'Daily' : '每日'}</option>
-                                                <option value="weekly">{locale === 'en-US' ? 'Weekly' : '每周'}</option>
-                                                <option value="monthly">{locale === 'en-US' ? 'Monthly' : '每月'}</option>
-                                            </select>
-                                        </div>
-                                        <div className="form-group mb-0">
-                                            <label htmlFor="users-hub-group-reset-anchor" className="form-label">
-                                                {locale === 'en-US' ? 'Reset Anchor' : '重置基准'}
-                                            </label>
-                                            <select
-                                                id="users-hub-group-reset-anchor"
-                                                name="usersHubGroupResetAnchor"
-                                                className="form-select"
-                                                value={groupTrafficResetAnchor}
-                                                onChange={(e) => setGroupTrafficResetAnchor(e.target.value)}
-                                            >
-                                                <option value="calendar">{locale === 'en-US' ? 'Calendar (natural period)' : '自然周期（按系统时区）'}</option>
-                                                <option value="rolling">{locale === 'en-US' ? 'Rolling (from join/anchor)' : '滚动周期（按开通日锚点）'}</option>
-                                            </select>
-                                        </div>
-                                        <div className="form-group mb-0">
-                                            <label htmlFor="users-hub-group-rule-template" className="form-label">
-                                                {locale === 'en-US' ? 'Default Rule Template' : '默认订阅规则模板'}
-                                            </label>
-                                            <select
-                                                id="users-hub-group-rule-template"
-                                                name="usersHubGroupRuleTemplate"
-                                                className="form-select"
-                                                value={groupRuleTemplateId}
-                                                onChange={(e) => setGroupRuleTemplateId(e.target.value)}
-                                            >
-                                                <option value="">{locale === 'en-US' ? 'Follow system default' : '跟随系统默认'}</option>
-                                                {ruleTemplateOptions.map((tpl) => (
-                                                    <option key={tpl.id} value={tpl.id}>{formatRuleTemplateOptionLabel(tpl, locale)}</option>
-                                                ))}
-                                            </select>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="modal-footer">
-                                <button type="button" className="btn btn-secondary" onClick={() => (groupCloseRef.current ? groupCloseRef.current() : closeGroupModal())} disabled={groupSaving}>{t('pages.usersHub.groups.modal.cancel')}</button>
-                                <button type="submit" className="btn btn-primary" disabled={groupSaving}>
-                                    {groupSaving ? <span className="spinner" /> : <><HiOutlineCheck /> {t('pages.usersHub.groups.modal.saveAndSync')}</>}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </ModalShell>
+                <UserGroupModal
+                    isOpen={groupModalOpen}
+                    saving={groupSaving}
+                    dirty={groupFormDirty}
+                    setDirty={setGroupFormDirty}
+                    closeRef={groupCloseRef}
+                    onClose={closeGroupModal}
+                    onSubmit={submitGroup}
+                    editingGroup={editingGroup}
+                    locale={locale}
+                    t={t}
+                    groupName={groupName}
+                    setGroupName={setGroupName}
+                    groupEnabled={groupEnabled}
+                    setGroupEnabled={setGroupEnabled}
+                    groupDescription={groupDescription}
+                    setGroupDescription={setGroupDescription}
+                    allInbounds={allInbounds}
+                    serverById={serverById}
+                    groupAllowedInboundKeys={groupAllowedInboundKeys}
+                    toggleGroupAllowedInbound={toggleGroupAllowedInbound}
+                    groupMemberIds={groupMemberIds}
+                    setGroupMemberIds={setGroupMemberIds}
+                    groupMemberQuery={groupMemberQuery}
+                    setGroupMemberQuery={setGroupMemberQuery}
+                    visibleGroupMemberCandidates={visibleGroupMemberCandidates}
+                    userGroupMap={userGroupMap}
+                    toggleGroupMember={toggleGroupMember}
+                    groupLimitIp={groupLimitIp}
+                    setGroupLimitIp={setGroupLimitIp}
+                    groupTrafficLimitGb={groupTrafficLimitGb}
+                    setGroupTrafficLimitGb={setGroupTrafficLimitGb}
+                    groupTrafficResetCycle={groupTrafficResetCycle}
+                    setGroupTrafficResetCycle={setGroupTrafficResetCycle}
+                    groupTrafficResetAnchor={groupTrafficResetAnchor}
+                    setGroupTrafficResetAnchor={setGroupTrafficResetAnchor}
+                    groupRuleTemplateId={groupRuleTemplateId}
+                    setGroupRuleTemplateId={setGroupRuleTemplateId}
+                    ruleTemplateOptions={ruleTemplateOptions}
+                    formatRuleTemplateOptionLabel={formatRuleTemplateOptionLabel}
+                />
             )}
 
-            {/* Create User Modal */}
             {canMutate && createOpen && (
-                <ModalShell isOpen={createOpen} onClose={createSaving ? () => {} : closeCreateModal} isDirty={createFormDirty} closeRef={createCloseRef}>
-                    <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
-                        <div className="modal-header">
-                            <div className="modal-title-group">
-                                <h3 className="modal-title">{t('pages.usersHub.createModal.title')}</h3>
-                                <ModalDirtyBadge show={createFormDirty} />
-                            </div>
-                            <button type="button" className="modal-close" onClick={() => (createCloseRef.current ? createCloseRef.current() : closeCreateModal())} disabled={createSaving} aria-label={t('pages.usersHub.groups.modal.close')} title={t('pages.usersHub.groups.modal.close')}><HiOutlineXMark /></button>
-                        </div>
-                        <form onSubmit={submitCreate} onChange={() => setCreateFormDirty(true)}>
-                            <div className="modal-body">
-                                <div className="page-field-grid">
-                                    <div className="form-group">
-                                    <label htmlFor="users-hub-create-modal-username" className="form-label">{t('pages.usersHub.createModal.username')}</label>
-                                    <input id="users-hub-create-modal-username" name="usersHubCreateModalUsername"
-                                        className="form-input"
-                                        value={createUsername}
-                                        onChange={(e) => setCreateUsername(e.target.value)}
-                                        placeholder={t('comp.users.usernamePlaceholder')}
-                                        autoComplete="off"
-                                    />
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="users-hub-create-modal-email" className="form-label">{t('pages.usersHub.createModal.email')}</label>
-                                    <input id="users-hub-create-modal-email" name="usersHubCreateModalEmail"
-                                        type="email"
-                                        className="form-input"
-                                        value={createEmail}
-                                        onChange={(e) => setCreateEmail(e.target.value)}
-                                        placeholder={t('pages.usersHub.createModal.emailHint')}
-                                    />
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="users-hub-create-modal-user-group" className="form-label">{t('pages.usersHub.createModal.userGroup')}</label>
-                                    <select id="users-hub-create-modal-user-group" name="usersHubCreateModalUserGroup"
-                                        className="form-select"
-                                        value={createGroupId}
-                                        onChange={(e) => setCreateGroupId(e.target.value)}
-                                    >
-                                        <option value="">{t('pages.usersHub.createModal.noGroup')}</option>
-                                        {userGroups.map((group) => (
-                                            <option key={group.id} value={group.id}>{group.name}</option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="users-hub-shell-role-user" className="form-label">{locale === 'en-US' ? 'Account Role' : '账号角色'}</label>
-                                    <select id="users-hub-shell-role-user" name="usersHubShellRoleUser"
-                                        className="form-select"
-                                        value={canManageStaff ? createRole : 'user'}
-                                        onChange={(e) => setCreateRole(canManageStaff ? (e.target.value as any) : 'user')}
-                                    >
-                                        <option value="user">{t('shell.roleUser')}</option>
-                                        {canManageStaff && (
-                                            <>
-                                                <option value="operator">{t('shell.roleOperator')}</option>
-                                                <option value="auditor">{t('shell.roleAuditor')}</option>
-                                                <option value="admin">{t('shell.roleAdmin')}</option>
-                                            </>
-                                        )}
-                                    </select>
-                                </div>
-                                <div className="form-group page-field-wide">
-                                    <label htmlFor="users-hub-create-modal-initial-password" className="form-label">{t('pages.usersHub.createModal.initialPassword')}</label>
-                                    <div className="password-field">
-                                        <input id="users-hub-create-modal-initial-password" name="usersHubCreateModalInitialPassword"
-                                            type={showCreatePassword ? 'text' : 'password'}
-                                            autoComplete="new-password"
-                                            className="form-input font-mono"
-                                            value={createPassword}
-                                            onChange={(e) => setCreatePassword(e.target.value)}
-                                            placeholder={t('comp.users.passwordPlaceholder')}
-                                        />
-                                        <button
-                                            type="button"
-                                            className="btn btn-secondary btn-sm btn-icon"
-                                            onClick={() => setShowCreatePassword((v) => !v)}
-                                            title={showCreatePassword ? t('comp.users.hidePassword') : t('comp.users.showPassword')}
-                                            aria-label={showCreatePassword ? t('comp.users.hidePassword') : t('comp.users.showPassword')}
-                                        >
-                                            {showCreatePassword ? <HiOutlineEyeSlash /> : <HiOutlineEye />}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="btn btn-secondary btn-sm btn-icon"
-                                            onClick={async () => {
-                                                const ok = await copyToClipboard(createPassword);
-                                                if (ok) {
-                                                    toast.success(t('comp.users.passwordCopied'));
-                                                } else {
-                                                    toast.error(t('comp.common.copyFailed'));
-                                                }
-                                            }}
-                                            title={t('comp.users.copyPassword')}
-                                            aria-label={t('comp.users.copyPassword')}
-                                        >
-                                            <HiOutlineClipboard />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="btn btn-secondary btn-sm btn-icon"
-                                            onClick={() => {
-                                                setCreateFormDirty(true);
-                                                setCreatePassword(generateSecurePassword());
-                                            }}
-                                            title={t('comp.users.genPassword')}
-                                            aria-label={t('comp.users.genPassword')}
-                                        >
-                                            <HiOutlineArrowPath />
-                                        </button>
-                                    </div>
-                                    <PasswordStrengthMeter password={createPassword} locale={locale} />
-                                    <p className="text-muted text-sm mt-1">{getPasswordPolicyHint(locale)}</p>
-                                </div>
-                                </div>
-                                <div className="form-group mt-4">
-                                    <label className="form-check-label">
-                                        <input name="usersHubField5"
-                                            type="checkbox"
-                                            checked={createProvisionAfterCreate}
-                                            onChange={(e) => setCreateProvisionAfterCreate(e.target.checked)}
-                                        />
-                                        {t('comp.users.createProvisionToggle')}
-                                    </label>
-                                </div>
-                            </div>
-                            <div className="modal-footer">
-                                <button type="button" className="btn btn-secondary" onClick={() => (createCloseRef.current ? createCloseRef.current() : closeCreateModal())} disabled={createSaving}>{t('pages.usersHub.groups.modal.cancel')}</button>
-                                <button type="submit" className="btn btn-primary" disabled={createSaving}>
-                                    {createSaving ? <span className="spinner" /> : <><HiOutlineCheck /> {t('comp.users.createAccountBtn')}</>}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </ModalShell>
+                <UserCreateModal
+                    isOpen={createOpen}
+                    saving={createSaving}
+                    dirty={createFormDirty}
+                    setDirty={setCreateFormDirty}
+                    closeRef={createCloseRef}
+                    onClose={closeCreateModal}
+                    onSubmit={submitCreate}
+                    locale={locale}
+                    t={t}
+                    username={createUsername}
+                    setUsername={setCreateUsername}
+                    email={createEmail}
+                    setEmail={setCreateEmail}
+                    groupId={createGroupId}
+                    setGroupId={setCreateGroupId}
+                    userGroups={userGroups}
+                    canManageStaff={canManageStaff}
+                    role={createRole}
+                    setRole={setCreateRole}
+                    password={createPassword}
+                    setPassword={setCreatePassword}
+                    showPassword={showCreatePassword}
+                    setShowPassword={setShowCreatePassword}
+                    provisionAfterCreate={createProvisionAfterCreate}
+                    setProvisionAfterCreate={setCreateProvisionAfterCreate}
+                />
             )}
 
-            {/* Edit User Modal */}
             {editOpen && editUser && canManageUserTarget(actorRole, editUser.role) && (
-                <ModalShell isOpen={editOpen} onClose={editSaving ? () => {} : closeEditModal} isDirty={editFormDirty} closeRef={editCloseRef}>
-                    <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
-                        <div className="modal-header">
-                            <div className="modal-title-group">
-                                <h3 className="modal-title">{t('comp.users.editTitle', { username: editUser.username })}</h3>
-                                <ModalDirtyBadge show={editFormDirty} />
-                            </div>
-                            <button type="button" className="modal-close" onClick={() => (editCloseRef.current ? editCloseRef.current() : closeEditModal())} disabled={editSaving} aria-label={t('comp.users.close')} title={t('comp.users.close')}><HiOutlineXMark /></button>
-                        </div>
-                        <form onSubmit={submitEdit} onChange={() => setEditFormDirty(true)}>
-                            <div className="modal-body">
-                                <div className="page-field-grid">
-                                    <div className="form-group">
-                                    <label htmlFor="users-hub-users-edit-username" className="form-label">{t('comp.users.editUsername')}</label>
-                                    <input id="users-hub-users-edit-username" name="usersHubUsersEditUsername"
-                                        className="form-input"
-                                        value={editUsername}
-                                        onChange={(e) => setEditUsername(e.target.value)}
-                                    />
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="users-hub-users-edit-email" className="form-label">{t('comp.users.editEmail')}</label>
-                                    <input id="users-hub-users-edit-email" name="usersHubUsersEditEmail"
-                                        type="email"
-                                        className="form-input"
-                                        value={editEmail}
-                                        onChange={(e) => handleEditEmailChange(e.target.value)}
-                                    />
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="users-hub-users-provision-email-label" className="form-label">{t('comp.users.provisionEmailLabel')}</label>
-                                    <input id="users-hub-users-provision-email-label" name="usersHubUsersProvisionEmailLabel"
-                                        type="email"
-                                        className="form-input"
-                                        value={editSubscriptionEmail}
-                                        onChange={(e) => handleEditSubscriptionEmailChange(e.target.value)}
-                                        placeholder={t('comp.users.editSubEmailHintNoBind')}
-                                    />
-                                    <p className="text-muted text-sm mt-1">
-                                        {editSubscriptionFollowLogin
-                                            ? t('comp.users.editSubEmailFollow')
-                                            : t('comp.users.editSubEmailCustom')}
-                                    </p>
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="users-hub-users-edit-group" className="form-label">{t('comp.users.editGroup')}</label>
-                                    <select id="users-hub-users-edit-group" name="usersHubUsersEditGroup"
-                                        className="form-select"
-                                        value={editGroupId}
-                                        onChange={(e) => {
-                                            const nextGroupId = e.target.value;
-                                            setEditGroupId(nextGroupId);
-                                            setEditInheritGroup(Boolean(nextGroupId));
-                                        }}
-                                    >
-                                        <option value="">{t('comp.users.editGroupNone')}</option>
-                                        {userGroups.map((group) => (
-                                            <option key={group.id} value={group.id}>{group.name}</option>
-                                        ))}
-                                    </select>
-                                    {editGroupId && (
-                                        <label className="badge badge-info flex items-center gap-2 cursor-pointer mt-2">
-                                            <input name="usersHubField6"
-                                                type="checkbox"
-                                                checked={editInheritGroup}
-                                                onChange={(e) => setEditInheritGroup(e.target.checked)}
-                                            />
-                                            {t('comp.users.editGroupInherit')}
-                                        </label>
-                                    )}
-                                </div>
-                                <div className="form-group">
-                                    <span className="form-label">{t('comp.users.editStatus')}</span>
-                                    <div className="users-edit-status-toggle" role="group" aria-label={t('comp.users.editStatus')}>
-                                        <button
-                                            type="button"
-                                            className={`users-edit-status-option${editEnabled ? ' is-active is-success' : ''}`}
-                                            onClick={() => { setEditFormDirty(true); setEditEnabled(true); }}
-                                            aria-pressed={editEnabled}
-                                        >
-                                            <HiOutlinePlayCircle />
-                                            <span>{t('comp.users.editStatusEnable')}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className={`users-edit-status-option${!editEnabled ? ' is-active is-danger' : ''}`}
-                                            onClick={() => { setEditFormDirty(true); setEditEnabled(false); }}
-                                            aria-pressed={!editEnabled}
-                                        >
-                                            <HiOutlineNoSymbol />
-                                            <span>{t('comp.users.editStatusDisable')}</span>
-                                        </button>
-                                    </div>
-                                    <p className="text-muted text-sm mt-1">
-                                        {editEnabled ? t('comp.users.editStatusEnableDesc') : t('comp.users.editStatusDisableDesc')}
-                                    </p>
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="users-hub-users-edit-password" className="form-label">{t('comp.users.editPassword')}</label>
-                                    <div className="flex gap-2">
-                                        <input id="users-hub-users-edit-password" name="usersHubUsersEditPassword"
-                                            type={showEditPassword ? 'text' : 'password'}
-                                            autoComplete="new-password"
-                                            className="form-input font-mono"
-                                            value={editPassword}
-                                            onChange={(e) => setEditPassword(e.target.value)}
-                                            placeholder={t('comp.users.editPasswordHint')}
-                                        />
-                                        <button
-                                            type="button"
-                                            className="btn btn-secondary btn-sm btn-icon"
-                                            onClick={() => setShowEditPassword((v) => !v)}
-                                            title={showEditPassword ? t('comp.users.hidePassword') : t('comp.users.showPassword')}
-                                            aria-label={showEditPassword ? t('comp.users.hidePassword') : t('comp.users.showPassword')}
-                                        >
-                                            {showEditPassword ? <HiOutlineEyeSlash /> : <HiOutlineEye />}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="btn btn-secondary btn-sm btn-icon"
-                                            onClick={() => {
-                                                const p = generateSecurePassword();
-                                                setEditFormDirty(true);
-                                                setEditPassword(p);
-                                                setShowEditPassword(true);
-                                            }}
-                                            title={t('comp.users.genPassword')}
-                                            aria-label={t('comp.users.genPassword')}
-                                        >
-                                            <HiOutlineArrowPath />
-                                        </button>
-                                    </div>
-                                    <PasswordStrengthMeter password={editPassword} locale={locale} />
-                                    <p className="text-muted text-sm mt-1">{getPasswordPolicyHint(locale)}</p>
-                                </div>
-                                <div className="form-group">
-                                    <div className="flex items-center justify-between mb-1">
-                                        <label htmlFor="users-hub-users-provision-expiry-label" className="form-label mb-0">{t('comp.users.provisionExpiryLabel')}</label>
-                                        <div className="flex items-center gap-1 flex-wrap">
-                                            {EXPIRY_PRESET_DAYS.map((days) => (
-                                                <button
-                                                    key={days}
-                                                    type="button"
-                                                    className="btn btn-ghost btn-xs text-xs px-1.5 py-0.5"
-                                                    onClick={() => {
-                                                        const base = editExpiryDate ? new Date(editExpiryDate).getTime() : Date.now();
-                                                        const start = base > Date.now() ? base : Date.now();
-                                                        setEditFormDirty(true);
-                                                        setEditExpiryDate(toLocalDateTimeString(start + days * 86400000));
-                                                    }}
-                                                >
-                                                    {formatExpiryPresetLabel(days, locale)}
-                                                </button>
-                                            ))}
-                                            <button
-                                                type="button"
-                                                className="btn btn-ghost btn-xs text-xs px-1.5 py-0.5 text-danger"
-                                                onClick={() => { setEditFormDirty(true); setEditExpiryDate(''); }}
-                                                title={locale === 'en-US' ? 'Clear (Permanent)' : '清除到期时间（设为永久）'}
-                                            >
-                                                {locale === 'en-US' ? 'Clear' : '永久'}
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <input id="users-hub-users-provision-expiry-label" name="usersHubUsersProvisionExpiryLabel"
-                                        type="datetime-local"
-                                        className="form-input"
-                                        value={editExpiryDate}
-                                        onChange={(e) => setEditExpiryDate(e.target.value)}
-                                    />
-                                    <p className="text-muted text-sm mt-1">{t('comp.users.editExpiryHint')}</p>
-                                </div>
-                                </div>
-                                <div className="form-group">
-                                    <span className="form-label">{t('comp.users.editPolicy')}</span>
-                                    {editPolicyLoading ? (
-                                        <div className="text-center p-4"><span className="spinner" /></div>
-                                    ) : editPolicyError ? (
-                                        <div className="card p-4 text-center space-y-2">
-                                            <div className="text-sm text-danger">{editPolicyError}</div>
-                                            <button
-                                                type="button"
-                                                className="btn btn-secondary btn-sm"
-                                                onClick={() => void loadEditUserPolicy(editUser, editExpiryDate || editExpiryInitial)}
-                                            >
-                                                <HiOutlineArrowPath /> {locale === 'en-US' ? 'Retry' : '重试'}
-                                            </button>
-                                        </div>
-                                    ) : editGroupId && editInheritGroup ? (
-                                        <div className="card">
-                                            <div className="text-sm font-medium mb-2">
-                                                {t('comp.users.editGroupInherit')}: {userGroupMap.get(editGroupId)?.name || t('comp.users.editGroup')}
-                                            </div>
-                                            <div className="text-xs text-muted">
-                                                {t('comp.users.editPolicyInheritDesc')}
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <>
-                                            <div className="card mb-3">
-                                                <div className="flex items-center justify-between mb-2">
-                                                    <span className="text-sm font-medium">{t('comp.users.editServerAccess')}</span>
-                                                    <label className="flex items-center gap-2 text-xs cursor-pointer">
-                                                        <input name="usersHubField7"
-                                                            type="checkbox"
-                                                            checked={editNoServerLimit}
-                                                            onChange={(e) => setEditNoServerLimit(e.target.checked)}
-                                                        />
-                                                        {t('comp.users.editNoLimit')}
-                                                    </label>
-                                                </div>
-                                                <div className="flex flex-wrap gap-2">
-                                                    {servers.map((s) => (
-                                                        <label key={s.id} className="badge badge-neutral flex items-center gap-2 cursor-pointer text-xs">
-                                                            <input name="usersHubField8"
-                                                                type="checkbox"
-                                                                disabled={editNoServerLimit}
-                                                                checked={editServerIds.includes(s.id)}
-                                                                onChange={(e) => {
-                                                                    setEditServerIds((prev) =>
-                                                                        e.target.checked
-                                                                            ? Array.from(new Set([...prev, s.id]))
-                                                                            : prev.filter((x) => x !== s.id)
-                                                                    );
-                                                                }}
-                                                            />
-                                                            <CountryFlag flag={resolveServerFlag(s)} label={s.name} />
-                                                            {s.name}
-                                                        </label>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                            <div className="card">
-                                                <div className="flex items-center justify-between mb-2">
-                                                    <span className="text-sm font-medium">{t('comp.users.editProtocolAccess')}</span>
-                                                    <label className="flex items-center gap-2 text-xs cursor-pointer">
-                                                        <input name="usersHubField9"
-                                                            type="checkbox"
-                                                            checked={editNoProtocolLimit}
-                                                            onChange={(e) => setEditNoProtocolLimit(e.target.checked)}
-                                                        />
-                                                        {t('comp.users.editNoLimit')}
-                                                    </label>
-                                                </div>
-                                                <div className="flex flex-wrap gap-2">
-                                                    {PROTOCOL_OPTIONS.map((p) => (
-                                                        <label key={p.key} className="badge badge-neutral flex items-center gap-2 cursor-pointer text-xs">
-                                                            <input name="usersHubField10"
-                                                                type="checkbox"
-                                                                disabled={editNoProtocolLimit}
-                                                                checked={editProtocols.includes(p.key)}
-                                                                onChange={(e) => {
-                                                                    setEditProtocols((prev) =>
-                                                                        e.target.checked
-                                                                            ? Array.from(new Set([...prev, p.key]))
-                                                                            : prev.filter((x) => x !== p.key)
-                                                                    );
-                                                                }}
-                                                            />
-                                                            {p.label}
-                                                        </label>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                            <div className="card mt-3">
-                                                <div className="text-sm font-medium mb-2">{t('comp.users.provisionLimitTitle')}</div>
-                                                <div className="text-xs text-muted mb-3">{t('comp.users.editLimitDesc')}</div>
-                                                <div className="grid-auto-280-tight">
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-users-provision-ip-limit-label" className="form-label">{t('comp.users.provisionIpLimitLabel')}</label>
-                                                        <input id="users-hub-users-provision-ip-limit-label" name="usersHubUsersProvisionIpLimitLabel"
-                                                            type="number"
-                                                            className="form-input"
-                                                            min={0}
-                                                            value={editLimitIp}
-                                                            onChange={(e) => setEditLimitIp(e.target.value)}
-                                                        />
-                                                        <p className="text-muted text-sm mt-1">{t('comp.users.provisionIpLimitHint')}</p>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-users-provision-traffic-limit-label" className="form-label">{t('comp.users.provisionTrafficLimitLabel')}</label>
-                                                        <div className="flex items-center gap-2">
-                                                            <input id="users-hub-users-provision-traffic-limit-label" name="usersHubUsersProvisionTrafficLimitLabel"
-                                                                type="number"
-                                                                className="form-input"
-                                                                min={0}
-                                                                step="0.5"
-                                                                value={editTrafficLimitGb}
-                                                                onChange={(e) => setEditTrafficLimitGb(e.target.value)}
-                                                            />
-                                                            <span className="text-sm text-muted">GB</span>
-                                                        </div>
-                                                        <p className="text-muted text-sm mt-1">{t('comp.users.provisionTrafficLimitHint')}</p>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-users-provision-speed-limit-up-label" className="form-label">{t('comp.users.provisionSpeedLimitUpLabel')}</label>
-                                                        <input id="users-hub-users-provision-speed-limit-up-label" name="usersHubUsersProvisionSpeedLimitUpLabel"
-                                                            type="number"
-                                                            className="form-input"
-                                                            min={0}
-                                                            value={editSpeedLimitUp}
-                                                            onChange={(e) => setEditSpeedLimitUp(e.target.value)}
-                                                        />
-                                                        <p className="text-muted text-sm mt-1">{t('comp.users.provisionSpeedLimitUpHint')}</p>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-users-provision-speed-limit-down-label" className="form-label">{t('comp.users.provisionSpeedLimitDownLabel')}</label>
-                                                        <input id="users-hub-users-provision-speed-limit-down-label" name="usersHubUsersProvisionSpeedLimitDownLabel"
-                                                            type="number"
-                                                            className="form-input"
-                                                            min={0}
-                                                            value={editSpeedLimitDown}
-                                                            onChange={(e) => setEditSpeedLimitDown(e.target.value)}
-                                                        />
-                                                        <p className="text-muted text-sm mt-1">{t('comp.users.provisionSpeedLimitDownHint')}</p>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-users-provision-tg-id-label" className="form-label">{t('comp.users.provisionTgIdLabel')}</label>
-                                                        <input id="users-hub-users-provision-tg-id-label" name="usersHubUsersProvisionTgIdLabel"
-                                                            type="number"
-                                                            className="form-input"
-                                                            min={0}
-                                                            value={editTgId}
-                                                            onChange={(e) => setEditTgId(e.target.value)}
-                                                        />
-                                                        <p className="text-muted text-sm mt-1">{t('comp.users.provisionTgIdHint')}</p>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-users-provision-reset-label" className="form-label">{t('comp.users.provisionResetLabel')}</label>
-                                                        <input id="users-hub-users-provision-reset-label" name="usersHubUsersProvisionResetLabel"
-                                                            type="number"
-                                                            className="form-input"
-                                                            min={0}
-                                                            value={editReset}
-                                                            onChange={(e) => setEditReset(e.target.value)}
-                                                        />
-                                                        <p className="text-muted text-sm mt-1">{t('comp.users.provisionResetHint')}</p>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-users-provision-group-label" className="form-label">{t('comp.users.provisionGroupLabel')}</label>
-                                                        <input id="users-hub-users-provision-group-label" name="usersHubUsersProvisionGroupLabel"
-                                                            type="text"
-                                                            className="form-input"
-                                                            value={editGroup}
-                                                            onChange={(e) => setEditGroup(e.target.value)}
-                                                        />
-                                                        <p className="text-muted text-sm mt-1">{t('comp.users.provisionGroupHint')}</p>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-users-provision-comment-label" className="form-label">{t('comp.users.provisionCommentLabel')}</label>
-                                                        <input id="users-hub-users-provision-comment-label" name="usersHubUsersProvisionCommentLabel"
-                                                            type="text"
-                                                            className="form-input"
-                                                            value={editComment}
-                                                            onChange={(e) => setEditComment(e.target.value)}
-                                                        />
-                                                        <p className="text-muted text-sm mt-1">{t('comp.users.provisionCommentHint')}</p>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-edit-reset-cycle" className="form-label">
-                                                            {locale === 'en-US' ? 'Traffic Reset Cycle' : '自动流量重置周期'}
-                                                        </label>
-                                                        <select
-                                                            id="users-hub-edit-reset-cycle"
-                                                            name="usersHubEditResetCycle"
-                                                            className="form-select"
-                                                            value={editTrafficResetCycle}
-                                                            onChange={(e) => setEditTrafficResetCycle(e.target.value)}
-                                                        >
-                                                            <option value="none">{locale === 'en-US' ? 'None' : '不重置'}</option>
-                                                            <option value="hourly">{locale === 'en-US' ? 'Hourly' : '每小时'}</option>
-                                                            <option value="daily">{locale === 'en-US' ? 'Daily' : '每日'}</option>
-                                                            <option value="weekly">{locale === 'en-US' ? 'Weekly' : '每周'}</option>
-                                                            <option value="monthly">{locale === 'en-US' ? 'Monthly' : '每月'}</option>
-                                                        </select>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-edit-reset-anchor" className="form-label">
-                                                            {locale === 'en-US' ? 'Reset Anchor' : '重置基准'}
-                                                        </label>
-                                                        <select
-                                                            id="users-hub-edit-reset-anchor"
-                                                            name="usersHubEditResetAnchor"
-                                                            className="form-select"
-                                                            value={editTrafficResetAnchor}
-                                                            onChange={(e) => setEditTrafficResetAnchor(e.target.value)}
-                                                        >
-                                                            <option value="calendar">{locale === 'en-US' ? 'Calendar (natural period)' : '自然周期（按系统时区）'}</option>
-                                                            <option value="rolling">{locale === 'en-US' ? 'Rolling (from join/anchor)' : '滚动周期（按开通日锚点）'}</option>
-                                                        </select>
-                                                    </div>
-                                                    <div className="form-group mb-0">
-                                                        <label htmlFor="users-hub-edit-rule-template" className="form-label">
-                                                            {locale === 'en-US' ? 'Default Rule Template' : '默认订阅规则模板'}
-                                                        </label>
-                                                        <select
-                                                            id="users-hub-edit-rule-template"
-                                                            name="usersHubEditRuleTemplate"
-                                                            className="form-select"
-                                                            value={editRuleTemplateId}
-                                                            onChange={(e) => setEditRuleTemplateId(e.target.value)}
-                                                        >
-                                                            <option value="">{locale === 'en-US' ? 'Follow group / system default' : '跟随分组 / 系统默认'}</option>
-                                                            {ruleTemplateOptions.map((tpl) => (
-                                                                <option key={tpl.id} value={tpl.id}>{formatRuleTemplateOptionLabel(tpl, locale)}</option>
-                                                            ))}
-                                                        </select>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </>
-                                    )}
-                                </div>
-                            </div>
-                            <div className="modal-footer">
-                                <button type="button" className="btn btn-secondary" onClick={() => (editCloseRef.current ? editCloseRef.current() : closeEditModal())} disabled={editSaving}>{t('comp.users.cancel')}</button>
-                                <button type="submit" className="btn btn-primary" disabled={editSaving || editPolicyLoading || Boolean(editPolicyError)}>
-                                    {editSaving ? <span className="spinner" /> : <><HiOutlineCheck /> {t('comp.users.save')}</>}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </ModalShell>
+                <UserEditModal
+                    isOpen={editOpen}
+                    editUser={editUser}
+                    saving={editSaving}
+                    dirty={editFormDirty}
+                    setDirty={setEditFormDirty}
+                    closeRef={editCloseRef}
+                    onClose={closeEditModal}
+                    onSubmit={submitEdit}
+                    locale={locale}
+                    t={t}
+                    editUsername={editUsername}
+                    setEditUsername={setEditUsername}
+                    editEmail={editEmail}
+                    handleEditEmailChange={handleEditEmailChange}
+                    editSubscriptionEmail={editSubscriptionEmail}
+                    handleEditSubscriptionEmailChange={handleEditSubscriptionEmailChange}
+                    editSubscriptionFollowLogin={editSubscriptionFollowLogin}
+                    editGroupId={editGroupId}
+                    setEditGroupId={setEditGroupId}
+                    editInheritGroup={editInheritGroup}
+                    setEditInheritGroup={setEditInheritGroup}
+                    userGroups={userGroups}
+                    userGroupMap={userGroupMap}
+                    editEnabled={editEnabled}
+                    setEditEnabled={setEditEnabled}
+                    editPassword={editPassword}
+                    setEditPassword={setEditPassword}
+                    showEditPassword={showEditPassword}
+                    setShowEditPassword={setShowEditPassword}
+                    editExpiryDate={editExpiryDate}
+                    editExpiryInitial={editExpiryInitial}
+                    setEditExpiryDate={setEditExpiryDate}
+                    expiryPresetDays={EXPIRY_PRESET_DAYS}
+                    formatExpiryPresetLabel={formatExpiryPresetLabel}
+                    toLocalDateTimeString={toLocalDateTimeString}
+                    editPolicyLoading={editPolicyLoading}
+                    editPolicyError={editPolicyError}
+                    loadEditUserPolicy={loadEditUserPolicy}
+                    editNoServerLimit={editNoServerLimit}
+                    setEditNoServerLimit={setEditNoServerLimit}
+                    servers={servers}
+                    editServerIds={editServerIds}
+                    setEditServerIds={setEditServerIds}
+                    editNoProtocolLimit={editNoProtocolLimit}
+                    setEditNoProtocolLimit={setEditNoProtocolLimit}
+                    protocolOptions={PROTOCOL_OPTIONS}
+                    editProtocols={editProtocols}
+                    setEditProtocols={setEditProtocols}
+                    editLimitIp={editLimitIp}
+                    setEditLimitIp={setEditLimitIp}
+                    editTrafficLimitGb={editTrafficLimitGb}
+                    setEditTrafficLimitGb={setEditTrafficLimitGb}
+                    editSpeedLimitUp={editSpeedLimitUp}
+                    setEditSpeedLimitUp={setEditSpeedLimitUp}
+                    editSpeedLimitDown={editSpeedLimitDown}
+                    setEditSpeedLimitDown={setEditSpeedLimitDown}
+                    editTgId={editTgId}
+                    setEditTgId={setEditTgId}
+                    editReset={editReset}
+                    setEditReset={setEditReset}
+                    editGroup={editGroup}
+                    setEditGroup={setEditGroup}
+                    editComment={editComment}
+                    setEditComment={setEditComment}
+                    editTrafficResetCycle={editTrafficResetCycle}
+                    setEditTrafficResetCycle={setEditTrafficResetCycle}
+                    editTrafficResetAnchor={editTrafficResetAnchor}
+                    setEditTrafficResetAnchor={setEditTrafficResetAnchor}
+                    editRuleTemplateId={editRuleTemplateId}
+                    setEditRuleTemplateId={setEditRuleTemplateId}
+                    ruleTemplateOptions={ruleTemplateOptions}
+                    formatRuleTemplateOptionLabel={formatRuleTemplateOptionLabel}
+                />
             )}
 
-            {/* Provision Modal */}
             {provisionOpen && provisionTargetUser && canManageUserTarget(actorRole, provisionTargetUser.role) && (
-                <ModalShell isOpen={provisionOpen} onClose={closeProvisionModal}>
-                    <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
-                        <div className="modal-header">
-                            <h3 className="modal-title">{t('comp.users.provisionModalTitle')} - {provisionTargetUser.username}</h3>
-                            <button type="button" className="modal-close" onClick={closeProvisionModal} aria-label={t('comp.users.close')} title={t('comp.users.close')}><HiOutlineXMark /></button>
-                        </div>
-                        <form onSubmit={submitProvision}>
-                            <div className="modal-body">
-                                {provisionInitLoading ? (
-                                    <div className="text-center p-6"><span className="spinner" /></div>
-                                ) : (
-                                    <>
-                                        <div className="form-group">
-                                            <label htmlFor="users-hub-users-provision-email-label-2" className="form-label">{t('comp.users.provisionEmailLabel')}</label>
-                                            <input id="users-hub-users-provision-email-label-2" name="usersHubUsersProvisionEmailLabel2"
-                                                type="email"
-                                                className="form-input"
-                                                value={provisionEmail}
-                                                onChange={(e) => setProvisionEmail(e.target.value)}
-                                                placeholder={t('comp.users.provisionEmailPlaceholder')}
-                                            />
-                                        </div>
-
-                                        <div className="card mb-4">
-                                            <div className="text-sm font-medium mb-2">{t('comp.users.provisionLimitTitle')}</div>
-                                            <div className="text-xs text-muted mb-3">{t('comp.users.provisionLimitDesc')}</div>
-                                            <div className="grid-auto-280-tight">
-                                                <div className="form-group mb-0">
-                                                    <div className="flex items-center justify-between mb-1">
-                                                        <label htmlFor="users-hub-users-provision-expiry-label-2" className="form-label mb-0">{t('comp.users.provisionExpiryLabel')}</label>
-                                                        <div className="flex items-center gap-1 flex-wrap">
-                                                            {EXPIRY_PRESET_DAYS.map((days) => (
-                                                                <button
-                                                                    key={days}
-                                                                    type="button"
-                                                                    className="btn btn-ghost btn-xs text-xs px-1.5 py-0.5"
-                                                                    onClick={() => {
-                                                                        const base = provisionExpiryDate ? new Date(provisionExpiryDate).getTime() : Date.now();
-                                                                        const start = base > Date.now() ? base : Date.now();
-                                                                        setProvisionExpiryDate(toLocalDateTimeString(start + days * 86400000));
-                                                                    }}
-                                                                >
-                                                                    {formatExpiryPresetLabel(days, locale)}
-                                                                </button>
-                                                            ))}
-                                                            <button
-                                                                type="button"
-                                                                className="btn btn-ghost btn-xs text-xs px-1.5 py-0.5 text-danger"
-                                                                onClick={() => setProvisionExpiryDate('')}
-                                                                title={locale === 'en-US' ? 'Clear (Permanent)' : '清除到期时间（设为永久）'}
-                                                            >
-                                                                {locale === 'en-US' ? 'Clear' : '永久'}
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                    <input id="users-hub-users-provision-expiry-label-2" name="usersHubUsersProvisionExpiryLabel2"
-                                                        type="datetime-local"
-                                                        className="form-input"
-                                                        value={provisionExpiryDate}
-                                                        onChange={(e) => setProvisionExpiryDate(e.target.value)}
-                                                    />
-                                                    <p className="text-muted text-sm mt-1">{t('comp.users.provisionExpiryHint')}</p>
-                                                    {inboundExpiries.length > 0 && (
-                                                        <div className="mt-2">
-                                                            <div className="text-xs text-muted mb-1">{t('comp.users.provisionExpiryRef')}</div>
-                                                            <div className="flex flex-wrap gap-2">
-                                                                {inboundExpiries
-                                                                    .filter((e) => e.expiryTime > Date.now())
-                                                                    .slice(0, 6)
-                                                                    .map((e, i) => {
-                                                                        const dateStr = formatDateOnly(e.expiryTime, locale);
-                                                                        return (
-                                                                            <button
-                                                                                key={i}
-                                                                                type="button"
-                                                                                className="badge badge-neutral cursor-pointer"
-                                                                                title={`${e.serverName} / ${e.inboundRemark}（${e.clientCount} clients）`}
-                                                                                onClick={() => setProvisionExpiryDate(toLocalDateTimeString(e.expiryTime))}
-                                                                            >
-                                                                                {e.serverName}/{e.inboundRemark}: {dateStr}
-                                                                            </button>
-                                                                        );
-                                                                    })}
-                                                            </div>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                                <div className="form-group mb-0">
-                                                    <label htmlFor="users-hub-users-provision-ip-limit-label-2" className="form-label">{t('comp.users.provisionIpLimitLabel')}</label>
-                                                    <input id="users-hub-users-provision-ip-limit-label-2" name="usersHubUsersProvisionIpLimitLabel2"
-                                                        type="number"
-                                                        className="form-input"
-                                                        min={0}
-                                                        value={provisionLimitIp}
-                                                        onChange={(e) => setProvisionLimitIp(e.target.value)}
-                                                    />
-                                                    <p className="text-xs text-muted mt-1">{t('comp.users.provisionIpLimitHint')}</p>
-                                                </div>
-                                                <div className="form-group mb-0">
-                                                    <label htmlFor="users-hub-users-provision-traffic-limit-label-2" className="form-label">{t('comp.users.provisionTrafficLimitLabel')}</label>
-                                                    <div className="flex items-center gap-2">
-                                                        <input id="users-hub-users-provision-traffic-limit-label-2" name="usersHubUsersProvisionTrafficLimitLabel2"
-                                                            type="number"
-                                                            className="form-input"
-                                                            min={0}
-                                                            step="0.5"
-                                                            value={provisionTrafficLimitGb}
-                                                            onChange={(e) => setProvisionTrafficLimitGb(e.target.value)}
-                                                        />
-                                                        <span className="text-sm text-muted">GB</span>
-                                                    </div>
-                                                    <p className="text-xs text-muted mt-1">{t('comp.users.provisionTrafficLimitHint')}</p>
-                                                </div>
-                                                <div className="form-group mb-0">
-                                                    <label htmlFor="users-hub-users-provision-speed-limit-up-label-2" className="form-label">{t('comp.users.provisionSpeedLimitUpLabel')}</label>
-                                                    <input id="users-hub-users-provision-speed-limit-up-label-2" name="usersHubUsersProvisionSpeedLimitUpLabel2"
-                                                        type="number"
-                                                        className="form-input"
-                                                        min={0}
-                                                        value={provisionSpeedLimitUp}
-                                                        onChange={(e) => setProvisionSpeedLimitUp(e.target.value)}
-                                                    />
-                                                    <p className="text-xs text-muted mt-1">{t('comp.users.provisionSpeedLimitUpHint')}</p>
-                                                </div>
-                                                <div className="form-group mb-0">
-                                                    <label htmlFor="users-hub-users-provision-speed-limit-down-label-2" className="form-label">{t('comp.users.provisionSpeedLimitDownLabel')}</label>
-                                                    <input id="users-hub-users-provision-speed-limit-down-label-2" name="usersHubUsersProvisionSpeedLimitDownLabel2"
-                                                        type="number"
-                                                        className="form-input"
-                                                        min={0}
-                                                        value={provisionSpeedLimitDown}
-                                                        onChange={(e) => setProvisionSpeedLimitDown(e.target.value)}
-                                                    />
-                                                    <p className="text-xs text-muted mt-1">{t('comp.users.provisionSpeedLimitDownHint')}</p>
-                                                </div>
-                                                <div className="form-group mb-0">
-                                                    <label htmlFor="users-hub-users-provision-tg-id-label-2" className="form-label">{t('comp.users.provisionTgIdLabel')}</label>
-                                                    <input id="users-hub-users-provision-tg-id-label-2" name="usersHubUsersProvisionTgIdLabel2"
-                                                        type="number"
-                                                        className="form-input"
-                                                        min={0}
-                                                        value={provisionTgId}
-                                                        onChange={(e) => setProvisionTgId(e.target.value)}
-                                                    />
-                                                    <p className="text-xs text-muted mt-1">{t('comp.users.provisionTgIdHint')}</p>
-                                                </div>
-                                                <div className="form-group mb-0">
-                                                    <label htmlFor="users-hub-users-provision-reset-label-2" className="form-label">{t('comp.users.provisionResetLabel')}</label>
-                                                    <input id="users-hub-users-provision-reset-label-2" name="usersHubUsersProvisionResetLabel2"
-                                                        type="number"
-                                                        className="form-input"
-                                                        min={0}
-                                                        value={provisionReset}
-                                                        onChange={(e) => setProvisionReset(e.target.value)}
-                                                    />
-                                                    <p className="text-xs text-muted mt-1">{t('comp.users.provisionResetHint')}</p>
-                                                </div>
-                                                <div className="form-group mb-0">
-                                                    <label htmlFor="users-hub-users-provision-group-label-2" className="form-label">{t('comp.users.provisionGroupLabel')}</label>
-                                                    <input id="users-hub-users-provision-group-label-2" name="usersHubUsersProvisionGroupLabel2"
-                                                        type="text"
-                                                        className="form-input"
-                                                        value={provisionGroup}
-                                                        onChange={(e) => setProvisionGroup(e.target.value)}
-                                                    />
-                                                    <p className="text-xs text-muted mt-1">{t('comp.users.provisionGroupHint')}</p>
-                                                </div>
-                                                <div className="form-group mb-0">
-                                                    <label htmlFor="users-hub-users-provision-comment-label-2" className="form-label">{t('comp.users.provisionCommentLabel')}</label>
-                                                    <input id="users-hub-users-provision-comment-label-2" name="usersHubUsersProvisionCommentLabel2"
-                                                        type="text"
-                                                        className="form-input"
-                                                        value={provisionComment}
-                                                        onChange={(e) => setProvisionComment(e.target.value)}
-                                                    />
-                                                    <p className="text-xs text-muted mt-1">{t('comp.users.provisionCommentHint')}</p>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div className="form-group">
-                                            <div id="users-hub-users-provision-inbound-label" className="form-label">
-                                                {t('comp.users.provisionInboundLabel')}
-                                                <span className="text-muted text-xs ml-2">
-                                                    {t('comp.users.provisionInboundSelected', { count: provisionSelectedInboundKeys.size, total: allInbounds.length })}
-                                                </span>
-                                            </div>
-                                            <div className="flex gap-2 mb-2">
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-secondary btn-sm"
-                                                    onClick={() => setProvisionSelectedInboundKeys(new Set(allInbounds.map((ib) => ib.key)))}
-                                                >
-                                                    {t('comp.users.selectAll')}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-secondary btn-sm"
-                                                    onClick={() => setProvisionSelectedInboundKeys(new Set())}
-                                                >
-                                                    {t('comp.users.selectNone')}
-                                                </button>
-                                            </div>
-                                            <div
-                                                className="list-selection-container"
-                                                role="group"
-                                                aria-labelledby="users-hub-users-provision-inbound-label"
-                                                style={{ maxHeight: '240px' }}
-                                            >
-                                                {allInbounds.length === 0 ? (
-                                                    <EmptyState title={t('comp.users.provisionNoInbounds')} size="compact" />
-                                                ) : allInbounds.map((ib) => {
-                                                    const checked = provisionSelectedInboundKeys.has(ib.key);
-                                                    const inboundCheckboxId = `users-hub-users-provision-inbound-${ib.key}`;
-                                                    const expiryLabel = ib.expiryTime > 0
-                                                        ? formatDateOnly(ib.expiryTime, locale)
-                                                        : t('comp.users.permanent');
-                                                    return (
-                                                        <label
-                                                            key={ib.key}
-                                                            htmlFor={inboundCheckboxId}
-                                                            className={`list-selection-item ${checked ? 'is-selected' : ''}`}
-                                                        >
-                                                            <input
-                                                                id={inboundCheckboxId}
-                                                                name={inboundCheckboxId}
-                                                                type="checkbox"
-                                                                checked={checked}
-                                                                onChange={(e) => {
-                                                                    setProvisionSelectedInboundKeys((prev) => {
-                                                                        const next = new Set(prev);
-                                                                        if (e.target.checked) next.add(ib.key);
-                                                                        else next.delete(ib.key);
-                                                                        return next;
-                                                                    });
-                                                                }}
-                                                            />
-                                                            <span className="font-medium">
-                                                                <CountryFlag
-                                                                    flag={resolveServerFlag(serverById.get(String(ib.serverId || '').trim()) || { name: ib.serverName, countryCode: ib.serverCountryCode })}
-                                                                    label={ib.serverName}
-                                                                />
-                                                                {ib.serverName}
-                                                            </span>
-                                                            <span className="text-muted">{ib.remark || ib.protocol}</span>
-                                                            <span className="badge badge-neutral text-xs">{ib.protocol}:{ib.port}</span>
-                                                            <span className="text-muted text-xs ml-auto">{t('comp.users.expiresAt')}{expiryLabel}</span>
-                                                        </label>
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
-                                    </>
-                                )}
-
-                                {provisionResult && (
-                                    <div className="card">
-                                        <div className="card-header">
-                                            <span className="card-title">{t('comp.users.provisionResultTitle')}</span>
-                                        </div>
-                                        <div className="text-sm text-success mb-3">
-                                            {provisionResult.successMessage || t('comp.users.provisionResultSuccess')}
-                                        </div>
-                                        {provisionResult.deployment && provisionResult.deployment.total > 0 && (
-                                            <div className="mb-3">
-                                                <div className="text-sm mb-2">
-                                                    <span className="font-medium">{t('comp.users.provisionNodeDeploy')}</span>
-                                                    <span className="badge badge-success mr-1">{t('comp.users.provisionDeployCreated', { count: provisionResult.deployment.created })}</span>
-                                                    <span className="badge badge-info mr-1">{t('comp.users.provisionDeployUpdated', { count: provisionResult.deployment.updated || 0 })}</span>
-                                                    <span className="badge badge-neutral mr-1">{t('comp.users.provisionDeploySkipped', { count: provisionResult.deployment.skipped })}</span>
-                                                    {provisionResult.deployment.failed > 0 && (
-                                                        <span className="badge badge-danger">{t('comp.users.provisionDeployFailed', { count: provisionResult.deployment.failed })}</span>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        )}
-                                        <div className="flex flex-col gap-2">
-                                            {provisionLinks.map((item) => (
-                                                <div key={item.key} className="flex gap-2">
-                                                    <input name="usersHubItemUrl" className="form-input font-mono text-xs" value={item.url} readOnly />
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-secondary btn-sm"
-                                                        onClick={async () => {
-                                                            const ok = await copyToClipboard(item.url);
-                                                            if (ok) {
-                                                                toast.success(t('comp.users.linkCopied', { label: item.label }));
-                                                            } else {
-                                                                toast.error(t('comp.common.copyFailed'));
-                                                            }
-                                                        }}
-                                                    >
-                                                        <HiOutlineClipboard /> {t('comp.users.copyLink', { label: item.label })}
-                                                    </button>
-                                                </div>
-                                            ))}
-                                        </div>
-                                        <SubscriptionClientLinks bundle={provisionResult.bundle} />
-                                    </div>
-                                )}
-                            </div>
-                            <div className="modal-footer">
-                                <button type="button" className="btn btn-secondary" onClick={closeProvisionModal} disabled={provisionSaving}>{t('comp.users.close')}</button>
-                                <button type="submit" className="btn btn-primary" disabled={provisionSaving || provisionInitLoading}>
-                                    {provisionSaving ? <span className="spinner" /> : <><HiOutlineCheck /> {t('comp.users.confirmProvision')}</>}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </ModalShell>
+                <UserProvisionModal
+                    isOpen={provisionOpen}
+                    targetUser={provisionTargetUser}
+                    onClose={closeProvisionModal}
+                    onSubmit={submitProvision}
+                    initLoading={provisionInitLoading}
+                    saving={provisionSaving}
+                    locale={locale}
+                    t={t}
+                    email={provisionEmail}
+                    setEmail={setProvisionEmail}
+                    expiryDate={provisionExpiryDate}
+                    setExpiryDate={setProvisionExpiryDate}
+                    expiryPresetDays={EXPIRY_PRESET_DAYS}
+                    formatExpiryPresetLabel={formatExpiryPresetLabel}
+                    toLocalDateTimeString={toLocalDateTimeString}
+                    inboundExpiries={inboundExpiries}
+                    limitIp={provisionLimitIp}
+                    setLimitIp={setProvisionLimitIp}
+                    trafficLimitGb={provisionTrafficLimitGb}
+                    setTrafficLimitGb={setProvisionTrafficLimitGb}
+                    speedLimitUp={provisionSpeedLimitUp}
+                    setSpeedLimitUp={setProvisionSpeedLimitUp}
+                    speedLimitDown={provisionSpeedLimitDown}
+                    setSpeedLimitDown={setProvisionSpeedLimitDown}
+                    tgId={provisionTgId}
+                    setTgId={setProvisionTgId}
+                    reset={provisionReset}
+                    setReset={setProvisionReset}
+                    group={provisionGroup}
+                    setGroup={setProvisionGroup}
+                    comment={provisionComment}
+                    setComment={setProvisionComment}
+                    allInbounds={allInbounds}
+                    serverById={serverById}
+                    selectedInboundKeys={provisionSelectedInboundKeys}
+                    setSelectedInboundKeys={setProvisionSelectedInboundKeys}
+                    provisionResult={provisionResult}
+                    provisionLinks={provisionLinks}
+                />
             )}
 
-            {/* Modal: Guest Temporary Pass */}
             {canMutate && guestModalOpen && (
-                <ModalShell
+                <GuestPassModal
                     isOpen={guestModalOpen}
                     onClose={() => setGuestModalOpen(false)}
-                >
-                    <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
-                        <div className="modal-header">
-                            <h3 className="modal-title flex items-center gap-2">
-                                <HiOutlineTicket className="w-5 h-5" />
-                                {locale === 'en-US' ? 'Generate Guest Temporary Pass' : '生成访客临时试用订阅码'}
-                            </h3>
-                            <button
-                                type="button"
-                                className="modal-close"
-                                onClick={() => setGuestModalOpen(false)}
-                                aria-label={t('pages.usersHub.groups.modal.close')}
-                                title={t('pages.usersHub.groups.modal.close')}
-                            >
-                                <HiOutlineXMark />
-                            </button>
-                        </div>
-                        {!guestResult ? (
-                            <form
-                                onSubmit={(e) => {
-                                    e.preventDefault();
-                                    handleCreateGuestPass();
-                                }}
-                            >
-                                <div className="modal-body space-y-4 pt-2">
-                                    <div className="text-xs text-muted leading-relaxed">
-                                        {locale === 'en-US'
-                                            ? 'Generate a temporary trial account with limited duration and traffic limit. The account will automatically expire when duration ends.'
-                                            : '生成一个具有限时时长与限额流量的临时体验账号，到期后系统将自动失效回收，无需手动清理。'}
-                                    </div>
+                    locale={locale}
+                    t={t}
+                    guestDuration={guestDuration}
+                    setGuestDuration={setGuestDuration}
+                    guestTrafficGb={guestTrafficGb}
+                    setGuestTrafficGb={setGuestTrafficGb}
+                    guestNote={guestNote}
+                    setGuestNote={setGuestNote}
+                    guestCreating={guestCreating}
+                    guestResult={guestResult}
+                    onSubmit={handleCreateGuestPass}
+                />
+            )}
 
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        <div className="form-group">
-                                            <label htmlFor="users-hub-guest-duration" className="form-label">{locale === 'en-US' ? 'Valid Duration' : '有效时长'}</label>
-                                            <select id="users-hub-guest-duration" name="usersHubGuestDuration"
-                                                className="form-select"
-                                                value={guestDuration}
-                                                onChange={(e) => setGuestDuration(Number(e.target.value))}
-                                            >
-                                                <option value={6}>{locale === 'en-US' ? '6 Hours' : '6 小时'}</option>
-                                                <option value={24}>{locale === 'en-US' ? '24 Hours (1 Day)' : '24 小时 (1 天)'}</option>
-                                                <option value={72}>{locale === 'en-US' ? '72 Hours (3 Days)' : '72 小时 (3 天)'}</option>
-                                                <option value={168}>{locale === 'en-US' ? '7 Days' : '7 天'}</option>
-                                            </select>
-                                        </div>
-                                        <div className="form-group">
-                                            <label htmlFor="users-hub-guest-traffic-gb" className="form-label">{locale === 'en-US' ? 'Traffic Quota (GB)' : '流量限额 (GB)'}</label>
-                                            <select id="users-hub-guest-traffic-gb" name="usersHubGuestTrafficGb"
-                                                className="form-select"
-                                                value={guestTrafficGb}
-                                                onChange={(e) => setGuestTrafficGb(Number(e.target.value))}
-                                            >
-                                                <option value={1}>1 GB</option>
-                                                <option value={2}>2 GB</option>
-                                                <option value={5}>5 GB</option>
-                                                <option value={10}>10 GB</option>
-                                                <option value={20}>20 GB</option>
-                                            </select>
-                                        </div>
-                                    </div>
-
-                                    <div className="form-group">
-                                        <label htmlFor="users-hub-guest-note" className="form-label">{locale === 'en-US' ? 'Remarks / Note' : '备注说明'}</label>
-                                        <input id="users-hub-guest-note" name="usersHubGuestNote"
-                                            type="text"
-                                            className="form-input"
-                                            value={guestNote}
-                                            onChange={(e) => setGuestNote(e.target.value)}
-                                            placeholder={locale === 'en-US' ? 'e.g. Trial for friend' : '例如: 朋友临时测速体验'}
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="modal-footer">
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary"
-                                        onClick={() => setGuestModalOpen(false)}
-                                    >
-                                        {t('comp.common.cancel')}
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        className="btn btn-primary"
-                                        disabled={guestCreating}
-                                    >
-                                        {guestCreating ? <span className="spinner" /> : <><HiOutlineTicket /> {locale === 'en-US' ? 'Generate Pass' : '生成试用码'}</>}
-                                    </button>
-                                </div>
-                            </form>
-                        ) : (
-                            <>
-                                <div className="modal-body space-y-4 pt-2 animate-fade-in">
-                                    <div className="p-4 rounded-xl bg-surface-panel border border-stroke-soft text-primary text-xs font-semibold flex items-center gap-2">
-                                        <span className="status-dot is-online shrink-0" aria-hidden="true" />
-                                        <span>{locale === 'en-US' ? 'Guest pass created' : '访客账号已生成'}</span>
-                                    </div>
-
-                                    <div className="p-4 rounded-xl bg-surface-panel border border-stroke-soft space-y-3 text-xs">
-                                        <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-500 text-[11px] font-medium leading-relaxed">
-                                            {locale === 'en-US'
-                                                ? 'Guest accounts are limited to subscription access and cannot sign in to the panel.'
-                                                : '访客账号仅限订阅使用，无法登录管理后台。'}
-                                        </div>
-
-                                        {guestResult.subscriptionUrl && (
-                                            <div className="space-y-1.5 pt-1">
-                                                <div className="text-muted font-semibold">{locale === 'en-US' ? 'Subscription URL' : '订阅链接'}</div>
-                                                <div className="flex gap-2">
-                                                    <input
-                                                        name="usersHubGuestResultSubscriptionUrl"
-                                                        aria-label={locale === 'en-US' ? 'Subscription URL' : '订阅链接'}
-                                                        className="form-input font-mono text-xs"
-                                                        value={guestResult.subscriptionUrl}
-                                                        readOnly
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-secondary btn-sm shrink-0"
-                                                        onClick={async () => {
-                                                            const ok = await copyToClipboard(guestResult.subscriptionUrl);
-                                                            if (ok) {
-                                                                toast.success(locale === 'en-US' ? 'Subscription URL copied' : '已复制订阅链接');
-                                                            } else {
-                                                                toast.error(t('comp.common.copyFailed'));
-                                                            }
-                                                        }}
-                                                    >
-                                                        <HiOutlineClipboard /> {locale === 'en-US' ? 'Copy Link' : '复制链接'}
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        )}
-
-                                        <div className="flex justify-between py-1.5 border-t border-b border-stroke-soft">
-                                            <span className="text-muted">{locale === 'en-US' ? 'Username' : '临时用户识别码'}</span>
-                                            <span className="font-mono font-bold text-primary">{guestResult.username}</span>
-                                        </div>
-                                        <div className="flex justify-between py-1 border-b border-stroke-soft">
-                                            <span className="text-muted">{locale === 'en-US' ? 'Traffic Quota' : '流量限额'}</span>
-                                            <span className="font-bold text-primary">{guestResult.trafficLimitGb} GB</span>
-                                        </div>
-                                        <div className="flex justify-between py-1">
-                                            <span className="text-muted">{locale === 'en-US' ? 'Expires At' : '有效期至'}</span>
-                                            <span className="font-mono text-warning font-semibold">{formatDateOnly(guestResult.expiresAt, locale)}</span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="modal-footer">
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary"
-                                        onClick={async () => {
-                                            const copyText = locale === 'en-US'
-                                                ? `[NMS Guest Pass]\nSubscription URL: ${guestResult.subscriptionUrl || 'See panel'}\nID: ${guestResult.username}\nTraffic Limit: ${guestResult.trafficLimitGb} GB\nExpires At: ${guestResult.expiresAt}\n(Subscription access only; panel login is disabled.)`
-                                                : `【NMS 临时访客节点】\n订阅链接：${guestResult.subscriptionUrl || '见管理面板'}\n识别码：${guestResult.username}\n流量上限：${guestResult.trafficLimitGb} GB\n有效期至：${guestResult.expiresAt}\n（仅限客户端导入订阅，无法登录后台）`;
-                                            const ok = await copyToClipboard(copyText);
-                                            if (ok) {
-                                                toast.success(locale === 'en-US' ? 'Guest pass copied' : '已复制访客信息');
-                                            } else {
-                                                toast.error(t('comp.common.copyFailed'));
-                                            }
-                                        }}
-                                    >
-                                        <HiOutlineClipboard /> {locale === 'en-US' ? 'Copy All Info' : '复制完整信息'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="btn btn-primary"
-                                        onClick={() => setGuestModalOpen(false)}
-                                    >
-                                        {t('comp.users.close')}
-                                    </button>
-                                </div>
-                            </>
-                        )}
-                    </div>
-                </ModalShell>
+            {canMutate && bulkUpdateOpen && (
+                <BulkUpdateUsersModal
+                    isOpen={bulkUpdateOpen}
+                    onClose={() => setBulkUpdateOpen(false)}
+                    saving={bulkUpdateSaving}
+                    selectedCount={selectedIds.size}
+                    locale={locale}
+                    t={t}
+                    userGroups={userGroups}
+                    groupId={bulkUpdateGroupId}
+                    setGroupId={setBulkUpdateGroupId}
+                    expiryDays={bulkUpdateExpiryDays}
+                    setExpiryDays={setBulkUpdateExpiryDays}
+                    trafficGb={bulkUpdateTrafficGb}
+                    setTrafficGb={setBulkUpdateTrafficGb}
+                    onSubmit={submitBulkUpdate}
+                />
             )}
         </>
     );

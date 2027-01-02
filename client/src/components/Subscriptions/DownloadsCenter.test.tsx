@@ -10,12 +10,16 @@ vi.mock('../Layout/Header', () => ({
 
 describe('DownloadsCenter', () => {
     it('renders client downloads as a dedicated page without subscription import actions', async () => {
+        const user = userEvent.setup();
         renderWithRouter(<DownloadsCenter />);
 
         expect(screen.getByText('软件下载')).toBeInTheDocument();
         expect(screen.getAllByText('客户端下载').length).toBeGreaterThan(0);
         expect(screen.getAllByText('推荐配置文件').length).toBeGreaterThan(0);
         expect(screen.getAllByRole('link', { name: 'FlClash' }).length).toBeGreaterThan(0);
+
+        // Switch to All Platforms to verify cross-platform catalog including iOS clients
+        await user.click(screen.getByRole('button', { name: '全部平台' }));
         expect(screen.getAllByRole('link', { name: 'Shadowrocket' }).length).toBeGreaterThan(0);
         expect(screen.queryByText('通用链接')).not.toBeInTheDocument();
         expect(screen.queryByRole('link', { name: '导入到 Shadowrocket' })).not.toBeInTheDocument();
@@ -25,8 +29,6 @@ describe('DownloadsCenter', () => {
     it('filters client cards by platform tab and resets cleanly', async () => {
         const user = userEvent.setup();
         const { container } = renderWithRouter(<DownloadsCenter />);
-
-        expect(container.querySelectorAll('.subscription-device-card')).toHaveLength(6);
 
         const macTab = screen.getByRole('button', { name: 'macOS' });
         await user.click(macTab);

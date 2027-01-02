@@ -36,7 +36,7 @@ s-ui 以客户端为中心：一个客户端有一个名称（即订阅 ID）、
 - **入站启用/禁用**：入站列表和批量操作里的启用开关会改写 s-ui 入站的 `enable` 字段。不返回该字段的旧版 s-ui 会提示不支持。
 - **传输层与混淆合成**：适配器支持 `naive`（含 `uot` UDP over TCP 与精简 TLS 输出）、`anytls`（支持核心默认/随机/自定义 `padding_scheme`）、`hysteria` v1 (`auth_str`, `obfs`)、`hysteria2`（`salamander` 与 `gecko` 包长混淆、`masquerade`）、`snell`（v5 / v6）、`tuic` (`congestion_control`, `zero_rtt_handshake`)、`tun`（含 `route_address` / `route_exclude_address` / `endpoint_independent_nat`）以及 `httpupgrade` / `ws`（支持 Host 回退至 SNI 与 `max_early_data`）/ `grpc` / `http`（3x-ui 一侧写作 `h2`）/ `quic` 传输配置的双向转换。
 - **核心版本与 v1.7+ 原生对象**：状态快照自动识别 s-ui v1.6.8+ 上报的内置 `sing-box` 版本（`sys.coreVersion`）；原生代理与 RBAC 支持 s-ui v1.7+ 独立路由规则（`/sui/rules`）、DNS 服务器（`/sui/dnsservers`）、DNS 规则（`/sui/dnsrules`）以及 v1.6.12 变更日志清理（`delChanges`）。
-- **订阅格式与客户端兼容**：支持 Clash / sing-box 中保留 VLESS 加密、ECH 配置（自动剥离 PEM 头尾）、Hysteria2 Gecko 混淆与空 `ports` 过滤、Happ 格式（`format=happ`）以及按 User-Agent 自动选型（`format=auto`）。
+- **订阅格式与客户端兼容**：支持 Clash / Mihomo 保留 VLESS 加密（官方 sing-box 客户端不支持 Xray VLESS 加密与 XHTTP，导出时自动跳过并在管理端预览告警提示）、ECH 配置（自动剥离 PEM 头尾）、Hysteria2 Gecko 混淆与空 `ports` 过滤、Happ 格式（`format=happ`）以及按 User-Agent 自动选型（`format=auto`）。
 - **面板 API Token**：节点详情页的「API Token」标签可以列出、创建和删除 s-ui 的 API Token。s-ui 的 Token 都是完全权限，有效期按天计算，不能暂停。s-ui 只允许已登录的用户管理 Token，所以这台节点要用用户名 + 密码接入 NMS。
 - **节点工具**：支持通过 s-ui `keypairs` 接口生成 `reality`（X25519）、`wireguard`、`ech`（支持传入公共域名 `o` 参数）、`vless_enc`、`tls`、`openvpn` 密钥与证书材料。
 

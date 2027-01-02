@@ -7,6 +7,7 @@ const SENSITIVE_QUERY_KEYS = new Set<string>([
     'secret',
     'sig',
     'signature',
+    'ticket',
     'token',
 ]);
 
@@ -49,7 +50,7 @@ export function redactRequestUrl(rawUrl: unknown = ''): string {
         return `${redactedPath}${query ? `?${query}` : ''}`;
     } catch {
         return redactPathSegments(original).replace(
-            /([?&](?:access_token|auth|jwt|secret|sig|signature|token)=)[^&\s]*/gi,
+            /([?&](?:access_token|auth|jwt|secret|sig|signature|ticket|token)=)[^&\s]*/gi,
             '$1[redacted]'
         );
     }

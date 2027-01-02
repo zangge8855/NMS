@@ -17,7 +17,6 @@ import InboundModal, {
     normalizeStreamForSubmission,
 } from '../Inbounds/InboundModal';
 import ClientModal from './ClientModal';
-import ConflictScannerModal from './ConflictScannerModal';
 import Subscriptions from '../Subscriptions/Subscriptions';
 import XrayConsole from '../Xray/XrayConsole';
 import XrayJsonEditor from '../Xray/XrayJsonEditor';
@@ -797,47 +796,6 @@ describe('Wave 2 Frontend Modals, Scanner, Subscriptions & Xray Fixes', () => {
             const params = (api.post as any).mock.calls[0][1] as URLSearchParams;
             const sentClient = JSON.parse(params.get('settings') || '{}').clients[0];
             expect(sentClient.expiryTime).toBe(-14 * 86400000);
-        });
-    });
-
-    describe('4. ConflictScannerModal.tsx', () => {
-        it('passes locale to conflict report & type labels and localizes diffFields', async () => {
-            window.localStorage.setItem('nms_locale', 'en-US');
-            renderWithRouter(
-                <ConflictScannerModal
-                    isOpen
-                    onClose={() => {}}
-                    clients={[
-                        {
-                            serverId: 's1',
-                            serverName: 'Node A',
-                            inboundId: 1,
-                            inboundRemark: 'Hy2 A',
-                            protocol: 'hysteria2',
-                            email: 'user@example.com',
-                            auth: 'same-secret',
-                            totalGB: 10 * 1024 * 1024 * 1024,
-                            limitIp: 2,
-                        },
-                        {
-                            serverId: 's2',
-                            serverName: 'Node B',
-                            inboundId: 2,
-                            inboundRemark: 'Hy2 B',
-                            protocol: 'hysteria2',
-                            email: 'user@example.com',
-                            auth: 'same-secret',
-                            totalGB: 20 * 1024 * 1024 * 1024,
-                            limitIp: 5,
-                        },
-                    ]}
-                />
-            );
-
-            expect(await screen.findByText('Traffic Quota Mismatch')).toBeInTheDocument();
-            expect(screen.getByText('IP Limit Mismatch')).toBeInTheDocument();
-            expect(screen.getByText(/Total Traffic, IP Limit/)).toBeInTheDocument();
-            expect(screen.queryByText(/totalGB/)).not.toBeInTheDocument();
         });
     });
 

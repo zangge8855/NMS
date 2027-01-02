@@ -2303,7 +2303,7 @@ export default function InboundModal({ isOpen, onClose, editingInbound = null, o
 
     return (
         <ModalShell isOpen={isOpen} onClose={onClose} isDirty={isDirty} closeRef={closeRef}>
-            <div className="modal modal-lg inbound-modal" onClick={e => e.stopPropagation()}>
+            <div className="modal modal-lg inbound-modal">
                 <div className="modal-header inbound-modal-header">
                     <div className="modal-title-group">
                         <h3 className="modal-title">{editingInbound ? t('comp.inbounds.modalEditTitle') : t('comp.inbounds.modalBatchAddTitle')}</h3>

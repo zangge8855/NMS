@@ -21,6 +21,7 @@ export interface XrayJsonEditorProps {
     saving?: boolean;
     hint?: string;
     onChangeText?: (text: string) => void;
+    onDirtyChange?: (dirty: boolean) => void;
 }
 
 export default function XrayJsonEditor({
@@ -34,6 +35,7 @@ export default function XrayJsonEditor({
     saving = false,
     hint = '',
     onChangeText,
+    onDirtyChange,
 }: XrayJsonEditorProps) {
     const initialText = useMemo(() => tryFormat(initialValue), [initialValue]);
     const [text, setText] = useState(initialText);
@@ -48,6 +50,14 @@ export default function XrayJsonEditor({
     }, [initialText]);
 
     const dirty = text !== initialText;
+    const onDirtyChangeRef = useRef(onDirtyChange);
+    onDirtyChangeRef.current = onDirtyChange;
+    useEffect(() => {
+        onDirtyChangeRef.current?.(dirty);
+    }, [dirty]);
+    useEffect(() => () => {
+        onDirtyChangeRef.current?.(false);
+    }, []);
     const hasLabel = typeof label === 'string' ? label.trim().length > 0 : Boolean(label);
 
     const handleSubmit = () => {

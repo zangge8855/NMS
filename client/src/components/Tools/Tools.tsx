@@ -225,8 +225,15 @@ export default function Tools() {
     const [sslDomain, setSslDomain] = useState('');
     const [sslSans, setSslSans] = useState('');
     const [sslProvider, setSslProvider] = useState<'selfsigned' | 'letsencrypt' | 'letsencrypt-staging' | 'zerossl' | 'custom'>('letsencrypt');
-    const [sslChallengeType, setSslChallengeType] = useState<'dns-cloudflare' | 'http' | 'manual'>('dns-cloudflare');
+    const [sslKeyType, setSslKeyType] = useState<'rsa2048' | 'ecdsa-p256'>('ecdsa-p256');
+    const [sslChallengeType, setSslChallengeType] = useState<'dns-cloudflare' | 'dns-aliyun' | 'dns-tencent' | 'http' | 'manual'>('dns-cloudflare');
     const [sslAcmeDirectoryUrl, setSslAcmeDirectoryUrl] = useState('');
+    const [sslEabKid, setSslEabKid] = useState('');
+    const [sslEabHmacKey, setSslEabHmacKey] = useState('');
+    const [sslDnsAccessKeyId, setSslDnsAccessKeyId] = useState('');
+    const [sslDnsAccessKeySecret, setSslDnsAccessKeySecret] = useState('');
+    const [sslCustomCertPem, setSslCustomCertPem] = useState('');
+    const [sslCustomKeyPem, setSslCustomKeyPem] = useState('');
     const [sslTargetServerIds, setSslTargetServerIds] = useState<string[]>([]);
     const [cfEmail, setCfEmail] = useState('');
     const [cfToken, setCfToken] = useState('');
@@ -646,13 +653,25 @@ export default function Tools() {
             .filter(Boolean);
         setIssuingCert(true);
         try {
+            const isCustomPemUpload = sslProvider === 'custom' && (sslCustomCertPem.trim() || sslCustomKeyPem.trim());
             const res = await api.post('/certificates', {
                 domain,
                 sans,
                 provider: sslProvider,
-                challengeType: sslProvider === 'selfsigned' ? 'manual' : sslChallengeType,
-                acmeDirectoryUrl: sslProvider === 'custom' ? sslAcmeDirectoryUrl.trim() : undefined,
-                cfApiToken: cfToken.trim() || undefined,
+                keyType: sslKeyType,
+                challengeType: sslProvider === 'selfsigned' || isCustomPemUpload ? 'manual' : sslChallengeType,
+                acmeDirectoryUrl: sslProvider === 'custom' && !isCustomPemUpload ? sslAcmeDirectoryUrl.trim() : undefined,
+                eabKid: sslProvider === 'zerossl' ? (sslEabKid.trim() || undefined) : undefined,
+                eabHmacKey: sslProvider === 'zerossl' ? (sslEabHmacKey.trim() || undefined) : undefined,
+                cfApiToken: sslChallengeType === 'dns-cloudflare' ? (cfToken.trim() || undefined) : undefined,
+                dnsAccessKeyId: (sslChallengeType === 'dns-aliyun' || sslChallengeType === 'dns-tencent')
+                    ? (sslDnsAccessKeyId.trim() || undefined)
+                    : undefined,
+                dnsAccessKeySecret: (sslChallengeType === 'dns-aliyun' || sslChallengeType === 'dns-tencent')
+                    ? (sslDnsAccessKeySecret.trim() || undefined)
+                    : undefined,
+                certificate: isCustomPemUpload ? sslCustomCertPem.trim() : undefined,
+                privateKey: isCustomPemUpload ? sslCustomKeyPem.trim() : undefined,
                 email: cfEmail.trim() || undefined,
                 assignedServerIds: sslTargetServerIds,
             });
@@ -1195,9 +1214,24 @@ export default function Tools() {
                                     >
                                         <option value="letsencrypt">Let&apos;s Encrypt (ACME v2)</option>
                                         <option value="letsencrypt-staging">Let&apos;s Encrypt Staging</option>
-                                        <option value="zerossl">ZeroSSL (ACME v2)</option>
+                                        <option value="zerossl">ZeroSSL (ACME v2 + EAB)</option>
                                         <option value="selfsigned">X.509 v3 Self-Signed</option>
-                                        <option value="custom">Custom ACME Directory</option>
+                                        <option value="custom">{locale === 'en-US' ? 'Custom ACME / Upload PEM' : '自定义 ACME / 上传 PEM 证书'}</option>
+                                    </select>
+                                </div>
+                                <div className="form-group">
+                                    <label className="form-label font-semibold" htmlFor="tools-ssl-keytype">
+                                        {locale === 'en-US' ? 'Key Algorithm' : '密钥算法'}
+                                    </label>
+                                    <select
+                                        id="tools-ssl-keytype"
+                                        name="sslKeyType"
+                                        className="form-select"
+                                        value={sslKeyType}
+                                        onChange={(e) => setSslKeyType(e.target.value as 'rsa2048' | 'ecdsa-p256')}
+                                    >
+                                        <option value="ecdsa-p256">ECDSA P-256 (Recommended)</option>
+                                        <option value="rsa2048">RSA 2048</option>
                                     </select>
                                 </div>
                                 <div className="form-group">
@@ -1211,23 +1245,114 @@ export default function Tools() {
                                         onChange={(e) => setSslChallengeType(e.target.value as any)}
                                     >
                                         <option value="dns-cloudflare">Cloudflare DNS-01</option>
+                                        <option value="dns-aliyun">{locale === 'en-US' ? 'Aliyun DNS (Alidns) DNS-01' : '阿里云 DNS (DNS-01)'}</option>
+                                        <option value="dns-tencent">{locale === 'en-US' ? 'Tencent Cloud DNSPod DNS-01' : '腾讯云 DNSPod (DNS-01)'}</option>
                                         <option value="http">HTTP-01 (/.well-known/acme-challenge)</option>
-                                        <option value="manual">Local X.509 v3 Self-Signed</option>
+                                        <option value="manual">{locale === 'en-US' ? 'Manual / Local X.509 / Custom PEM' : '手动 / 本地自签 / 自定义 PEM'}</option>
                                     </select>
                                 </div>
+                                {sslProvider === 'zerossl' && (
+                                    <>
+                                        <div className="form-group">
+                                            <label className="form-label font-semibold" htmlFor="tools-ssl-eab-kid">ZeroSSL EAB KID</label>
+                                            <input
+                                                id="tools-ssl-eab-kid"
+                                                name="sslEabKid"
+                                                type="text"
+                                                className="form-input font-mono text-sm"
+                                                placeholder="EAB Key ID"
+                                                value={sslEabKid}
+                                                onChange={(e) => setSslEabKid(e.target.value)}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label font-semibold" htmlFor="tools-ssl-eab-hmac">ZeroSSL EAB HMAC Key</label>
+                                            <input
+                                                id="tools-ssl-eab-hmac"
+                                                name="sslEabHmacKey"
+                                                type="password"
+                                                className="form-input font-mono text-sm"
+                                                placeholder="Base64URL HMAC Key"
+                                                autoComplete="new-password"
+                                                value={sslEabHmacKey}
+                                                onChange={(e) => setSslEabHmacKey(e.target.value)}
+                                            />
+                                        </div>
+                                    </>
+                                )}
+                                {(sslChallengeType === 'dns-aliyun' || sslChallengeType === 'dns-tencent') && sslProvider !== 'selfsigned' && (
+                                    <>
+                                        <div className="form-group">
+                                            <label className="form-label font-semibold" htmlFor="tools-ssl-dns-ak">
+                                                {sslChallengeType === 'dns-aliyun' ? 'Aliyun AccessKey ID' : 'Tencent SecretId'}
+                                            </label>
+                                            <input
+                                                id="tools-ssl-dns-ak"
+                                                name="sslDnsAccessKeyId"
+                                                type="text"
+                                                className="form-input font-mono text-sm"
+                                                autoComplete="off"
+                                                value={sslDnsAccessKeyId}
+                                                onChange={(e) => setSslDnsAccessKeyId(e.target.value)}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label font-semibold" htmlFor="tools-ssl-dns-sk">
+                                                {sslChallengeType === 'dns-aliyun' ? 'Aliyun AccessKey Secret' : 'Tencent SecretKey'}
+                                            </label>
+                                            <input
+                                                id="tools-ssl-dns-sk"
+                                                name="sslDnsAccessKeySecret"
+                                                type="password"
+                                                className="form-input font-mono text-sm"
+                                                autoComplete="new-password"
+                                                value={sslDnsAccessKeySecret}
+                                                onChange={(e) => setSslDnsAccessKeySecret(e.target.value)}
+                                            />
+                                        </div>
+                                    </>
+                                )}
                                 {sslProvider === 'custom' && (
-                                    <div className="form-group">
-                                        <label className="form-label font-semibold" htmlFor="tools-ssl-directory">{copy.ssl.directoryLabel}</label>
-                                        <input
-                                            id="tools-ssl-directory"
-                                            name="sslAcmeDirectoryUrl"
-                                            type="url"
-                                            className="form-input font-mono text-sm"
-                                            placeholder={copy.ssl.directoryPlaceholder}
-                                            value={sslAcmeDirectoryUrl}
-                                            onChange={(e) => setSslAcmeDirectoryUrl(e.target.value)}
-                                        />
-                                    </div>
+                                    <>
+                                        <div className="form-group">
+                                            <label className="form-label font-semibold" htmlFor="tools-ssl-directory">{copy.ssl.directoryLabel}</label>
+                                            <input
+                                                id="tools-ssl-directory"
+                                                name="sslAcmeDirectoryUrl"
+                                                type="url"
+                                                className="form-input font-mono text-sm"
+                                                placeholder={copy.ssl.directoryPlaceholder}
+                                                value={sslAcmeDirectoryUrl}
+                                                onChange={(e) => setSslAcmeDirectoryUrl(e.target.value)}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label font-semibold" htmlFor="tools-ssl-custom-cert">
+                                                {locale === 'en-US' ? 'Custom Certificate PEM (Optional)' : '自定义证书公钥 PEM（可选）'}
+                                            </label>
+                                            <textarea
+                                                id="tools-ssl-custom-cert"
+                                                rows={3}
+                                                className="form-textarea font-mono text-xs"
+                                                placeholder="-----BEGIN CERTIFICATE-----"
+                                                value={sslCustomCertPem}
+                                                onChange={(e) => setSslCustomCertPem(e.target.value)}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label font-semibold" htmlFor="tools-ssl-custom-key">
+                                                {locale === 'en-US' ? 'Custom Private Key PEM (Optional)' : '自定义私钥 PEM（可选）'}
+                                            </label>
+                                            <textarea
+                                                id="tools-ssl-custom-key"
+                                                rows={3}
+                                                className="form-textarea font-mono text-xs"
+                                                placeholder="-----BEGIN PRIVATE KEY-----"
+                                                value={sslCustomKeyPem}
+                                                onChange={(e) => setSslCustomKeyPem(e.target.value)}
+                                            />
+                                        </div>
+                                    </>
                                 )}
                                 <div className="form-group">
                                     <label className="form-label font-semibold" htmlFor="tools-cf-token">{copy.ssl.tokenLabel}</label>
@@ -1540,7 +1665,7 @@ export default function Tools() {
                         }
                     }}
                 >
-                    <div className="modal modal-sm" onClick={(e) => e.stopPropagation()}>
+                    <div className="modal modal-sm">
                         <div className="modal-header">
                             <h3 className="modal-title">{copy.ssl.deleteConfirmTitle}</h3>
                             <button

@@ -47,7 +47,19 @@ const WS_MAX_PAYLOAD_BYTES = 64 * 1024;
 const DASHBOARD_FOLLOWUP_DELAY_MS = 1_200;
 const FRESH_CONNECTION_SNAPSHOT_MAX_AGE_MS = 1_000;
 const STAFF_WS_ROLES = new Set(['admin', 'operator', 'auditor']);
+const ADMIN_ONLY_WS_TASK_TYPES = new Set(['db_backfill', 'registered_user_notice']);
 const activeWssInstances = new Set<WebSocketServer>();
+
+function canWsUserViewTask(wsUser: any, task: any): boolean {
+    if (!task || typeof task !== 'object') return false;
+    const role = String(wsUser?.role || '').trim().toLowerCase();
+    if (role === 'admin') return true;
+    const taskType = String(task.type || '').trim().toLowerCase();
+    if (task.adminOnly === true || ADMIN_ONLY_WS_TASK_TYPES.has(taskType)) {
+        return false;
+    }
+    return STAFF_WS_ROLES.has(role);
+}
 
 function normalizeTokenVersion(value: unknown): number {
     const parsed = Number(value);
@@ -395,6 +407,15 @@ export function initWebSocket(httpServer: HttpServer) {
         });
 
         ws.on('message', (raw: string | Buffer) => {
+            const sessionCheck = validateWsUserSession(ws.user);
+            if (!sessionCheck.valid) {
+                try {
+                    ws.close(4401, sessionCheck.reason || 'Session invalidated');
+                } catch {
+                    ws.terminate();
+                }
+                return;
+            }
             try {
                 const msg = JSON.parse(raw.toString());
                 if (msg.type === 'subscribe' && typeof msg.serverId === 'string' && msg.serverId.trim()) {
@@ -403,10 +424,14 @@ export function initWebSocket(httpServer: HttpServer) {
                     ws.isAlive = true;
                     safeSend(ws, { type: 'pong', ts: Date.now() });
                 } else if (msg.type === 'subscribe_task' && msg.taskId) {
-                    if (ws.subscribedTaskIds && ws.subscribedTaskIds.size < MAX_TASK_SUBSCRIPTIONS) {
-                        ws.subscribedTaskIds.add(String(msg.taskId));
+                    const taskId = String(msg.taskId);
+                    const task = taskQueue.get(taskId);
+                    if (task && !canWsUserViewTask(ws.user, task)) {
+                        return;
                     }
-                    const task = taskQueue.get(msg.taskId);
+                    if (ws.subscribedTaskIds && ws.subscribedTaskIds.size < MAX_TASK_SUBSCRIPTIONS) {
+                        ws.subscribedTaskIds.add(taskId);
+                    }
                     if (task) {
                         safeSend(ws, { type: 'NMS_TASK_PROGRESS', ts: Date.now(), data: task });
                     }
@@ -527,7 +552,7 @@ export function initWebSocket(httpServer: HttpServer) {
                 try { ws.close(4401, 'Session invalidated'); } catch { ws.terminate(); }
                 continue;
             }
-            if (ws.subscribedTaskIds?.has(task.id)) {
+            if (ws.subscribedTaskIds?.has(task.id) && canWsUserViewTask(ws.user, task)) {
                 safeSendRaw(ws, payload);
             }
         }

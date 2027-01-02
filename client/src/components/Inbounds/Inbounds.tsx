@@ -2009,7 +2009,7 @@ export default function Inbounds() {
                                                         const isSavingThisRemark = savingRemarkKey === ib.uiKey;
                                                         if (editingRemarkKey === ib.uiKey) {
                                                             return (
-                                                                <div className="inbounds-remark-editor" onClick={(e) => e.stopPropagation()}>
+                                                                <div className="inbounds-remark-editor" role="presentation" onClick={(e) => e.stopPropagation()}>
                                                                     <input
                                                                         name={`inboundRemark-${index}`}
                                                                         type="text"
@@ -2509,7 +2509,7 @@ export default function Inbounds() {
 
                 {canMutate && clientAdjustOpen && clientAdjustTarget && (
                     <ModalShell isOpen={clientAdjustOpen} onClose={closeClientAdjustModal}>
-                        <div className="modal modal-md" onClick={(e) => e.stopPropagation()}>
+                        <div className="modal modal-md">
                             <div className="modal-header">
                                 <h3 className="modal-title">{deepCopy.batchAdjust}</h3>
                                 <button type="button" className="modal-close" onClick={closeClientAdjustModal} aria-label={t('comp.common.close')} title={t('comp.common.close')}>
@@ -2564,7 +2564,7 @@ export default function Inbounds() {
 
                 {canMutate && entitlementOpen && entitlementTarget && (
                     <ModalShell isOpen={entitlementOpen} onClose={closeEntitlementModal}>
-                        <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
+                        <div className="modal modal-lg">
                             <div className="modal-header">
                                 <h3 className="modal-title">{deepCopy.individualLimit}</h3>
                                 <button type="button" className="modal-close" onClick={closeEntitlementModal} aria-label={t('comp.common.close')} title={t('comp.common.close')}>

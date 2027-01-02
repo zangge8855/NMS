@@ -19,9 +19,11 @@ import systemSettingsStore from '../store/systemSettingsStore.js';
 import { resolvePublicBase } from './subscriptions.js';
 import {
     cloneUserClientOnServer,
+    migrateUserClientBetweenServers,
     removeUserExtraClientBinding,
     updateUserExtraClientBinding,
 } from '../services/userClientCloneService.js';
+import { runUserConnectionDiagnostics } from '../services/userDiagnosticsService.js';
 
 const SAFE_HOST_HEADER_RE = /^(?:\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(?::\d{1,5})?$/;
 
@@ -199,6 +201,61 @@ router.get('/:id/detail', auditorOrAbove, async (req: Request, res: Response) =>
             tokens,
         },
     });
+});
+
+// GET /api/users/:id/diagnostics — one-click connection troubleshooting
+router.get('/:id/diagnostics', auditorOrAbove, async (req: Request, res: Response) => {
+    const locale = resolveRequestLocale(req);
+    try {
+        const result = await runUserConnectionDiagnostics(req.params.id);
+        return res.json({ success: true, obj: result });
+    } catch (error: any) {
+        const status = Number(error?.status || 500);
+        return res.status(status).json({
+            success: false,
+            msg: error?.message || pickLocalizedText(locale, '连接诊断失败', 'Connection diagnostics failed'),
+        });
+    }
+});
+
+// POST /api/users/:id/clients/migrate — safely migrate client & remaining quota between servers
+router.post('/:id/clients/migrate', operatorOrAbove, async (req: Request, res: Response) => {
+    const locale = resolveRequestLocale(req);
+    const targetUser = userStore.getById(req.params.id);
+    if (!targetUser) {
+        return res.status(404).json({ success: false, msg: pickLocalizedText(locale, '用户不存在', 'User not found') });
+    }
+    if (!assertOperatorCanManageUserTokens(req, res, targetUser, locale)) {
+        return;
+    }
+    try {
+        const result = await migrateUserClientBetweenServers(
+            req.params.id,
+            req.body || {},
+            String((req as any).user?.username || 'admin'),
+            { locale }
+        );
+        appendSecurityAudit('user_client_migrated', req, {
+            ...buildAuditTarget(targetUser),
+            sourceServerId: result.source.serverId,
+            sourceInboundId: result.source.inboundId,
+            targetServerId: result.target.serverId,
+            targetInboundId: result.target.inboundId,
+            sourceAction: result.source.actionApplied,
+            rotatedCredentials: result.target.rotatedCredentials,
+        });
+        return res.json({
+            success: true,
+            msg: pickLocalizedText(locale, '客户端已安全迁移至目标节点', 'Client migrated safely to target node'),
+            obj: result,
+        });
+    } catch (error: any) {
+        const status = Number(error?.status || 500);
+        return res.status(status).json({
+            success: false,
+            msg: error?.message || pickLocalizedText(locale, '跨节点迁移失败', 'Cross-node migration failed'),
+        });
+    }
 });
 
 // GET /api/users/:id/tokens — list user's subscription tokens

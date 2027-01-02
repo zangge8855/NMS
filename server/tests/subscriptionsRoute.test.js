@@ -858,8 +858,9 @@ describe('sing-box config generation', () => {
             parsed.outbounds.filter((item) => item.server).map((item) => item.type),
             ['vmess', 'vless', 'trojan', 'shadowsocks', 'shadowsocks', 'hysteria2', 'tuic']
         );
-        assert.equal(parsed.outbounds[0].tag, 'REJECT');
-        assert.equal(parsed.outbounds[1].tag, 'DIRECT');
+        assert.equal(parsed.outbounds[0].tag, 'DIRECT');
+        assert.equal(parsed.outbounds.some((item) => item.type === 'block'), false);
+        assert.ok(parsed.route.rules.some((item) => item.action === 'reject'));
         assert.ok(parsed.outbounds.some((item) => item.tag === 'AUTO' && item.type === 'urltest'));
         assert.ok(parsed.outbounds.some((item) => item.tag === 'PROXY' && item.type === 'selector'));
         assert.equal(parsed.route.final, 'PROXY');

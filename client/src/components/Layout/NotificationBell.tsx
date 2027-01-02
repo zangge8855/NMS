@@ -356,6 +356,8 @@ function NotificationBellContent({ navigate }: { navigate: NavigateFunction | nu
 
                 <div
                     ref={filterBarRef}
+                    role="toolbar"
+                    aria-label={opsCopy.notifications.filterGroupLabel}
                     className="notification-filter-bar"
                     onKeyDown={handleFilterBarKeyDown}
                 >
@@ -419,62 +421,73 @@ function NotificationBellContent({ navigate }: { navigate: NavigateFunction | nu
                             const jumpActions = buildNotificationJumpActions(n, opsCopy);
                             const isUnread = unreadIds.length > 0;
                             const isInteractive = !isAuditor && isUnread;
+                            const mainContent = (
+                                <>
+                                    <div className="notification-item-head">
+                                        <span className={`notification-item-title${isUnread ? ' is-unread' : ''}`}>
+                                            {localized.title}
+                                            {ids.length > 1 && (
+                                                <span className="notification-item-repeat">
+                                                    {String(copy.repeatCount || '×{count}').replace('{count}', String(ids.length))}
+                                                </span>
+                                            )}
+                                        </span>
+                                        <span className="notification-item-time">
+                                            {formatRelativeTime(n.createdAt, locale)}
+                                        </span>
+                                    </div>
+                                    {localized.body && (
+                                        <div className="notification-item-body">
+                                            {localized.body}
+                                        </div>
+                                    )}
+                                    {metaRows.length > 0 && (
+                                        <div className="notification-item-meta">
+                                            {metaRows.map((row) => (
+                                                <div key={`${n.id}-${row.label}`} className="notification-item-meta-row">
+                                                    <span className="notification-item-meta-label">{row.label}</span>
+                                                    <span className="notification-item-meta-value">{row.value}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </>
+                            );
                             return (
                                 <div
                                     key={n.id}
                                     className={`notification-item${isUnread ? ' is-unread' : ''}`}
                                     data-severity={severityTone(n.severity)}
                                 >
-                                    <div
-                                        className={`notification-item-main${isInteractive ? '' : ' is-static'}`}
-                                        onClick={isInteractive ? () => activateNotification(unreadIds) : undefined}
-                                        onKeyDown={isInteractive ? (event) => {
-                                            if (event.key === 'Enter') {
-                                                event.preventDefault();
-                                                activateNotification(unreadIds);
-                                            } else if (event.key === ' ') {
-                                                event.preventDefault();
-                                            }
-                                        } : undefined}
-                                        onKeyUp={isInteractive ? (event) => {
-                                            if (event.key === ' ') {
-                                                event.preventDefault();
-                                                activateNotification(unreadIds);
-                                            }
-                                        } : undefined}
-                                        role={isInteractive ? 'button' : undefined}
-                                        tabIndex={isInteractive ? 0 : undefined}
-                                        aria-label={isInteractive ? `${copy.openItem || copy.title}: ${localized.title}` : undefined}
-                                    >
-                                        <div className="notification-item-head">
-                                            <span className={`notification-item-title${isUnread ? ' is-unread' : ''}`}>
-                                                {localized.title}
-                                                {ids.length > 1 && (
-                                                    <span className="notification-item-repeat">
-                                                        {String(copy.repeatCount || '×{count}').replace('{count}', String(ids.length))}
-                                                    </span>
-                                                )}
-                                            </span>
-                                            <span className="notification-item-time">
-                                                {formatRelativeTime(n.createdAt, locale)}
-                                            </span>
+                                    {isInteractive ? (
+                                        <div
+                                            className="notification-item-main"
+                                            onClick={() => activateNotification(unreadIds)}
+                                            onKeyDown={(event) => {
+                                                if (event.key === 'Enter') {
+                                                    event.preventDefault();
+                                                    activateNotification(unreadIds);
+                                                } else if (event.key === ' ') {
+                                                    event.preventDefault();
+                                                }
+                                            }}
+                                            onKeyUp={(event) => {
+                                                if (event.key === ' ') {
+                                                    event.preventDefault();
+                                                    activateNotification(unreadIds);
+                                                }
+                                            }}
+                                            role="button"
+                                            tabIndex={0}
+                                            aria-label={`${copy.openItem || copy.title}: ${localized.title}`}
+                                        >
+                                            {mainContent}
                                         </div>
-                                        {localized.body && (
-                                            <div className="notification-item-body">
-                                                {localized.body}
-                                            </div>
-                                        )}
-                                        {metaRows.length > 0 && (
-                                            <div className="notification-item-meta">
-                                                {metaRows.map((row) => (
-                                                    <div key={`${n.id}-${row.label}`} className="notification-item-meta-row">
-                                                        <span className="notification-item-meta-label">{row.label}</span>
-                                                        <span className="notification-item-meta-value">{row.value}</span>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
+                                    ) : (
+                                        <div className="notification-item-main is-static">
+                                            {mainContent}
+                                        </div>
+                                    )}
                                     {jumpActions.length > 0 && (
                                         <div className="notification-item-actions">
                                             {jumpActions.map((action) => (

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Router, type Request, type Response } from 'express';
 import certificateStore, { resolveCertificateStatus } from '../store/certificateStore.js';
 import {
@@ -22,12 +23,60 @@ function sanitizeCert(cert: any, includeSecrets = false) {
     };
     delete sanitized.cfApiTokenEnc;
     delete sanitized.privateKeyEnc;
+    delete sanitized.eabHmacKeyEnc;
+    delete sanitized.dnsAccessKeyIdEnc;
+    delete sanitized.dnsAccessKeySecretEnc;
     if (!includeSecrets) {
         if (sanitized.cfApiToken) sanitized.cfApiToken = '********';
+        if (sanitized.eabHmacKey) sanitized.eabHmacKey = '********';
+        if (sanitized.dnsAccessKeyId) sanitized.dnsAccessKeyId = '********';
+        if (sanitized.dnsAccessKeySecret) sanitized.dnsAccessKeySecret = '********';
         if (sanitized.privateKey) sanitized.hasPrivateKey = true;
         delete sanitized.privateKey;
     }
     return sanitized;
+}
+
+function parseAndValidateCustomPem(certPemRaw: unknown, keyPemRaw: unknown) {
+    const certificate = String(certPemRaw || '').trim();
+    const privateKey = String(keyPemRaw || '').trim();
+    if (!certificate || !privateKey) {
+        throw new Error('Both certificate PEM and privateKey PEM are required for custom upload');
+    }
+    let x509: crypto.X509Certificate;
+    try {
+        x509 = new crypto.X509Certificate(certificate);
+    } catch (err: any) {
+        throw new Error(`Invalid X.509 certificate PEM: ${err?.message || 'parse failed'}`);
+    }
+    let keyObj: crypto.KeyObject;
+    try {
+        keyObj = crypto.createPrivateKey(privateKey);
+    } catch (err: any) {
+        throw new Error(`Invalid private key PEM: ${err?.message || 'parse failed'}`);
+    }
+    try {
+        const derivedPub = crypto.createPublicKey(keyObj).export({ type: 'spki', format: 'der' });
+        const certPub = x509.publicKey.export({ type: 'spki', format: 'der' });
+        if (!Buffer.from(derivedPub).equals(Buffer.from(certPub))) {
+            throw new Error('Private key does not match the uploaded certificate public key');
+        }
+    } catch (err: any) {
+        throw new Error(err?.message || 'Private key does not match certificate');
+    }
+    const issuedAt = new Date(x509.validFrom).toISOString();
+    const expiresAt = new Date(x509.validTo).toISOString();
+    const parsedSans: string[] = [];
+    if (x509.subjectAltName) {
+        for (const token of x509.subjectAltName.split(',')) {
+            const match = token.trim().match(/^(?:DNS|IP Address):(.+)$/i);
+            if (match && match[1]) parsedSans.push(match[1].trim().toLowerCase());
+        }
+    }
+    const status = Date.parse(expiresAt) <= Date.now()
+        ? 'expired'
+        : (Date.parse(expiresAt) - Date.now() <= 14 * 86400_000 ? 'expiring_soon' : 'valid');
+    return { certificate, privateKey, issuedAt, expiresAt, parsedSans, status };
 }
 
 /**
@@ -61,18 +110,38 @@ router.post('/', operatorOrAbove, async (req: Request, res: Response) => {
         sans,
         provider,
         acmeDirectoryUrl,
+        keyType,
+        eabKid,
+        eabHmacKey,
         challengeType,
         cfApiToken,
+        dnsAccessKeyId,
+        dnsAccessKeySecret,
         email,
         autoRenew,
         assignedServerIds,
+        certificate: uploadedCertPem,
+        privateKey: uploadedKeyPem,
     } = req.body || {};
     const normalizedDomain = stripIpv6Brackets(String(domain || '').trim());
     if (!normalizedDomain) {
         return res.status(400).json({ success: false, msg: 'Domain is required' });
     }
 
-    const normalizedSans = normalizeSanList(normalizedDomain, sans).filter((item) => item !== normalizedDomain.toLowerCase());
+    const providerKey = String(provider || 'letsencrypt').trim().toLowerCase();
+    let customPemMeta: ReturnType<typeof parseAndValidateCustomPem> | null = null;
+    if (providerKey === 'custom' && (uploadedCertPem || uploadedKeyPem)) {
+        try {
+            customPemMeta = parseAndValidateCustomPem(uploadedCertPem, uploadedKeyPem);
+        } catch (pemErr: any) {
+            return res.status(400).json({ success: false, msg: pemErr?.message || 'Invalid PEM certificate or key' });
+        }
+    }
+
+    const mergedSansInput = customPemMeta && customPemMeta.parsedSans.length > 0
+        ? Array.from(new Set([...(Array.isArray(sans) ? sans : []), ...customPemMeta.parsedSans]))
+        : sans;
+    const normalizedSans = normalizeSanList(normalizedDomain, mergedSansInput).filter((item) => item !== normalizedDomain.toLowerCase());
     const cleanDirectoryUrl = String(acmeDirectoryUrl || '').trim();
     if (cleanDirectoryUrl) {
         try {
@@ -88,15 +157,27 @@ router.post('/', operatorOrAbove, async (req: Request, res: Response) => {
             sans: normalizedSans,
             provider,
             acmeDirectoryUrl: cleanDirectoryUrl,
-            challengeType,
+            keyType: keyType === 'ecdsa-p256' ? 'ecdsa-p256' : 'rsa2048',
+            eabKid,
+            eabHmacKey,
+            challengeType: customPemMeta ? 'manual' : challengeType,
             cfApiToken,
+            dnsAccessKeyId,
+            dnsAccessKeySecret,
             email,
-            autoRenew,
+            autoRenew: customPemMeta ? false : autoRenew,
             assignedServerIds,
+            ...(customPemMeta ? {
+                certificate: customPemMeta.certificate,
+                privateKey: customPemMeta.privateKey,
+                issuedAt: customPemMeta.issuedAt,
+                expiresAt: customPemMeta.expiresAt,
+                status: customPemMeta.status as any,
+            } : {}),
         });
 
-        // Optionally issue immediately
-        if (req.body?.issueImmediately !== false) {
+        // Optionally issue immediately (skip when custom PEM was uploaded directly)
+        if (!customPemMeta && req.body?.issueImmediately !== false) {
             try {
                 const issued = await issueOrRenewCertificate(record.id);
                 return res.json({ success: true, obj: sanitizeCert(issued, false) });
@@ -151,6 +232,8 @@ router.put('/:id', operatorOrAbove, (req: Request, res: Response) => {
         updates.acmeDirectoryUrl = cleanDirectoryUrl;
     }
     if (body.challengeType !== undefined) updates.challengeType = String(body.challengeType || '').trim() || 'dns-cloudflare';
+    if (body.keyType !== undefined) updates.keyType = body.keyType === 'ecdsa-p256' ? 'ecdsa-p256' : 'rsa2048';
+    if (body.eabKid !== undefined) updates.eabKid = String(body.eabKid || '').trim();
     if (body.email !== undefined) updates.email = String(body.email || '').trim();
     if (body.autoRenew !== undefined) updates.autoRenew = Boolean(body.autoRenew);
     if (body.assignedServerIds !== undefined) {
@@ -160,6 +243,32 @@ router.put('/:id', operatorOrAbove, (req: Request, res: Response) => {
     }
     if (body.cfApiToken !== undefined && body.cfApiToken !== '********') {
         updates.cfApiToken = String(body.cfApiToken || '').trim();
+    }
+    if (body.eabHmacKey !== undefined && body.eabHmacKey !== '********') {
+        updates.eabHmacKey = String(body.eabHmacKey || '').trim();
+    }
+    if (body.dnsAccessKeyId !== undefined && body.dnsAccessKeyId !== '********') {
+        updates.dnsAccessKeyId = String(body.dnsAccessKeyId || '').trim();
+    }
+    if (body.dnsAccessKeySecret !== undefined && body.dnsAccessKeySecret !== '********') {
+        updates.dnsAccessKeySecret = String(body.dnsAccessKeySecret || '').trim();
+    }
+    if (body.certificate !== undefined || body.privateKey !== undefined) {
+        const certCandidate = body.certificate !== undefined ? body.certificate : existing.certificate;
+        const keyCandidate = body.privateKey !== undefined && body.privateKey !== '********'
+            ? body.privateKey
+            : existing.privateKey;
+        try {
+            const parsed = parseAndValidateCustomPem(certCandidate, keyCandidate);
+            updates.certificate = parsed.certificate;
+            updates.privateKey = parsed.privateKey;
+            updates.issuedAt = parsed.issuedAt;
+            updates.expiresAt = parsed.expiresAt;
+            updates.status = parsed.status;
+            updates.lastError = null;
+        } catch (pemErr: any) {
+            return res.status(400).json({ success: false, msg: pemErr?.message || 'Invalid PEM certificate or key' });
+        }
     }
 
     const updated = certificateStore.update(req.params.id, updates);

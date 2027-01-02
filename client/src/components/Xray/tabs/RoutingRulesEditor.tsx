@@ -23,7 +23,13 @@ function sanitizeRoutingConfig(rawConfig: any) {
     };
 }
 
-export default function RoutingRulesEditor({ locale = 'zh-CN', value, onSave, saving = false }) {
+export default function RoutingRulesEditor({ locale = 'zh-CN', value, onSave, saving = false, onDirtyChange }: {
+    locale?: string;
+    value?: any;
+    onSave: (payload: any) => void;
+    saving?: boolean;
+    onDirtyChange?: (dirty: boolean) => void;
+}) {
     const [mode, setMode] = useState('visual'); // 'visual' or 'json'
     const [config, setConfig] = useState(() => {
         try {
@@ -35,6 +41,26 @@ export default function RoutingRulesEditor({ locale = 'zh-CN', value, onSave, sa
 
     const [jsonText, setJsonText] = useState('');
     const [rawInputs, setRawInputs] = useState({});
+    const initialSerialized = React.useMemo(() => {
+        try {
+            return JSON.stringify(value && typeof value === 'object' ? value : { domainStrategy: 'AsIs', rules: [] });
+        } catch {
+            return '';
+        }
+    }, [value]);
+
+    useEffect(() => {
+        if (mode !== 'visual') return;
+        try {
+            onDirtyChange?.(JSON.stringify(config) !== initialSerialized);
+        } catch {
+            onDirtyChange?.(false);
+        }
+    }, [config, initialSerialized, mode, onDirtyChange]);
+
+    useEffect(() => () => {
+        onDirtyChange?.(false);
+    }, [onDirtyChange]);
 
     useEffect(() => {
         try {
@@ -183,6 +209,7 @@ export default function RoutingRulesEditor({ locale = 'zh-CN', value, onSave, sa
                     }
                     initialValue={config}
                     onChangeText={setJsonText}
+                    onDirtyChange={onDirtyChange}
                     onSave={(parsed) => onSave(sanitizeRoutingConfig(parsed))}
                     saving={saving}
                     hint="Schema: { domainStrategy?, rules: [...], balancers: [...] }"

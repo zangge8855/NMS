@@ -12,6 +12,9 @@ import inviteCodeStore from './inviteCodeStore.js';
 import certificateStore from './certificateStore.js';
 import lifecycleStateStore from './lifecycleStateStore.js';
 import subscriptionRuleTemplateStore from './subscriptionRuleTemplateStore.js';
+import serverTelemetryStore from './serverTelemetryStore.js';
+import notificationService from '../lib/notifications.js';
+import { acmeAccountsStore } from '../services/acmeService.js';
 import { isDbReady } from '../db/client.js';
 import { isSqliteReady, sqliteReadSnapshot } from '../db/sqliteClient.js';
 import { loadStoreSnapshot, writeStoreSnapshotNow } from './dbMirror.js';
@@ -99,6 +102,9 @@ const STORE_REGISTRY: StoreRegistryEntry[] = [
     { key: 'certificates', store: certificateStore },
     { key: 'lifecycle_state', store: lifecycleStateStore },
     { key: 'subscription_rule_templates', store: subscriptionRuleTemplateStore },
+    { key: 'notifications', store: notificationService },
+    { key: 'acme_accounts', store: acmeAccountsStore },
+    { key: 'server_telemetry', store: serverTelemetryStore },
 ];
 
 function resolveKeys(inputKeys: any = []): StoreRegistryEntry[] {

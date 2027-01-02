@@ -3060,7 +3060,7 @@ export default function AuditCenter() {
 
             {selectedEvent && (
                 <ModalShell isOpen={!!selectedEvent} onClose={() => setSelectedEvent(null)}>
-                    <div className="modal modal-lg audit-event-modal" onClick={(e) => e.stopPropagation()}>
+                    <div className="modal modal-lg audit-event-modal">
                         <div className="modal-header">
                             <h3 className="modal-title">{copy.detail.title}</h3>
                             <button type="button" className="modal-close" onClick={() => setSelectedEvent(null)} aria-label={copy.actions.close} title={copy.actions.close}><HiOutlineXMark /></button>

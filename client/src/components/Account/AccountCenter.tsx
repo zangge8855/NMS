@@ -3,14 +3,14 @@ import toast from 'react-hot-toast';
 import Header from '../Layout/Header';
 import SectionHeader from '../UI/SectionHeader';
 import api from '../../api/client';
-import { getErrorMessage } from '../../utils/format';
+import { copyToClipboard, formatDateTime, getErrorMessage } from '../../utils/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { useI18n } from '../../contexts/LanguageContext';
 import { getPasswordPolicyError, getPasswordPolicyHint } from '../../utils/passwordPolicy';
 import TwoFactorPanel from './TwoFactorPanel';
 import PasskeyPanel from './PasskeyPanel';
 import PasswordStrengthMeter from '../UI/PasswordStrengthMeter';
-import { HiOutlineEye, HiOutlineEyeSlash } from 'react-icons/hi2';
+import { HiOutlineClipboard, HiOutlineEye, HiOutlineEyeSlash, HiOutlinePaperAirplane } from 'react-icons/hi2';
 
 function getAccountCopy(locale = 'zh-CN') {
     if (locale === 'en-US') {
@@ -121,6 +121,7 @@ export default function AccountCenter() {
     const [profileSaving, setProfileSaving] = useState(false);
     const [profileCode, setProfileCode] = useState('');
     const [profileCodeSending, setProfileCodeSending] = useState(false);
+    const [profileCodeCooldown, setProfileCodeCooldown] = useState(0);
     const [profileCodeSentTo, setProfileCodeSentTo] = useState('');
     const [profileCodeSentDraftKey, setProfileCodeSentDraftKey] = useState('');
     const [oldPassword, setOldPassword] = useState('');
@@ -130,6 +131,11 @@ export default function AccountCenter() {
     const [showNewPassword, setShowNewPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
     const [passwordSaving, setPasswordSaving] = useState(false);
+    // Telegram self-service binding state
+    const [tgStatus, setTgStatus] = useState<{ bound: boolean; tgId: string; botEnabled: boolean } | null>(null);
+    const [tgLoading, setTgLoading] = useState(false);
+    const [tgBindCode, setTgBindCode] = useState<{ code: string; expiresAt: string } | null>(null);
+    const [tgBusy, setTgBusy] = useState(false);
 
     const loginEmail = normalizeEmail(user?.email);
     const loginUsername = normalizeUsername(user?.username);
@@ -154,6 +160,63 @@ export default function AccountCenter() {
         setProfileCodeSentTo('');
         setProfileCodeSentDraftKey('');
     }, [loginEmail, loginUsername]);
+
+    useEffect(() => {
+        if (profileCodeCooldown <= 0) return undefined;
+        const timer = window.setInterval(() => {
+            setProfileCodeCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [profileCodeCooldown]);
+
+    useEffect(() => {
+        let active = true;
+        if (typeof api.get !== 'function') return undefined;
+        setTgLoading(true);
+        Promise.resolve(api.get('/auth/telegram/status'))
+            .then((res) => {
+                if (!active) return;
+                setTgStatus(res?.data?.obj || { bound: false, tgId: '', botEnabled: false });
+            })
+            .catch(() => {
+                if (active) setTgStatus({ bound: false, tgId: '', botEnabled: false });
+            })
+            .finally(() => {
+                if (active) setTgLoading(false);
+            });
+        return () => { active = false; };
+    }, []);
+
+    const handleIssueTgBindCode = async () => {
+        if (tgBusy) return;
+        setTgBusy(true);
+        try {
+            const res = await api.post('/auth/telegram/bind-code');
+            if (res.data?.obj?.code) {
+                setTgBindCode(res.data.obj);
+                toast.success(res.data?.msg || (locale === 'en-US' ? 'Bind code generated' : '绑定码已生成'));
+            }
+        } catch (err: any) {
+            toast.error(getErrorMessage(err, locale === 'en-US' ? 'Failed to generate bind code' : '生成绑定码失败', locale));
+        } finally {
+            setTgBusy(false);
+        }
+    };
+
+    const handleUnbindTg = async () => {
+        if (tgBusy) return;
+        setTgBusy(true);
+        try {
+            await api.delete('/auth/telegram/bind');
+            setTgBindCode(null);
+            setTgStatus((prev) => ({ ...(prev || { botEnabled: false }), bound: false, tgId: '' }));
+            toast.success(locale === 'en-US' ? 'Telegram unlinked' : '已解绑 Telegram');
+        } catch (err: any) {
+            toast.error(getErrorMessage(err, locale === 'en-US' ? 'Failed to unlink Telegram' : '解绑 Telegram 失败', locale));
+        } finally {
+            setTgBusy(false);
+        }
+    };
 
     useEffect(() => {
         if (!profileCodeSentDraftKey) return;
@@ -199,6 +262,7 @@ export default function AccountCenter() {
             setProfileCode('');
             setProfileCodeSentTo(sentTo);
             setProfileCodeSentDraftKey(draft.draftKey);
+            setProfileCodeCooldown(60);
             toast.success(res.data?.msg || copy.profileVerifySent.replace('{email}', sentTo));
         } catch (error: any) {
             toast.error(getErrorMessage(error, copy.profileVerifySendFailed, locale));
@@ -334,34 +398,40 @@ export default function AccountCenter() {
                                     placeholder="user@example.com"
                                 />
                             </div>
-                            <div className="form-group mb-0 account-profile-verify">
-                                <label className="form-label" htmlFor="account-profile-code">{copy.profileVerifyCode}</label>
-                                <div className="account-profile-verify-row">
-                                    <input
-                                        id="account-profile-code"
-                                        className="form-input"
-                                        aria-label={copy.profileVerifyCode}
-                                        inputMode="numeric"
-                                        autoComplete="one-time-code"
-                                        value={profileCode}
-                                        onChange={(event) => setProfileCode(event.target.value.replace(/\D+/g, '').slice(0, 6))}
-                                        placeholder={copy.profileVerifyPlaceholder}
-                                    />
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary btn-sm"
-                                        onClick={handleSendProfileCode}
-                                        disabled={profileCodeSending || !profileChanged}
-                                    >
-                                        {profileCodeSending ? <span className="spinner" /> : (profileCodeSentTo ? copy.profileVerifyResend : copy.profileVerifySend)}
-                                    </button>
+                            {(profileChanged || Boolean(profileCodeSentTo)) && (
+                                <div className="form-group mb-0 account-profile-verify">
+                                    <label className="form-label" htmlFor="account-profile-code">{copy.profileVerifyCode}</label>
+                                    <div className="account-profile-verify-row">
+                                        <input
+                                            id="account-profile-code"
+                                            className="form-input"
+                                            aria-label={copy.profileVerifyCode}
+                                            inputMode="numeric"
+                                            autoComplete="one-time-code"
+                                            value={profileCode}
+                                            onChange={(event) => setProfileCode(event.target.value.replace(/\D+/g, '').slice(0, 6))}
+                                            placeholder={copy.profileVerifyPlaceholder}
+                                        />
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={handleSendProfileCode}
+                                            disabled={profileCodeSending || !profileChanged || profileCodeCooldown > 0}
+                                        >
+                                            {profileCodeSending
+                                                ? <span className="spinner" />
+                                                : profileCodeCooldown > 0
+                                                    ? `${profileCodeCooldown}s`
+                                                    : (profileCodeSentTo ? copy.profileVerifyResend : copy.profileVerifySend)}
+                                        </button>
+                                    </div>
+                                    <div className="account-profile-verify-note">
+                                        {profileCodeSentTo
+                                            ? copy.profileVerifySent.replace('{email}', profileCodeSentTo)
+                                            : copy.profileVerifyHint}
+                                    </div>
                                 </div>
-                                <div className="account-profile-verify-note">
-                                    {profileCodeSentTo
-                                        ? copy.profileVerifySent.replace('{email}', profileCodeSentTo)
-                                        : copy.profileVerifyHint}
-                                </div>
-                            </div>
+                            )}
                         </div>
                         <div className="account-actions">
                             <button
@@ -467,18 +537,95 @@ export default function AccountCenter() {
                                         {showConfirmPassword ? <HiOutlineEyeSlash aria-hidden="true" /> : <HiOutlineEye aria-hidden="true" />}
                                     </button>
                                 </div>
+                                {confirmPassword && newPassword !== confirmPassword && (
+                                    <div className="text-xs text-danger mt-1" role="alert">{copy.passwordMismatch}</div>
+                                )}
                             </div>
                             <div className="account-password-submit">
                                 <p className="account-card-note">{getPasswordPolicyHint(locale)}</p>
                                 <button
                                     type="submit"
                                     className="btn btn-primary btn-sm"
-                                    disabled={passwordSaving || !oldPassword || !newPassword || !confirmPassword}
+                                    disabled={passwordSaving || !oldPassword || !newPassword || !confirmPassword || newPassword !== confirmPassword}
                                 >
                                     {passwordSaving ? <span className="spinner" /> : copy.changePassword}
                                 </button>
                             </div>
                         </form>
+                    </div>
+
+                    <div className="card account-twofactor-card">
+                        <div className="account-twofactor-head">
+                            <div className="account-twofactor-copy">
+                                <h2 className="account-twofactor-title">
+                                    <HiOutlinePaperAirplane /> {locale === 'en-US' ? 'Telegram Self-Service' : '绑定 Telegram 助手'}
+                                </h2>
+                                <p className="account-twofactor-subtitle">
+                                    {locale === 'en-US'
+                                        ? 'Link your Telegram account to query usage (/myinfo) and fetch subscription links (/sub) in a private DM with the bot.'
+                                        : '绑定个人 Telegram 后，可私聊机器人发送 /myinfo 查询流量到期、发送 /sub 获取最新订阅链接。'}
+                                </p>
+                            </div>
+                            <span className={`badge ${tgStatus?.bound ? 'badge-success' : 'badge-neutral'}`}>
+                                {tgLoading
+                                    ? <span className="spinner spinner-xs" />
+                                    : tgStatus?.bound
+                                        ? (locale === 'en-US' ? 'Linked' : '已绑定')
+                                        : (locale === 'en-US' ? 'Not Linked' : '未绑定')}
+                            </span>
+                        </div>
+                        <div className="account-twofactor-section">
+                            {tgStatus?.bound ? (
+                                <div className="flex items-center justify-between flex-wrap gap-3">
+                                    <div className="text-sm text-muted">
+                                        Telegram ID: <code className="font-mono">{tgStatus.tgId}</code>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={handleUnbindTg}
+                                        disabled={tgBusy}
+                                    >
+                                        {tgBusy ? <span className="spinner" /> : (locale === 'en-US' ? 'Unlink Telegram' : '解除绑定')}
+                                    </button>
+                                </div>
+                            ) : (
+                                <div className="flex flex-col gap-3">
+                                    <div>
+                                        <button
+                                            type="button"
+                                            className="btn btn-primary btn-sm"
+                                            onClick={handleIssueTgBindCode}
+                                            disabled={tgBusy || tgLoading}
+                                        >
+                                            {tgBusy ? <span className="spinner" /> : (locale === 'en-US' ? 'Generate One-Time Bind Code' : '生成一次性绑定码')}
+                                        </button>
+                                    </div>
+                                    {tgBindCode && (
+                                        <div className="p-3 rounded border border-stroke-soft bg-surface-soft flex flex-col gap-2">
+                                            <div className="text-xs text-muted">
+                                                {locale === 'en-US'
+                                                    ? `DM the bot with the command below (valid until ${formatDateTime(tgBindCode.expiresAt, locale)}):`
+                                                    : `请私聊机器人发送以下指令（有效期至 ${formatDateTime(tgBindCode.expiresAt, locale)}）：`}
+                                            </div>
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <code className="font-mono text-sm font-semibold">{`/bind ${tgBindCode.code}`}</code>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-secondary btn-xs"
+                                                    onClick={async () => {
+                                                        const ok = await copyToClipboard(`/bind ${tgBindCode.code}`);
+                                                        if (ok) toast.success(locale === 'en-US' ? 'Bind command copied' : '绑定指令已复制');
+                                                    }}
+                                                >
+                                                    <HiOutlineClipboard /> {locale === 'en-US' ? 'Copy' : '复制'}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
                     </div>
 
                     <TwoFactorPanel locale={locale} />

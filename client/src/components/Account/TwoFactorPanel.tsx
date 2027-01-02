@@ -10,6 +10,7 @@ import {
     HiOutlineEyeSlash,
 } from 'react-icons/hi2';
 import api from '../../api/client';
+import { useOptionalAuth } from '../../contexts/AuthContext';
 import { copyToClipboard, formatDateTime, getErrorMessage } from '../../utils/format';
 
 function getCopy(locale = 'zh-CN') {
@@ -38,6 +39,9 @@ function getCopy(locale = 'zh-CN') {
             backupCopied: 'Backup codes copied',
             done: 'I saved them',
             disableConfirm: 'Confirm with the current account password to disable 2FA.',
+            regenerateBackup: 'Regenerate backup codes',
+            regenerateConfirm: 'Confirm with your current password to generate 10 fresh backup codes (old ones will be invalidated).',
+            regeneratedOk: 'New backup codes generated',
             currentPassword: 'Current password',
             disabledOk: '2FA disabled',
         };
@@ -66,6 +70,9 @@ function getCopy(locale = 'zh-CN') {
         backupCopied: '备用码已复制',
         done: '我已保存',
         disableConfirm: '请输入当前账号密码以确认关闭 2FA。',
+        regenerateBackup: '重新生成备用码',
+        regenerateConfirm: '请输入当前账号密码，系统将重新生成 10 个备用恢复码（旧备用码将立即作废）。',
+        regeneratedOk: '备用恢复码已重新生成',
         currentPassword: '当前账号密码',
         disabledOk: '2FA 已关闭',
     };
@@ -76,6 +83,7 @@ export interface TwoFactorPanelProps {
 }
 
 export default function TwoFactorPanel({ locale = 'zh-CN' }: TwoFactorPanelProps) {
+    const auth = useOptionalAuth();
     const copy = useMemo(() => getCopy(locale), [locale]);
     const [status, setStatus] = useState<any>(null);
     const [statusLoading, setStatusLoading] = useState(true);
@@ -86,6 +94,8 @@ export default function TwoFactorPanel({ locale = 'zh-CN' }: TwoFactorPanelProps
     const [disablePassword, setDisablePassword] = useState('');
     const [showDisablePassword, setShowDisablePassword] = useState(false);
     const [disableMode, setDisableMode] = useState(false);
+    const [regenMode, setRegenMode] = useState(false);
+    const [regenPassword, setRegenPassword] = useState('');
 
     const loadStatus = useCallback(async () => {
         setStatusLoading(true);
@@ -142,11 +152,29 @@ export default function TwoFactorPanel({ locale = 'zh-CN' }: TwoFactorPanelProps
         if (busy || !disablePassword) return;
         setBusy(true);
         try {
-            await api.post('/auth/2fa/disable', { password: disablePassword });
+            const res = await api.post('/auth/2fa/disable', { password: disablePassword });
+            if (res?.data?.token) {
+                auth?.updateToken?.(String(res.data.token), { persistent: res.data?.persistent });
+            }
             setDisablePassword('');
             setDisableMode(false);
             await loadStatus();
             toast.success(copy.disabledOk);
+        } catch (err) {
+            toast.error(getErrorMessage(err, copy.generic, locale));
+        } finally { setBusy(false); }
+    };
+
+    const confirmRegenerateBackupCodes = async () => {
+        if (busy || !regenPassword) return;
+        setBusy(true);
+        try {
+            const res = await api.post('/auth/2fa/regenerate-backup-codes', { password: regenPassword });
+            setBackupCodes(res?.data?.obj?.backupCodes || []);
+            setRegenPassword('');
+            setRegenMode(false);
+            await loadStatus();
+            toast.success(copy.regeneratedOk);
         } catch (err) {
             toast.error(getErrorMessage(err, copy.generic, locale));
         } finally { setBusy(false); }
@@ -177,7 +205,7 @@ export default function TwoFactorPanel({ locale = 'zh-CN' }: TwoFactorPanelProps
                 </span>
             </div>
 
-            {enabled && !disableMode ? (
+            {enabled && !disableMode && !regenMode ? (
                 <div className="account-twofactor-section">
                     <div className="account-twofactor-meta">
                         {copy.enabledAt(status?.enabledAt ? formatDateTime(status.enabledAt, locale) : '')}
@@ -185,11 +213,49 @@ export default function TwoFactorPanel({ locale = 'zh-CN' }: TwoFactorPanelProps
                         {copy.backupRemaining(Number(status?.backupCodesRemaining || 0))}
                     </div>
                     <div className="account-twofactor-actions">
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRegenMode(true)}>
+                            <HiOutlineKey /> {copy.regenerateBackup}
+                        </button>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDisableMode(true)}>
                             <HiOutlineLockClosed /> {copy.disable}
                         </button>
                     </div>
                 </div>
+            ) : null}
+
+            {enabled && regenMode ? (
+                <form
+                    className="account-twofactor-section"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        if (regenPassword && !busy) {
+                            void confirmRegenerateBackupCodes();
+                        }
+                    }}
+                >
+                    <div className="account-twofactor-meta">{copy.regenerateConfirm}</div>
+                    <div className="form-group mb-0">
+                        <input
+                            id="twofactor-regen-password"
+                            type="password"
+                            className="form-input"
+                            placeholder={copy.currentPassword}
+                            aria-label={copy.currentPassword}
+                            value={regenPassword}
+                            onChange={(e) => setRegenPassword(e.target.value)}
+                            disabled={busy}
+                            autoComplete="current-password"
+                        />
+                    </div>
+                    <div className="account-twofactor-actions">
+                        <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !regenPassword}>
+                            {busy ? <span className="spinner" /> : copy.regenerateBackup}
+                        </button>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setRegenMode(false); setRegenPassword(''); }} disabled={busy}>
+                            {copy.cancel}
+                        </button>
+                    </div>
+                </form>
             ) : null}
 
             {enabled && disableMode ? (

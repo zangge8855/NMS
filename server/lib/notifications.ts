@@ -3,7 +3,9 @@
  *
  * 支持：
  * - in-app: 通过 WebSocket 推送到前端
- * - email: 使用现有邮件工具发送（如已配置 SMTP）
+ * - email: 使用现有 SMTP 邮件工具发送告警（需开启 alerts.emailEnabled 并配置收件人）
+ * - webhook: 兼容单目标 Webhook 与多目标路由列表（支持 Bark / Discord / Feishu / WeCom / Slack / DingTalk / Custom）
+ * - Quiet Hours（静默时段）与严重级别/事件路由过滤
  * - 去重冷却窗口（避免同类告警刷屏）
  * - 持久化 in-memory 未读通知列表
  */
@@ -15,8 +17,10 @@ import path from 'path';
 import config from '../config.js';
 import telegramAlertService from './telegramAlertService.js';
 import { saveObjectAtomic } from '../store/fileUtils.js';
+import { mirrorStoreSnapshot } from '../store/dbMirror.js';
 import systemSettingsStore from '../store/systemSettingsStore.js';
 import { sendWebhookAlert } from './alertWebhookService.js';
+import { getEmailStatus, sendOperationalNoticeEmail } from './mailer.js';
 
 export const SEVERITY = {
     INFO: 'info',
@@ -25,6 +29,12 @@ export const SEVERITY = {
 } as const;
 
 export type SeverityType = (typeof SEVERITY)[keyof typeof SEVERITY];
+
+const SEVERITY_RANK: Record<string, number> = {
+    info: 0,
+    warning: 1,
+    critical: 2,
+};
 
 const DEDUP_WINDOW_MS = 5 * 60 * 1000; // 5分钟内同类告警去重
 const MAX_NOTIFICATIONS = 200; // 内存中最多保留条数
@@ -44,6 +54,87 @@ function startBackgroundTimeout(fn: () => void, delayMs: number): NodeJS.Timeout
         timer.unref();
     }
     return timer;
+}
+
+function parseHhMmToMinutes(value: unknown, fallbackMinutes: number): number {
+    const match = String(value || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) return fallbackMinutes;
+    const h = Number.parseInt(match[1], 10);
+    const m = Number.parseInt(match[2], 10);
+    if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+        return fallbackMinutes;
+    }
+    return h * 60 + m;
+}
+
+/**
+ * Checks whether `now` falls inside the configured quiet hours window (supports overnight wrap such as 23:00 -> 07:00).
+ */
+export function isWithinQuietHours(
+    alertsCfg: {
+        quietHoursEnabled?: boolean;
+        quietHoursStart?: string;
+        quietHoursEnd?: string;
+        quietHoursTimezone?: string;
+    } | null | undefined,
+    now: Date = new Date()
+): boolean {
+    if (!alertsCfg || alertsCfg.quietHoursEnabled !== true) {
+        return false;
+    }
+    const startMin = parseHhMmToMinutes(alertsCfg.quietHoursStart, 23 * 60);
+    const endMin = parseHhMmToMinutes(alertsCfg.quietHoursEnd, 7 * 60);
+    if (startMin === endMin) return false;
+
+    const tz = String(alertsCfg.quietHoursTimezone || 'Asia/Shanghai').trim() || 'Asia/Shanghai';
+    let currentMinutes = now.getHours() * 60 + now.getMinutes();
+    try {
+        const formatter = new Intl.DateTimeFormat('en-GB', {
+            timeZone: tz,
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+        });
+        const parts = formatter.formatToParts(now);
+        const hPart = parts.find((p) => p.type === 'hour')?.value;
+        const mPart = parts.find((p) => p.type === 'minute')?.value;
+        const h = Number.parseInt(String(hPart || ''), 10);
+        const m = Number.parseInt(String(mPart || ''), 10);
+        if (Number.isInteger(h) && Number.isInteger(m)) {
+            currentMinutes = (h % 24) * 60 + m;
+        }
+    } catch {
+        // Fallback to local clock if timezone is invalid
+    }
+
+    if (startMin < endMin) {
+        return currentMinutes >= startMin && currentMinutes < endMin;
+    }
+    // Overnight wrap (e.g. 23:00 -> 07:00)
+    return currentMinutes >= startMin || currentMinutes < endMin;
+}
+
+function matchesNotificationEvents(notificationType: string, eventsConfig: any): boolean {
+    const type = String(notificationType || '').toLowerCase();
+    const isOffline = type.includes('offline') || type.includes('node') || type.includes('server_health');
+    const isTraffic = type.includes('traffic');
+    const isCert = type.includes('cert');
+    const events = eventsConfig && typeof eventsConfig === 'object' ? eventsConfig : {};
+    const eventValues = Object.values(events);
+    const allEventsDisabled = eventValues.length > 0 && eventValues.every((value) => value === false);
+    if (allEventsDisabled) return false;
+    return (
+        (isOffline && events.nodeOffline !== false)
+        || (isTraffic && events.trafficAlert !== false)
+        || (isCert && events.certExpiring !== false)
+        || (!isOffline && !isTraffic && !isCert)
+    );
+}
+
+function meetsMinSeverity(severity: string, minSeverity: string): boolean {
+    const actual = SEVERITY_RANK[String(severity || 'info').toLowerCase()] ?? 0;
+    const required = SEVERITY_RANK[String(minSeverity || 'info').toLowerCase()] ?? 0;
+    return actual >= required;
 }
 
 export interface NotificationItem {
@@ -66,11 +157,37 @@ export interface NotifyOptions {
     dedupKey?: string;
 }
 
+export interface WebhookDeliveryStatus {
+    lastSuccessAt: string | null;
+    lastFailureAt: string | null;
+    lastError: string;
+    consecutiveFailures: number;
+}
+
+function createEmptyDeliveryStatus(): WebhookDeliveryStatus {
+    return {
+        lastSuccessAt: null,
+        lastFailureAt: null,
+        lastError: '',
+        consecutiveFailures: 0,
+    };
+}
+
 class NotificationService extends EventEmitter {
     notifications: NotificationItem[];
     dedupCache: Map<string, number>;
     _savePending: boolean;
     _saveTimer: NodeJS.Timeout | null;
+    webhookDeliveryStatus: WebhookDeliveryStatus;
+    emailDeliveryStatus: WebhookDeliveryStatus;
+    destinationDeliveryStatus: Map<string, WebhookDeliveryStatus & { name?: string; channel?: string }>;
+    lastQuietSuppressedAt: string | null;
+    _dispatchHooks: {
+        sendWebhookAlert?: typeof sendWebhookAlert;
+        sendOperationalNoticeEmail?: typeof sendOperationalNoticeEmail;
+        getEmailStatus?: typeof getEmailStatus;
+        now?: () => Date;
+    };
 
     constructor() {
         super();
@@ -78,6 +195,39 @@ class NotificationService extends EventEmitter {
         this.dedupCache = new Map();
         this._savePending = false;
         this._saveTimer = null;
+        this.webhookDeliveryStatus = createEmptyDeliveryStatus();
+        this.emailDeliveryStatus = createEmptyDeliveryStatus();
+        this.destinationDeliveryStatus = new Map();
+        this.lastQuietSuppressedAt = null;
+        this._dispatchHooks = {};
+    }
+
+    setDispatchHooksForTest(hooks: {
+        sendWebhookAlert?: typeof sendWebhookAlert;
+        sendOperationalNoticeEmail?: typeof sendOperationalNoticeEmail;
+        getEmailStatus?: typeof getEmailStatus;
+        now?: () => Date;
+    } = {}): void {
+        this._dispatchHooks = { ...hooks };
+    }
+
+    getWebhookDeliveryStatus(): WebhookDeliveryStatus {
+        return { ...this.webhookDeliveryStatus };
+    }
+
+    getAlertDeliveryStatus() {
+        const alertsCfg = systemSettingsStore.getAlerts();
+        const destinations: Record<string, WebhookDeliveryStatus & { name?: string; channel?: string }> = {};
+        for (const [id, entry] of this.destinationDeliveryStatus.entries()) {
+            destinations[id] = { ...entry };
+        }
+        return {
+            legacyWebhook: { ...this.webhookDeliveryStatus },
+            email: { ...this.emailDeliveryStatus },
+            destinations,
+            quietHoursActive: isWithinQuietHours(alertsCfg, this._dispatchHooks.now ? this._dispatchHooks.now() : new Date()),
+            lastQuietSuppressedAt: this.lastQuietSuppressedAt,
+        };
     }
 
     _load(): NotificationItem[] {
@@ -111,8 +261,174 @@ class NotificationService extends EventEmitter {
         this._savePending = false;
         try {
             saveObjectAtomic(NOTIFICATIONS_FILE, this.notifications);
+            mirrorStoreSnapshot('notifications', this.exportState());
         } catch (e: any) {
             console.error('Failed to save notifications.json:', e.message);
+        }
+    }
+
+    _save(): void {
+        this.flush();
+    }
+
+    exportState(): { notifications: NotificationItem[] } {
+        return {
+            notifications: JSON.parse(JSON.stringify(this.notifications || [])),
+        };
+    }
+
+    importState(snapshot: any = {}): void {
+        const list = Array.isArray(snapshot) ? snapshot : snapshot?.notifications;
+        if (!Array.isArray(list)) {
+            throw new Error('Invalid snapshot format for NotificationService: notifications array is missing');
+        }
+        this.notifications = JSON.parse(JSON.stringify(list)).slice(0, MAX_NOTIFICATIONS);
+    }
+
+    private _dispatchExternalChannels(notification: NotificationItem): void {
+        const sendWebhookFn = this._dispatchHooks.sendWebhookAlert || sendWebhookAlert;
+        const sendEmailFn = this._dispatchHooks.sendOperationalNoticeEmail || sendOperationalNoticeEmail;
+        const getEmailStatusFn = this._dispatchHooks.getEmailStatus || getEmailStatus;
+        const nowDate = this._dispatchHooks.now ? this._dispatchHooks.now() : new Date();
+
+        const alertsCfg = systemSettingsStore.getAlerts();
+        if (isWithinQuietHours(alertsCfg, nowDate)) {
+            this.lastQuietSuppressedAt = nowDate.toISOString();
+            return;
+        }
+
+        const webhookPayload = {
+            title: notification.title,
+            message: notification.body,
+            level: notification.severity === 'critical' ? 'error' : (notification.severity === 'warning' ? 'warning' : 'info'),
+            event: notification.type,
+            timestamp: notification.createdAt,
+            extra: notification.meta,
+        };
+
+        // 1. Legacy single webhook channel (backward compatibility)
+        try {
+            const webhookConfig = systemSettingsStore.getWebhook();
+            if (webhookConfig?.enabled === true && (webhookConfig.url || webhookConfig.barkKey)) {
+                if (matchesNotificationEvents(notification.type, webhookConfig.events)) {
+                    void sendWebhookFn(webhookConfig, webhookPayload).then(() => {
+                        this.webhookDeliveryStatus = {
+                            lastSuccessAt: new Date().toISOString(),
+                            lastFailureAt: this.webhookDeliveryStatus.lastFailureAt,
+                            lastError: '',
+                            consecutiveFailures: 0,
+                        };
+                    }).catch((err: any) => {
+                        const errMsg = String(err?.message || err || 'Webhook delivery failed');
+                        this.webhookDeliveryStatus = {
+                            lastSuccessAt: this.webhookDeliveryStatus.lastSuccessAt,
+                            lastFailureAt: new Date().toISOString(),
+                            lastError: errMsg,
+                            consecutiveFailures: (this.webhookDeliveryStatus.consecutiveFailures || 0) + 1,
+                        };
+                        console.warn(`[NotificationService] Webhook delivery failed: ${errMsg}`);
+                    });
+                }
+            }
+        } catch (err: any) {
+            const errMsg = String(err?.message || err || 'Webhook dispatch setup failed');
+            this.webhookDeliveryStatus = {
+                lastSuccessAt: this.webhookDeliveryStatus.lastSuccessAt,
+                lastFailureAt: new Date().toISOString(),
+                lastError: errMsg,
+                consecutiveFailures: (this.webhookDeliveryStatus.consecutiveFailures || 0) + 1,
+            };
+            console.warn(`[NotificationService] Webhook dispatch error: ${errMsg}`);
+        }
+
+        // 2. Multi-destination alert channels (Slack, DingTalk, Discord, Feishu, WeCom, Bark, Custom)
+        try {
+            const destinations = Array.isArray(alertsCfg?.destinations) ? alertsCfg.destinations : [];
+            for (const dest of destinations) {
+                if (!dest || dest.enabled === false) continue;
+                if (!dest.url && !dest.barkKey) continue;
+                if (!meetsMinSeverity(notification.severity, dest.minSeverity || 'warning')) continue;
+                if (!matchesNotificationEvents(notification.type, dest.events)) continue;
+
+                const destId = String(dest.id || `${dest.channel}:${dest.name || 'default'}`);
+                const prev = this.destinationDeliveryStatus.get(destId) || {
+                    ...createEmptyDeliveryStatus(),
+                    name: String(dest.name || dest.channel || destId),
+                    channel: String(dest.channel || 'custom'),
+                };
+                void sendWebhookFn(dest, webhookPayload).then(() => {
+                    this.destinationDeliveryStatus.set(destId, {
+                        ...prev,
+                        name: String(dest.name || dest.channel || destId),
+                        channel: String(dest.channel || 'custom'),
+                        lastSuccessAt: new Date().toISOString(),
+                        lastError: '',
+                        consecutiveFailures: 0,
+                    });
+                }).catch((err: any) => {
+                    const errMsg = String(err?.message || err || 'Alert destination failed');
+                    this.destinationDeliveryStatus.set(destId, {
+                        ...prev,
+                        name: String(dest.name || dest.channel || destId),
+                        channel: String(dest.channel || 'custom'),
+                        lastFailureAt: new Date().toISOString(),
+                        lastError: errMsg,
+                        consecutiveFailures: (prev.consecutiveFailures || 0) + 1,
+                    });
+                    console.warn(`[NotificationService] Alert destination "${destId}" failed: ${errMsg}`);
+                });
+            }
+        } catch (err: any) {
+            console.warn(`[NotificationService] Multi-destination alert dispatch error: ${err?.message || err}`);
+        }
+
+        // 3. SMTP Email alerts
+        try {
+            const recipients = Array.isArray(alertsCfg?.emailRecipients)
+                ? alertsCfg.emailRecipients.map((r: any) => String(r || '').trim()).filter(Boolean)
+                : [];
+            if (alertsCfg?.emailEnabled === true && recipients.length > 0 && getEmailStatusFn()?.configured) {
+                const locale = systemSettingsStore.getTelegram()?.locale === 'en-US' ? 'en-US' : 'zh-CN';
+                const severityLabel = notification.severity.toUpperCase();
+                const subject = `[NMS ${severityLabel}] ${notification.title}`;
+                void Promise.allSettled(
+                    recipients.map((toEmail: string) =>
+                        sendEmailFn(toEmail, {
+                            subject,
+                            message: `${notification.body}\n\nEvent: ${notification.type}\nTime: ${notification.createdAt}`,
+                            locale,
+                        })
+                    )
+                ).then((results) => {
+                    const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+                    if (failed.length === 0) {
+                        this.emailDeliveryStatus = {
+                            lastSuccessAt: new Date().toISOString(),
+                            lastFailureAt: this.emailDeliveryStatus.lastFailureAt,
+                            lastError: '',
+                            consecutiveFailures: 0,
+                        };
+                    } else {
+                        const errMsg = String(failed[0]?.reason?.message || failed[0]?.reason || 'SMTP alert delivery failed');
+                        this.emailDeliveryStatus = {
+                            lastSuccessAt: failed.length < results.length ? new Date().toISOString() : this.emailDeliveryStatus.lastSuccessAt,
+                            lastFailureAt: new Date().toISOString(),
+                            lastError: errMsg,
+                            consecutiveFailures: (this.emailDeliveryStatus.consecutiveFailures || 0) + 1,
+                        };
+                        console.warn(`[NotificationService] SMTP alert email failed (${failed.length}/${results.length}): ${errMsg}`);
+                    }
+                });
+            }
+        } catch (err: any) {
+            const errMsg = String(err?.message || err || 'SMTP alert dispatch failed');
+            this.emailDeliveryStatus = {
+                lastSuccessAt: this.emailDeliveryStatus.lastSuccessAt,
+                lastFailureAt: new Date().toISOString(),
+                lastError: errMsg,
+                consecutiveFailures: (this.emailDeliveryStatus.consecutiveFailures || 0) + 1,
+            };
+            console.warn(`[NotificationService] SMTP alert setup error: ${errMsg}`);
         }
     }
 
@@ -169,40 +485,7 @@ class NotificationService extends EventEmitter {
         });
         void (telegramAlertService as any).notifyNotification?.(notification);
 
-        try {
-            const webhookConfig = systemSettingsStore.getWebhook();
-            if (webhookConfig?.enabled === true && (webhookConfig.url || webhookConfig.barkKey)) {
-                const isOffline = notification.type.includes('offline')
-                    || notification.type.includes('node')
-                    || notification.type.includes('server_health');
-                const isTraffic = notification.type.includes('traffic');
-                const isCert = notification.type.includes('cert');
-                const events = webhookConfig.events && typeof webhookConfig.events === 'object'
-                    ? webhookConfig.events
-                    : {};
-                const eventValues = Object.values(events);
-                const allEventsDisabled = eventValues.length > 0 && eventValues.every((value) => value === false);
-                const allow = !allEventsDisabled && (
-                    (isOffline && events.nodeOffline !== false)
-                    || (isTraffic && events.trafficAlert !== false)
-                    || (isCert && events.certExpiring !== false)
-                    || (!isOffline && !isTraffic && !isCert)
-                );
-
-                if (allow) {
-                    void sendWebhookAlert(webhookConfig, {
-                        title: notification.title,
-                        message: notification.body,
-                        level: notification.severity === 'critical' ? 'error' : (notification.severity === 'warning' ? 'warning' : 'info'),
-                        event: notification.type,
-                        timestamp: notification.createdAt,
-                        extra: notification.meta,
-                    }).catch(() => {});
-                }
-            }
-        } catch {
-            // Ignore webhook dispatch errors
-        }
+        this._dispatchExternalChannels(notification);
 
         this._scheduleSave();
         return notification;

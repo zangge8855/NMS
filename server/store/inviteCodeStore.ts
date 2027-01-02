@@ -104,6 +104,27 @@ function normalizeSubscriptionDays(value: unknown, fallback: number = 0): number
     return normalizeNonNegativeInt(value, fallback, { max: 3650 });
 }
 
+function normalizeOptionalBytes(value: unknown): number | null {
+    if (value === undefined || value === null || value === '') return null;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < 0) return null;
+    return Math.floor(parsed);
+}
+
+function normalizeOptionalLimitIp(value: unknown): number | null {
+    if (value === undefined || value === null || value === '') return null;
+    const parsed = Number.parseInt(String(value), 10);
+    if (!Number.isInteger(parsed) || parsed < 0) return null;
+    return Math.min(1000, parsed);
+}
+
+function normalizeOptionalExpiresAt(value: unknown): string | null {
+    if (value === undefined || value === null || value === '') return null;
+    const parsed = new Date(String(value));
+    if (Number.isNaN(parsed.getTime())) return null;
+    return parsed.toISOString();
+}
+
 function normalizeRecord(input: any = {}): any {
     const rawId = normalizeText(input.id);
     const id = rawId || crypto.randomUUID();
@@ -112,6 +133,10 @@ function normalizeRecord(input: any = {}): any {
     const preview = normalizeText(input.preview);
     const createdBy = normalizeText(input.createdBy);
     const targetEmail = normalizeTargetEmail(input.targetEmail);
+    const groupId = normalizeText(input.groupId);
+    const trafficLimitBytes = normalizeOptionalBytes(input.trafficLimitBytes);
+    const limitIp = normalizeOptionalLimitIp(input.limitIp);
+    const expiresAt = normalizeOptionalExpiresAt(input.expiresAt);
     const usedAt = normalizeText(input.usedAt);
     const usedByUserId = normalizeText(input.usedByUserId);
     const usedByUsername = normalizeText(input.usedByUsername);
@@ -132,6 +157,10 @@ function normalizeRecord(input: any = {}): any {
         createdAt,
         createdBy,
         targetEmail,
+        groupId,
+        trafficLimitBytes,
+        limitIp,
+        expiresAt,
         usageLimit,
         subscriptionDays,
         usedCount,
@@ -143,9 +172,16 @@ function normalizeRecord(input: any = {}): any {
     };
 }
 
-function resolveStatus(record: any = {}): 'revoked' | 'used' | 'active' {
+function isRecordExpired(record: any = {}, nowMs: number = Date.now()): boolean {
+    if (!record?.expiresAt) return false;
+    const ts = Date.parse(String(record.expiresAt));
+    return Number.isFinite(ts) && ts <= nowMs;
+}
+
+function resolveStatus(record: any = {}): 'revoked' | 'expired' | 'used' | 'active' {
     if (record.revokedAt) return 'revoked';
     if (Number(record.usedCount || 0) >= Number(record.usageLimit || 1)) return 'used';
+    if (isRecordExpired(record)) return 'expired';
     return 'active';
 }
 
@@ -210,6 +246,10 @@ class InviteCodeStore {
             createdAt: record.createdAt,
             createdBy: record.createdBy || '',
             targetEmail: record.targetEmail || '',
+            groupId: record.groupId || '',
+            trafficLimitBytes: record.trafficLimitBytes ?? null,
+            limitIp: record.limitIp ?? null,
+            expiresAt: record.expiresAt || null,
             usageLimit,
             subscriptionDays: normalizeSubscriptionDays(record.subscriptionDays, 0),
             usedCount,
@@ -232,6 +272,10 @@ class InviteCodeStore {
         const count = normalizePositiveInt(options.count, 1, { min: 1, max: 50 });
         const usageLimit = normalizePositiveInt(options.usageLimit, 1, { min: 1, max: 1000 });
         const subscriptionDays = normalizeSubscriptionDays(options.subscriptionDays, 0);
+        const groupId = normalizeText(options.groupId);
+        const trafficLimitBytes = normalizeOptionalBytes(options.trafficLimitBytes);
+        const limitIp = normalizeOptionalLimitIp(options.limitIp);
+        const expiresAt = normalizeOptionalExpiresAt(options.expiresAt);
         const existingHashes = new Set(this.invites.map((item) => item.codeHash));
         const createdHashes = new Set<string>();
         const codes: string[] = [];
@@ -253,6 +297,10 @@ class InviteCodeStore {
                 createdAt: new Date().toISOString(),
                 createdBy: normalizeText(options.createdBy),
                 targetEmail: normalizeTargetEmail(options.targetEmail),
+                groupId,
+                trafficLimitBytes,
+                limitIp,
+                expiresAt,
                 usageLimit,
                 subscriptionDays,
                 usedCount: 0,
@@ -272,6 +320,10 @@ class InviteCodeStore {
             count: codes.length,
             usageLimit,
             subscriptionDays,
+            groupId,
+            trafficLimitBytes,
+            limitIp,
+            expiresAt,
             invite: this._toPublicRecord(records[0]),
             invites: records.map((item) => this._toPublicRecord(item)),
         };
@@ -284,6 +336,9 @@ class InviteCodeStore {
         }
         if (record.revokedAt) {
             throw new Error('邀请码已失效');
+        }
+        if (isRecordExpired(record)) {
+            throw new Error('邀请码已过期');
         }
         if (Number(record.usedCount || 0) >= Number(record.usageLimit || 1)) {
             throw new Error(Number(record.usageLimit || 1) > 1 ? '邀请码已用完' : '邀请码已被使用');
@@ -298,6 +353,9 @@ class InviteCodeStore {
         }
         if (record.revokedAt) {
             throw new Error('邀请码已失效');
+        }
+        if (isRecordExpired(record)) {
+            throw new Error('邀请码已过期');
         }
         if (Number(record.usedCount || 0) >= Number(record.usageLimit || 1)) {
             throw new Error(Number(record.usageLimit || 1) > 1 ? '邀请码已用完' : '邀请码已被使用');

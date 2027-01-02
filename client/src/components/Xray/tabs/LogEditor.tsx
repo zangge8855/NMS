@@ -1,7 +1,7 @@
 import React from 'react';
 import XrayJsonEditor from '../XrayJsonEditor';
 
-export default function LogEditor({ locale = 'zh-CN', value, onSave, saving = false }) {
+export default function LogEditor({ locale = 'zh-CN', value, onSave, saving = false, onDirtyChange }: { locale?: string; value?: any; onSave?: (parsed: any) => void; saving?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
     return (
         <XrayJsonEditor
             locale={locale}
@@ -14,6 +14,7 @@ export default function LogEditor({ locale = 'zh-CN', value, onSave, saving = fa
             initialValue={value}
             allowNull
             onSave={onSave}
+            onDirtyChange={onDirtyChange}
             saving={saving}
             hint={
                 locale === 'en-US'

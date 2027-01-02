@@ -68,7 +68,7 @@ export default function BatchResultModal({ isOpen, onClose, title = null, data =
 
     return (
         <ModalShell isOpen={isOpen} onClose={onClose}>
-            <div className="modal modal-lg batch-result-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal modal-lg batch-result-modal">
                 <div className="modal-header">
                     <h3 className="modal-title">{resolvedTitle}</h3>
                     <button type="button" className="modal-close" onClick={onClose} aria-label={copy.close} title={copy.close}>

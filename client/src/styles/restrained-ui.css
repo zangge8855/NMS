@@ -1,3 +1,4 @@
+@layer components {
 /*
  * NMS restrained interface layer
  *
@@ -3169,4 +3170,5 @@ select {
     flex: 1 1 100% !important;
     width: 100% !important;
   }
+}
 }

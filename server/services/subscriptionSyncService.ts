@@ -655,6 +655,19 @@ async function autoDeployClients(subscriptionEmail: string, policy: any, options
                     }
 
                     await updateClient(client, inbound.id, clientIdentifier, updatedClient, { protocol });
+                    if (forceCredentialRotation && override) {
+                        const nextClientIdentifier = resolveClientIdentifier(updatedClient, protocol);
+                        if (nextClientIdentifier && nextClientIdentifier !== clientIdentifier) {
+                            overrideRepository.remove(server.id, String(inbound.id), clientIdentifier);
+                            overrideRepository.upsert({
+                                ...override,
+                                serverId: server.id,
+                                inboundId: String(inbound.id),
+                                clientIdentifier: nextClientIdentifier,
+                                email: clientEmail,
+                            }, 'credential-rotation');
+                        }
+                    }
                     markServerPanelSnapshotStale(server.id);
                     result.updated += 1;
                     result.details.push({

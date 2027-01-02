@@ -140,7 +140,7 @@ test('2b. initDb resets initialized/pool state on failure so subsequent retries 
     }
 });
 
-test('3. dbMirror.shouldWriteFile returns false in STORE_WRITE_MODE=db even before DB ready, and storeRegistry supports SQLite verify', async () => {
+test('3. dbMirror.shouldWriteFile safely falls back to file when DB is not ready in STORE_WRITE_MODE=db (Wave 1.2 anti-data-loss), and storeRegistry supports SQLite verify', async () => {
     const prevDbEnabled = config.db.enabled;
     const prevWriteMode = config.db.storeWriteMode;
     const prevSqliteEnabled = config.db.sqliteEnabled;
@@ -149,7 +149,8 @@ test('3. dbMirror.shouldWriteFile returns false in STORE_WRITE_MODE=db even befo
         config.db.enabled = true;
         config.db.storeWriteMode = 'db';
         setStoreModes({ writeMode: 'db' });
-        assert.equal(shouldWriteFile(), false);
+        // Wave 1.2: when PG is not ready, shouldWriteFile() falls back to true so writes are never silently lost.
+        assert.equal(shouldWriteFile(), true);
 
         setStoreModes({ writeMode: prevModes.writeMode, readMode: prevModes.readMode });
         config.db.enabled = false;

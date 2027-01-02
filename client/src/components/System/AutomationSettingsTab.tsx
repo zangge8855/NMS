@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
     HiOutlineArrowPath,
+    HiOutlineArrowTopRightOnSquare,
     HiOutlineBolt,
     HiOutlineCheck,
     HiOutlineExclamationTriangle,
@@ -198,6 +200,18 @@ export default function AutomationSettingsTab({ onDirtyChange }: AutomationSetti
     };
 
     const handlePreview = async () => {
+        if (isDirty) {
+            const proceed = await confirmAction({
+                title: isEn ? 'Unsaved policy changes' : '存在未保存的策略更改',
+                message: isEn
+                    ? 'Dry-run preview runs against the last saved policy on the server. Save first, or continue with the saved policy?'
+                    : '干跑预览会按服务端上次已保存的策略执行，未保存修改不会生效。确认继续按已保存策略预览吗？',
+                confirmText: isEn ? 'Continue Preview' : '按已保存策略预览',
+                cancelText: isEn ? 'Cancel & Save First' : '先去保存',
+                tone: 'warning',
+            });
+            if (!proceed) return;
+        }
         setPreviewing(true);
         try {
             const res = await api.post('/system/automation/lifecycle/preview');
@@ -211,6 +225,18 @@ export default function AutomationSettingsTab({ onDirtyChange }: AutomationSetti
     };
 
     const handleRunNow = async (replayPendingOnly = false) => {
+        if (isDirty && !replayPendingOnly) {
+            const proceed = await confirmAction({
+                title: isEn ? 'Unsaved policy changes' : '存在未保存的策略更改',
+                message: isEn
+                    ? 'You have unsaved automation settings. Execution uses the previously saved policy. Continue anyway?'
+                    : '当前表单存在未保存的策略更改，本次执行将按服务端已保存策略运行。是否继续？',
+                confirmText: isEn ? 'Run with Saved Policy' : '按已保存策略执行',
+                cancelText: isEn ? 'Cancel & Save First' : '先去保存',
+                tone: 'warning',
+            });
+            if (!proceed) return;
+        }
         const confirmed = await confirmAction({
             title: replayPendingOnly
                 ? (isEn ? 'Replay offline compensation queue' : '立即重放离线节点补偿队列')
@@ -289,7 +315,13 @@ export default function AutomationSettingsTab({ onDirtyChange }: AutomationSetti
                     </span>
                     <span className="auto-kpi-sub">
                         {lastRun?.runAt
-                            ? `${isEn ? 'Last check: ' : '上次巡检：'}${formatDateTime(lastRun.runAt, locale)}`
+                            ? `${isEn ? 'Last check: ' : '上次巡检：'}${formatDateTime(lastRun.runAt, locale)}${
+                                (lastRun.resets || lastRun.disabledExpired || lastRun.disabledQuota || lastRun.restored)
+                                    ? (isEn
+                                        ? ` · R:${lastRun.resets || 0} / D:${(lastRun.disabledExpired || 0) + (lastRun.disabledQuota || 0)} / +:${lastRun.restored || 0}`
+                                        : ` · 重置${lastRun.resets || 0}/停用${(lastRun.disabledExpired || 0) + (lastRun.disabledQuota || 0)}/恢复${lastRun.restored || 0}`)
+                                    : ''
+                            }`
                             : (isEn ? 'Waiting for first check' : '等待首次巡检')}
                     </span>
                 </div>
@@ -321,8 +353,13 @@ export default function AutomationSettingsTab({ onDirtyChange }: AutomationSetti
                     </span>
                     <span className="auto-kpi-sub">
                         {isEn
-                            ? `Circuit breaker > ${Math.round((form.failoverCircuitBreakerRatio || 0.7) * 100)}%`
-                            : `全局熔断阈值 > ${Math.round((form.failoverCircuitBreakerRatio || 0.7) * 100)}%`}
+                            ? `Circuit breaker ≥ ${Math.round((form.failoverCircuitBreakerRatio || 0.7) * 100)}%`
+                            : `全局熔断阈值 ≥ ${Math.round((form.failoverCircuitBreakerRatio || 0.7) * 100)}%`}
+                        {' · '}
+                        <Link to="/subscriptions?tab=failover" className="text-accent hover:underline inline-flex items-center gap-1">
+                            {isEn ? 'Open Failover Matrix' : '查看端口容灾矩阵'}
+                            <HiOutlineArrowTopRightOnSquare aria-hidden="true" />
+                        </Link>
                     </span>
                 </div>
             </div>
@@ -600,12 +637,24 @@ export default function AutomationSettingsTab({ onDirtyChange }: AutomationSetti
                         />
                     ) : (
                         <div className="auto-panel-stack">
-                            <div className="auto-actions-row text-xs text-muted">
+                            <div className="auto-actions-row text-xs text-muted flex-wrap">
                                 <span>{isEn ? `Evaluated: ${previewData.evaluatedUsers}` : `已评估用户：${previewData.evaluatedUsers}`}</span>
                                 <span>·</span>
                                 <span>{isEn ? `Manual bans skipped: ${previewData.manuallyDisabledSkipped}` : `已保护人工禁用：${previewData.manuallyDisabledSkipped}`}</span>
                                 <span>·</span>
                                 <span>{isEn ? `Planned actions: ${previewData.actions?.length || 0}` : `待执行动作：${previewData.actions?.length || 0}`}</span>
+                                {previewData.counts && (
+                                    <>
+                                        <span>·</span>
+                                        <span>{isEn ? `Reset ${previewData.counts.resets || 0}` : `重置 ${previewData.counts.resets || 0}`}</span>
+                                        <span>/</span>
+                                        <span>{isEn ? `Expired ${previewData.counts.disabledExpired || 0}` : `到期 ${previewData.counts.disabledExpired || 0}`}</span>
+                                        <span>/</span>
+                                        <span>{isEn ? `Quota ${previewData.counts.disabledQuota || 0}` : `超额 ${previewData.counts.disabledQuota || 0}`}</span>
+                                        <span>/</span>
+                                        <span>{isEn ? `Restore ${previewData.counts.restored || 0}` : `恢复 ${previewData.counts.restored || 0}`}</span>
+                                    </>
+                                )}
                             </div>
                             {Array.isArray(previewData.actions) && previewData.actions.length > 0 ? (
                                 <div
@@ -620,6 +669,7 @@ export default function AutomationSettingsTab({ onDirtyChange }: AutomationSetti
                                                 <th>{isEn ? 'User' : '用户'}</th>
                                                 <th>{isEn ? 'Action' : '计划动作'}</th>
                                                 <th>{isEn ? 'Usage / Limit' : '聚合用量 / 限额'}</th>
+                                                <th>{isEn ? 'Expiry' : '到期时间'}</th>
                                                 <th>{isEn ? 'Target Nodes' : '涉及节点'}</th>
                                             </tr>
                                         </thead>
@@ -627,12 +677,21 @@ export default function AutomationSettingsTab({ onDirtyChange }: AutomationSetti
                                             {previewData.actions.map((item: any, idx: number) => (
                                                 <tr key={`${item.email}-${item.action}-${idx}`}>
                                                     <td>
-                                                        <div className="font-medium text-sm">{item.username}</div>
+                                                        {item.userId ? (
+                                                            <Link to={`/clients/${encodeURIComponent(item.userId)}`} className="font-medium text-sm text-accent hover:underline">
+                                                                {item.username}
+                                                            </Link>
+                                                        ) : (
+                                                            <div className="font-medium text-sm">{item.username}</div>
+                                                        )}
                                                         <div className="text-xs text-muted font-mono">{item.email}</div>
                                                     </td>
                                                     <td>{actionBadge(item.action, item.reason)}</td>
                                                     <td className="text-xs font-mono">
                                                         {formatBytes(item.usedBytes || 0)} / {item.trafficLimitBytes > 0 ? formatBytes(item.trafficLimitBytes) : '∞'}
+                                                    </td>
+                                                    <td className="text-xs font-mono">
+                                                        {Number(item.expiryTime || 0) > 0 ? formatDateTime(item.expiryTime, locale) : '—'}
                                                     </td>
                                                     <td className="text-xs">
                                                         {(item.targetServerNames || []).join('、') || '—'}

@@ -194,6 +194,9 @@ export default function ExpandableQRCode({
                     onClick={(event) => {
                         if (event.target === event.currentTarget) close();
                     }}
+                    onKeyDown={(event) => {
+                        if (event.key === 'Escape') close();
+                    }}
                     tabIndex={-1}
                 >
                     <div className="expandable-qr-card">

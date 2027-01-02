@@ -986,7 +986,7 @@ export default function ClientModal({
 
     return (
         <ModalShell isOpen={isOpen} onClose={onClose} isDirty={isDirty} closeRef={closeRef}>
-            <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
+            <div className="modal modal-lg">
                 <div className="modal-header">
                     <div className="modal-title-group">
                         <h3 className="modal-title">

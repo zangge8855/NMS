@@ -40,6 +40,13 @@ import { sendWebhookAlert } from '../lib/alertWebhookService.js';
 import { getServerPanelSnapshots, invalidateServerPanelSnapshotCache } from '../lib/serverPanelSnapshotService.js';
 import serverHealthMonitor from '../lib/serverHealthMonitor.js';
 import telegramAlertService from '../lib/telegramAlertService.js';
+import backupScheduler from '../lib/backupScheduler.js';
+import {
+    getOffsiteBackupStatus,
+    testOffsiteBackupConnection,
+    uploadBackupOffsite,
+} from '../lib/offsiteBackupService.js';
+import { sendOperationalNoticeEmail } from '../lib/mailer.js';
 import {
     createBackupArchive,
     deleteLocalBackupArchive,
@@ -203,6 +210,10 @@ router.post('/invite-codes', adminOnly, (req, res) => {
             count: req.body?.count,
             usageLimit: req.body?.usageLimit,
             subscriptionDays: req.body?.subscriptionDays,
+            groupId: req.body?.groupId,
+            trafficLimitBytes: req.body?.trafficLimitBytes,
+            limitIp: req.body?.limitIp,
+            expiresAt: req.body?.expiresAt,
         });
         appendSecurityAudit('invite_code_created', req, {
             inviteId: created.invite?.id || '',
@@ -210,6 +221,10 @@ router.post('/invite-codes', adminOnly, (req, res) => {
             count: created.count || 1,
             usageLimit: created.usageLimit || 1,
             subscriptionDays: created.subscriptionDays || 0,
+            groupId: created.groupId || '',
+            trafficLimitBytes: created.trafficLimitBytes ?? null,
+            limitIp: created.limitIp ?? null,
+            expiresAt: created.expiresAt || null,
         });
         const createdCount = Number(created.count || created.codes?.length || 1);
         return res.json({
@@ -238,6 +253,11 @@ router.post('/invite-codes/send', adminOnly, async (req, res) => {
             email: req.body?.email,
             usageLimit: 1,
             subscriptionDays: req.body?.subscriptionDays,
+            groupId: req.body?.groupId,
+            trafficLimitBytes: req.body?.trafficLimitBytes,
+            limitIp: req.body?.limitIp,
+            expiresAt: req.body?.expiresAt,
+            locale: resolveRequestLocale(req),
             actor: req.user?.username || req.user?.role || 'admin',
             registrationUrl: buildSiteEntryUrl(req),
         });
@@ -512,8 +532,99 @@ router.post('/email/notice-users', adminOnly, async (req, res) => {
 router.get('/backup/status', adminOnly, (req, res) => {
     return res.json({
         success: true,
-        obj: getBackupStatus(),
+        obj: {
+            ...getBackupStatus(),
+            scheduler: backupScheduler.getStatus(),
+            offsite: getOffsiteBackupStatus(),
+        },
     });
+});
+
+router.post('/backup/offsite/test', adminOnly, async (req, res) => {
+    try {
+        const result = await testOffsiteBackupConnection(
+            req.body && Object.keys(req.body).length > 0 ? req.body : undefined
+        );
+        appendSecurityAudit('system_backup_offsite_tested', req, {
+            provider: result.provider,
+            target: result.target,
+        }, { outcome: 'success' });
+        return res.json({
+            success: true,
+            msg: pickRequestText(req, '异地备份连接测试成功', 'Offsite backup connection succeeded'),
+            obj: result,
+        });
+    } catch (error: any) {
+        appendSecurityAudit('system_backup_offsite_tested', req, {
+            error: error?.message || 'offsite-test-failed',
+        }, { outcome: 'failed' });
+        return res.status(400).json({
+            success: false,
+            msg: error?.message || pickRequestText(req, '异地备份连接测试失败', 'Offsite backup connection failed'),
+        });
+    }
+});
+
+router.post('/backup/offsite/upload', adminOnly, async (req, res) => {
+    try {
+        const keys = normalizeStoreKeys(req.body?.keys);
+        const archive = createBackupArchive({ keys });
+        const result = await uploadBackupOffsite(
+            { filename: archive.filename, buffer: archive.buffer },
+            { configOverride: req.body?.config && typeof req.body.config === 'object' ? req.body.config : undefined }
+        );
+        if (!result.uploaded) {
+            return res.status(400).json({
+                success: false,
+                msg: result.error || pickRequestText(req, '异地备份未开启或上传失败', 'Offsite backup is disabled or failed'),
+                obj: result,
+            });
+        }
+        appendSecurityAudit('system_backup_uploaded_offsite', req, {
+            filename: archive.filename,
+            provider: result.provider,
+            remoteKey: result.remoteKey,
+            prunedCount: result.pruned?.length || 0,
+        }, { outcome: 'success' });
+        return res.json({
+            success: true,
+            msg: pickRequestText(req, '加密备份已上传至异地存储', 'Encrypted backup uploaded to offsite storage'),
+            obj: {
+                ...result,
+                status: getOffsiteBackupStatus(),
+            },
+        });
+    } catch (error: any) {
+        return res.status(500).json({
+            success: false,
+            msg: error?.message || pickRequestText(req, '上传异地备份失败', 'Offsite backup upload failed'),
+        });
+    }
+});
+
+router.post('/backup/run-scheduled', adminOnly, async (req, res) => {
+    try {
+        const result = await backupScheduler.runNow({ reason: 'manual_trigger' });
+        appendSecurityAudit('system_backup_scheduled_triggered', req, {
+            filename: result.filename,
+            bytes: result.bytes,
+            prunedCount: result.pruned.length,
+            offsiteStatus: result.offsiteStatus,
+        });
+        return res.json({
+            success: true,
+            msg: pickRequestText(req, '本地定时备份与保留清理已完成', 'Scheduled local backup and retention pruning completed'),
+            obj: {
+                ...result,
+                scheduler: backupScheduler.getStatus(),
+            },
+        });
+    } catch (error: any) {
+        return res.status(500).json({
+            success: false,
+            msg: error?.message || pickRequestText(req, '执行定时备份失败', 'Failed to run scheduled backup'),
+        });
+    }
 });
 
 router.get('/backup/export', adminOnly, (req, res) => {
@@ -890,6 +1001,7 @@ router.put('/settings', adminOnly, (req, res) => {
         telegramAlertService.reloadSettings({
             deferMissedRun: true,
         });
+        backupScheduler.reloadSettings();
         if (Object.prototype.hasOwnProperty.call(payload, 'automation')) {
             if (userLifecycleService.running) {
                 userLifecycleService.restart();
@@ -1313,30 +1425,36 @@ router.post('/credentials/rotate', adminOnly, (req, res) => {
     const systemSettingsRotation = systemSettingsStore.rotateCredentials({ dryRun });
     const certificateRotation = certificateStore.rotateCredentials({ dryRun });
     const subscriptionTokenRotation = subscriptionTokenStore.rotateCredentials({ dryRun });
+    const userRotation = userStore.rotateCredentials({ dryRun });
     const output = {
         dryRun,
         totalServers: serverRotation.totalServers,
         scannedFields: (serverRotation.scannedFields || 0)
             + (systemSettingsRotation.scannedFields || 0)
             + (certificateRotation.scannedFields || 0)
-            + (subscriptionTokenRotation.scannedFields || 0),
+            + (subscriptionTokenRotation.scannedFields || 0)
+            + (userRotation.scannedFields || 0),
         rotatedFields: (serverRotation.rotatedFields || 0)
             + (systemSettingsRotation.rotatedFields || 0)
             + (certificateRotation.rotatedFields || 0)
-            + (subscriptionTokenRotation.rotatedFields || 0),
+            + (subscriptionTokenRotation.rotatedFields || 0)
+            + (userRotation.rotatedFields || 0),
         migratedPlaintext: (serverRotation.migratedPlaintext || 0)
             + (systemSettingsRotation.migratedPlaintext || 0)
             + (certificateRotation.migratedPlaintext || 0)
-            + (subscriptionTokenRotation.migratedPlaintext || 0),
+            + (subscriptionTokenRotation.migratedPlaintext || 0)
+            + (userRotation.migratedPlaintext || 0),
         failedFields: (serverRotation.failedFields || 0)
             + (systemSettingsRotation.failedFields || 0)
             + (certificateRotation.failedFields || 0)
-            + (subscriptionTokenRotation.failedFields || 0),
+            + (subscriptionTokenRotation.failedFields || 0)
+            + (userRotation.failedFields || 0),
         stores: {
             servers: serverRotation,
             systemSettings: systemSettingsRotation,
             certificates: certificateRotation,
             subscriptionTokens: subscriptionTokenRotation,
+            users: userRotation,
         },
     };
     appendSecurityAudit('credentials_rotation', req, {
@@ -1562,6 +1680,89 @@ router.post('/notifications/read', operatorOrAbove, (req, res) => {
         return res.json({ success: true, msg: 'Marked as read' });
     }
     return res.status(400).json({ success: false, msg: 'Provide id or all=true' });
+});
+
+/**
+ * GET /api/system/alerts/status — 获取多目标告警与邮件告警投递状态
+ */
+router.get('/alerts/status', authMiddleware, adminOnly, (_req, res) => {
+    return res.json({
+        success: true,
+        obj: notificationService.getAlertDeliveryStatus(),
+    });
+});
+
+/**
+ * POST /api/system/alerts/test — 测试多目标告警通道或 SMTP 告警邮件
+ */
+router.post('/alerts/test', authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const body = req.body || {};
+        if (body.mode === 'email') {
+            if (!getEmailStatus().configured) {
+                return res.status(400).json({
+                    success: false,
+                    msg: pickRequestText(req, 'SMTP 未配置，无法发送测试告警邮件', 'SMTP is not configured'),
+                });
+            }
+            const alertsCfg = systemSettingsStore.getAlerts();
+            const recipients = Array.isArray(body.recipients) && body.recipients.length > 0
+                ? body.recipients.map((r: any) => String(r || '').trim()).filter(Boolean)
+                : alertsCfg.emailRecipients;
+            if (!recipients || recipients.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    msg: pickRequestText(req, '请先配置告警收件人邮箱', 'Configure at least one alert email recipient first'),
+                });
+            }
+            const locale = resolveRequestLocale(req);
+            await Promise.all(recipients.map((toEmail: string) =>
+                sendOperationalNoticeEmail(toEmail, {
+                    subject: locale === 'en-US' ? '[NMS TEST] Alert Email Channel Verification' : '[NMS 测试] 邮件告警通道验证',
+                    message: locale === 'en-US'
+                        ? 'This is a test alert email from NMS confirming your SMTP alert routing works.'
+                        : '这是一条来自 NMS 的邮件告警测试消息，证明 SMTP 告警通道配置正常。',
+                    locale,
+                })
+            ));
+            return res.json({
+                success: true,
+                msg: pickRequestText(req, `测试告警邮件已发送至 ${recipients.length} 个收件人`, `Test alert email sent to ${recipients.length} recipient(s)`),
+            });
+        }
+
+        const alertsCfg = systemSettingsStore.getAlerts();
+        let targetConfig = body.destination && typeof body.destination === 'object' ? { ...body.destination } : null;
+        if (!targetConfig && body.destinationId) {
+            targetConfig = (alertsCfg.destinations || []).find((d: any) => d.id === body.destinationId) || null;
+        }
+        if (!targetConfig) {
+            return res.status(400).json({
+                success: false,
+                msg: pickRequestText(req, '请指定要测试的告警目标', 'Specify an alert destination to test'),
+            });
+        }
+        if (targetConfig.id) {
+            const storedDest = (alertsCfg.destinations || []).find((d: any) => d.id === targetConfig.id);
+            if (storedDest) {
+                if (targetConfig.barkKey === '********') targetConfig.barkKey = storedDest.barkKey;
+                if (targetConfig.secret === '********') targetConfig.secret = storedDest.secret;
+            }
+        }
+        const result = await sendWebhookAlert(targetConfig, {
+            title: 'NMS 告警测试',
+            message: '这是一条来自 NMS 多目标告警路由的测试消息。',
+            level: 'info',
+            event: 'test_alert',
+            timestamp: new Date().toISOString(),
+        });
+        return res.json(result);
+    } catch (err: any) {
+        return res.status(400).json({
+            success: false,
+            msg: err?.message || pickRequestText(req, '告警测试失败', 'Alert test failed'),
+        });
+    }
 });
 
 /**

@@ -1,5 +1,5 @@
 import React, { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Routes, Route, Navigate, useParams } from 'react-router-dom';
+import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
 import { ServerProvider } from './contexts/ServerContext';
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -610,6 +610,11 @@ function ProtectedLayout() {
 export default function App() {
     const { isAuthenticated, loading } = useAuth();
     const isMobile = useMediaQuery('(max-width: 768px)');
+    const location = useLocation();
+    const redirectTarget = `${location.pathname || ''}${location.search || ''}${location.hash || ''}`;
+    const loginRedirectUrl = redirectTarget && redirectTarget !== '/' && !redirectTarget.startsWith('/login')
+        ? `/login?redirect=${encodeURIComponent(redirectTarget)}`
+        : '/login';
 
     if (loading) {
         return (
@@ -653,7 +658,7 @@ export default function App() {
                     path="/login"
                     element={isAuthenticated ? <Navigate to="/" replace /> : <LazyPage><Login /></LazyPage>}
                 />
-                <Route path="/*" element={isAuthenticated ? <ProtectedLayout /> : <Navigate to="/login" replace />} />
+                <Route path="/*" element={isAuthenticated ? <ProtectedLayout /> : <Navigate to={loginRedirectUrl} replace />} />
             </Routes>
         </ThemeProvider>
         </ErrorBoundary>

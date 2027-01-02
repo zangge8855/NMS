@@ -7,6 +7,7 @@ import userStore from './userStore.js';
 import { mirrorStoreSnapshot } from './dbMirror.js';
 import { saveObjectAtomicAsync } from './fileUtils.js';
 import { resolveClientIp } from '../lib/requestIp.js';
+import { redactRequestUrl } from '../lib/httpSecurity.js';
 
 const AUDIT_EVENTS_FILE = path.join(config.dataDir, 'audit_events.json');
 const SUB_ACCESS_FILE = path.join(config.dataDir, 'subscription_access_logs.json');
@@ -300,6 +301,9 @@ class AuditStore {
 
     appendEvent({
         event,
+        eventType,
+        actor,
+        actorRole,
         req,
         details = {},
         outcome = '',
@@ -312,6 +316,7 @@ class AuditStore {
     }: any): any {
         this._pruneExpired();
         const safeDetails = redactSensitive(details);
+        const resolvedEvent = String(event || eventType || 'unknown');
 
         const derivedServerId = String(
             serverId
@@ -332,13 +337,13 @@ class AuditStore {
         const entry = {
             id: crypto.randomUUID(),
             ts: new Date().toISOString(),
-            eventType: String(event || 'unknown'),
-            actor: req?.user?.username || req?.user?.userId || 'anonymous',
-            actorRole: req?.user?.role || 'anonymous',
+            eventType: resolvedEvent,
+            actor: actor || req?.user?.username || req?.user?.userId || 'anonymous',
+            actorRole: actorRole || req?.user?.role || (actor ? 'system' : 'anonymous'),
             ip: resolveClientIp(req),
             method: req?.method || null,
-            path: req?.originalUrl || null,
-            outcome: deriveOutcome(event, outcome),
+            path: req?.originalUrl ? redactRequestUrl(req.originalUrl) : null,
+            outcome: deriveOutcome(resolvedEvent, outcome),
             resourceType: String(resourceType || '').trim(),
             resourceId: String(resourceId || '').trim(),
             serverId: derivedServerId,

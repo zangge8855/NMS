@@ -321,12 +321,14 @@ export default function CommandPalette() {
             actions.push({
                 id: 'action-my-subscription',
                 kind: 'command',
-                label: copy.copySubscription,
+                label: isStaff
+                    ? (locale === 'en-US' ? 'Subscriptions Workspace' : '订阅管理中心')
+                    : copy.copySubscription,
                 section: copy.actions,
                 description: copy.copySubscriptionMeta,
                 icon: HiOutlineLink,
                 path: '/subscriptions',
-                keywords: ['subscription', 'clash', 'singbox', 'v2ray', '订阅', '复制'],
+                keywords: ['subscription', 'clash', 'singbox', 'v2ray', 'failover', 'template', '订阅', '容灾', '模板', '复制'],
             });
         }
 
@@ -527,12 +529,16 @@ export default function CommandPalette() {
             onClick={(e) => {
                 if (e.target === e.currentTarget) setIsOpen(false);
             }}
+            onKeyDown={(e) => {
+                if (e.key === 'Escape') setIsOpen(false);
+            }}
             aria-modal="true"
             role="dialog"
             aria-label={copy.paletteTitle}
         >
             <div
                 ref={modalRef}
+                role="document"
                 className="command-palette-modal"
                 onKeyDown={handleModalKeyDown}
             >
@@ -604,8 +610,15 @@ export default function CommandPalette() {
                                                     id={`command-palette-option-${item.id}`}
                                                     className={`command-palette-item ${isHighlighted ? 'is-highlighted' : ''}`}
                                                     onClick={() => executeItem(item)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' || e.key === ' ') {
+                                                            e.preventDefault();
+                                                            executeItem(item);
+                                                        }
+                                                    }}
                                                     onMouseEnter={() => setHighlightedIndex(currentIndex)}
                                                     role="option"
+                                                    tabIndex={-1}
                                                     aria-selected={isHighlighted}
                                                 >
                                                     <div className="command-palette-item-icon">

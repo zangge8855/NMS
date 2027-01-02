@@ -1,3 +1,4 @@
+@layer tokens {
 /* ==========================================================================
    NMS theme
    The single source of truth for the colour system; the older layers
@@ -424,4 +425,5 @@ body {
   outline: 2px solid var(--focus-ring-border);
   outline-offset: 2px;
   box-shadow: var(--focus-ring-shadow);
+}
 }

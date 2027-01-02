@@ -29,6 +29,7 @@ let adminToken = '';
 let healthyPanelToken = '';
 let healthyPanelDef = {};
 let legacyPanelDef = {};
+let suiPanelDef = {};
 
 let healthyServerId;
 let legacyServerId;
@@ -186,6 +187,7 @@ before(async () => {
 
     healthyPanelDef = panelData.panels.find(p => p.key === 'healthy');
     legacyPanelDef = panelData.panels.find(p => p.key === 'legacy');
+    suiPanelDef = panelData.panels.find(p => p.key === 'sui');
 
     // 5. Login to mock panel to create an API token
     const panelUrl = `http://127.0.0.1:${healthyPort}`;
@@ -1543,4 +1545,66 @@ test('Test 60: Scenario: Node Outage and Recovery Traffic Baseline Flow', async 
     const json = await res.json();
     assert.equal(res.status, 200);
     assert.ok(json.obj.total !== undefined);
+});
+
+test('Test 61: Readiness Probe (/api/ready) & Live fakeSuiPanel (s-ui) End-to-End Flow', async () => {
+    // 1. Readiness probe reports 200 ready
+    const readyRes = await fetch(`${nmsBaseUrl}/api/ready`);
+    const readyJson = await readyRes.json();
+    assert.equal(readyRes.status, 200);
+    assert.equal(readyJson.ready, true);
+    assert.equal(readyJson.checks.dataDir.ok, true);
+
+    // 2. Register the live fakeSuiPanel instance on suiPort
+    assert.ok(suiPanelDef && suiPort, 'Expected fakeSuiPanel definition and port');
+    const addSuiRes = await fetch(`${nmsBaseUrl}/api/servers`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+            name: 'sui-e2e-node',
+            url: `http://127.0.0.1:${suiPort}`,
+            basePath: suiPanelDef.basePath || '/app',
+            panelType: 's-ui',
+            username: suiPanelDef.username,
+            password: suiPanelDef.password,
+        }),
+    });
+    const addSuiJson = await addSuiRes.json();
+    assert.equal(addSuiRes.status, 200, `Add s-ui node failed: ${JSON.stringify(addSuiJson)}`);
+    const suiServerId = addSuiJson.obj.id;
+
+    try {
+        // 3. List s-ui inbounds via NMS panel proxy facade
+        const listRes = await fetch(`${nmsBaseUrl}/api/panel/${suiServerId}/panel/api/inbounds/list`, {
+            headers: { 'Authorization': `Bearer ${adminToken}` },
+        });
+        const listJson = await listRes.json();
+        assert.equal(listRes.status, 200, `List s-ui inbounds failed: ${JSON.stringify(listJson)}`);
+        assert.equal(listJson.success, true);
+        assert.ok(Array.isArray(listJson.obj), 's-ui inbound list should be an array');
+
+        // 4. Fetch subscription scoped to the s-ui server for an existing user
+        const subRes = await fetch(`${nmsBaseUrl}/api/subscriptions/${encodeURIComponent(testUserEmail)}?serverId=${encodeURIComponent(suiServerId)}`, {
+            headers: { 'Authorization': `Bearer ${adminToken}` },
+        });
+        const subJson = await subRes.json();
+        assert.equal(subRes.status, 200);
+        assert.equal(subJson.success, true);
+        assert.ok(Array.isArray(subJson.obj.nodeHealthList));
+        // End-user nodeHealthList must never leak raw host/IP/port/panelType
+        for (const node of subJson.obj.nodeHealthList) {
+            assert.equal(node.url, undefined);
+            assert.equal(node.ip, undefined);
+            assert.equal(node.port, undefined);
+            assert.equal(node.panelType, undefined);
+        }
+    } finally {
+        await fetch(`${nmsBaseUrl}/api/servers/${suiServerId}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${adminToken}` },
+        });
+    }
 });

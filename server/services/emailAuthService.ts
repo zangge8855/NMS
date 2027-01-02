@@ -7,6 +7,7 @@ import { timingSafeStringEqual } from '../lib/safeCompare.js';
 import subscriptionTokenRepository from '../repositories/subscriptionTokenRepository.js';
 import userRepository from '../repositories/userRepository.js';
 import userPolicyRepository from '../repositories/userPolicyRepository.js';
+import userGroupStore from '../store/userGroupStore.js';
 import inviteCodeStore from '../store/inviteCodeStore.js';
 import { provisionSubscriptionForUser } from './subscriptionSyncService.js';
 
@@ -22,13 +23,36 @@ function buildExpiryIso(ttlMinutes: unknown): string {
     return new Date(Date.now() + Number(ttlMinutes || 0) * 60 * 1000).toISOString();
 }
 
-function buildInviteProvisionPayload(email: string, invite: any = {}) {
+function buildInviteProvisionPayload(email: string, invite: any = {}, group: any = null) {
     const subscriptionDays = Math.max(0, Number.parseInt(String(invite?.subscriptionDays || 0), 10) || 0);
+    const hasExplicitTraffic = invite?.trafficLimitBytes !== undefined && invite?.trafficLimitBytes !== null;
+    const hasExplicitLimitIp = invite?.limitIp !== undefined && invite?.limitIp !== null;
+    const trafficLimitBytes = hasExplicitTraffic
+        ? Number(invite.trafficLimitBytes)
+        : (group && Number(group.trafficLimitBytes || 0) > 0 ? Number(group.trafficLimitBytes) : undefined);
+    const limitIp = hasExplicitLimitIp
+        ? Number(invite.limitIp)
+        : (group && Number(group.limitIp || 0) > 0 ? Number(group.limitIp) : undefined);
+    const overrideFields: string[] = [];
+    if (group) {
+        if (hasExplicitTraffic) overrideFields.push('trafficLimitBytes');
+        if (hasExplicitLimitIp) overrideFields.push('limitIp');
+        if (subscriptionDays > 0) overrideFields.push('expiryTime');
+    }
     return {
         subscriptionEmail: email,
         expiryDays: subscriptionDays,
-        serverScopeMode: 'all',
-        protocolScopeMode: 'all',
+        ...(trafficLimitBytes !== undefined ? { trafficLimitBytes } : {}),
+        ...(limitIp !== undefined ? { limitIp } : {}),
+        ...(group
+            ? {
+                followGroupPolicy: true,
+                overrideFields,
+            }
+            : {
+                serverScopeMode: 'all',
+                protocolScopeMode: 'all',
+            }),
     };
 }
 
@@ -97,6 +121,10 @@ async function registerUser(payload: any = {}, deps: any = {}): Promise<any> {
         }
     }
 
+    const groupRepo = deps.userGroupStore || userGroupStore;
+    const inviteGroupId = String(invite?.groupId || '').trim();
+    const inviteGroup = inviteGroupId && typeof groupRepo?.getById === 'function' ? groupRepo.getById(inviteGroupId) : null;
+
     let user: any;
     try {
         user = userRepo.add({
@@ -104,6 +132,7 @@ async function registerUser(payload: any = {}, deps: any = {}): Promise<any> {
             password,
             email,
             subscriptionEmail: inviteOnlyEnabled ? email : '',
+            groupId: inviteOnlyEnabled && inviteGroup ? inviteGroup.id : '',
             role: registrationConfig.defaultRole,
             emailVerified: inviteOnlyEnabled,
             enabled: inviteOnlyEnabled,
@@ -139,7 +168,7 @@ async function registerUser(payload: any = {}, deps: any = {}): Promise<any> {
         try {
             provisionResult = await provisionSubscription(
                 user,
-                buildInviteProvisionPayload(email, invite),
+                buildInviteProvisionPayload(email, invite, inviteGroup),
                 'invite_registration',
                 {
                     userRepository: userRepo,
@@ -168,7 +197,7 @@ async function registerUser(payload: any = {}, deps: any = {}): Promise<any> {
     const expiresAt = buildExpiryIso(registrationConfig.verifyCodeTtlMinutes);
 
     try {
-        await emailSender.sendVerificationEmail(email, code, username);
+        await emailSender.sendVerificationEmail(email, code, username, locale);
         userRepo.setVerifyCode(user.id, code, expiresAt);
     } catch (error: any) {
         try {
@@ -283,7 +312,7 @@ async function resendVerificationCode(payload: any = {}, deps: any = {}): Promis
     const expiresAt = buildExpiryIso(registrationConfig.verifyCodeTtlMinutes);
 
     try {
-        await emailSender.sendVerificationEmail(email, code, user.username);
+        await emailSender.sendVerificationEmail(email, code, user.username, locale);
         userRepo.setVerifyCode(user.id, code, expiresAt);
     } catch (error: any) {
         throw createHttpError(
@@ -336,7 +365,7 @@ async function requestPasswordReset(payload: any = {}, deps: any = {}): Promise<
     const expiresAt = buildExpiryIso(ttlMinutes);
 
     try {
-        await emailSender.sendPasswordResetEmail(email, code, user.username);
+        await emailSender.sendPasswordResetEmail(email, code, user.username, locale);
         userRepo.setPasswordResetCode(user.id, code, expiresAt);
     } catch (error: any) {
         throw createHttpError(

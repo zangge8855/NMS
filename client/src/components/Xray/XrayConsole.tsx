@@ -10,6 +10,7 @@ import { isSuiServer, normalizePanelType } from '../../utils/panelType';
 import EmptyState from '../UI/EmptyState';
 import { useServer } from '../../contexts/ServerContext';
 import { useI18n } from '../../contexts/LanguageContext';
+import { useConfirm } from '../../contexts/ConfirmContext';
 import usePageServerTarget from '../../hooks/usePageServerTarget';
 import api from '../../api/client';
 import toast from 'react-hot-toast';
@@ -94,6 +95,7 @@ function getCopy(locale = 'zh-CN') {
 export default function XrayConsole() {
     const { activeServerId, servers = [] } = useServer();
     const { locale } = useI18n();
+    const confirmAction = useConfirm();
     const navigate = useNavigate();
     const copy = useMemo(() => getCopy(locale), [locale]);
     const xrayServers = useMemo(() => servers.filter((server) => !isSuiServer(server)), [servers]);
@@ -119,20 +121,51 @@ export default function XrayConsole() {
         const raw = String(value || '').trim().toLowerCase();
         return TABS.includes(raw) ? raw : 'routing';
     }, []);
+    const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+    const hasUnsavedChangesRef = useRef(false);
+    hasUnsavedChangesRef.current = hasUnsavedChanges;
+
+    const confirmDiscardIfDirty = useCallback(async () => {
+        if (!hasUnsavedChangesRef.current) return true;
+        return confirmAction({
+            title: locale === 'en-US' ? 'Discard unsaved Xray edits?' : '放弃未保存的 Xray 配置修改？',
+            message: locale === 'en-US'
+                ? 'You have unsaved changes in the current Xray section. Switching now will discard them.'
+                : '当前 Xray 配置页签有未保存的修改，切换节点或页签将丢失这些修改。',
+            confirmText: locale === 'en-US' ? 'Discard changes' : '放弃修改',
+            cancelText: locale === 'en-US' ? 'Keep editing' : '继续编辑',
+            tone: 'danger',
+        });
+    }, [confirmAction, locale]);
+
     const [activeTab, setActiveTabState] = useState(() => resolveXrayTab(searchParams.get('tab')));
     const setActiveTab = useCallback((nextTab: string) => {
         const normalized = resolveXrayTab(nextTab);
-        setActiveTabState(normalized);
-        setSearchParams((prev) => {
-            const next = new URLSearchParams(prev);
-            if (normalized === 'routing') {
-                next.delete('tab');
-            } else {
-                next.set('tab', normalized);
-            }
-            return next;
-        }, { replace: true });
-    }, [resolveXrayTab, setSearchParams]);
+        if (normalized === activeTab) return;
+        void (async () => {
+            if (!(await confirmDiscardIfDirty())) return;
+            setHasUnsavedChanges(false);
+            setActiveTabState(normalized);
+            setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                if (normalized === 'routing') {
+                    next.delete('tab');
+                } else {
+                    next.set('tab', normalized);
+                }
+                return next;
+            }, { replace: true });
+        })();
+    }, [activeTab, confirmDiscardIfDirty, resolveXrayTab, setSearchParams]);
+
+    const handleSwitchPageServer = useCallback((nextServerId: string) => {
+        if (String(nextServerId) === String(targetServerId)) return;
+        void (async () => {
+            if (!(await confirmDiscardIfDirty())) return;
+            setHasUnsavedChanges(false);
+            setPageTargetServerId(nextServerId);
+        })();
+    }, [confirmDiscardIfDirty, setPageTargetServerId, targetServerId]);
     useEffect(() => {
         const fromUrl = resolveXrayTab(searchParams.get('tab'));
         setActiveTabState((prev) => (prev === fromUrl ? prev : fromUrl));
@@ -331,6 +364,11 @@ export default function XrayConsole() {
                                         <HiOutlineCheck /> {copy.sources[source] || source}
                                     </span>
                                 ) : null}
+                                {hasUnsavedChanges ? (
+                                    <span className="badge badge-warning" role="status">
+                                        {locale === 'en-US' ? 'Unsaved changes' : '有未保存修改'}
+                                    </span>
+                                ) : null}
                             </div>
                         )}
                         actions={(
@@ -339,7 +377,7 @@ export default function XrayConsole() {
                                     <PageServerSelector
                                         servers={serverList}
                                         value={targetServerId}
-                                        onChange={setPageTargetServerId}
+                                        onChange={handleSwitchPageServer}
                                         label={copy.serverSelectorLabel}
                                         placeholder={copy.serverPlaceholder}
                                     />
@@ -432,6 +470,7 @@ export default function XrayConsole() {
                                         locale={locale}
                                         value={snapshot.routing}
                                         onSave={(payload) => handleSave('routing', payload)}
+                                        onDirtyChange={setHasUnsavedChanges}
                                         saving={saving}
                                     />
                                 )}
@@ -440,6 +479,7 @@ export default function XrayConsole() {
                                         locale={locale}
                                         value={snapshot.outbounds}
                                         onSave={(payload) => handleSave('outbounds', payload)}
+                                        onDirtyChange={setHasUnsavedChanges}
                                         saving={saving}
                                     />
                                 )}
@@ -448,6 +488,7 @@ export default function XrayConsole() {
                                         locale={locale}
                                         value={snapshot.dns}
                                         onSave={(payload) => handleSave('dns', payload)}
+                                        onDirtyChange={setHasUnsavedChanges}
                                         saving={saving}
                                     />
                                 )}
@@ -456,6 +497,7 @@ export default function XrayConsole() {
                                         locale={locale}
                                         value={snapshot.balancers}
                                         onSave={(payload) => handleSave('balancers', payload)}
+                                        onDirtyChange={setHasUnsavedChanges}
                                         saving={saving}
                                     />
                                 )}
@@ -464,6 +506,7 @@ export default function XrayConsole() {
                                         locale={locale}
                                         value={template?.log}
                                         onSave={(payload) => handleSave('log', payload)}
+                                        onDirtyChange={setHasUnsavedChanges}
                                         saving={saving}
                                     />
                                 )}
@@ -472,6 +515,7 @@ export default function XrayConsole() {
                                         locale={locale}
                                         value={template?.policy}
                                         onSave={(payload) => handleSave('policy', payload)}
+                                        onDirtyChange={setHasUnsavedChanges}
                                         saving={saving}
                                     />
                                 )}
@@ -480,6 +524,7 @@ export default function XrayConsole() {
                                         locale={locale}
                                         value={template}
                                         onSave={(payload) => handleSave('template', payload)}
+                                        onDirtyChange={setHasUnsavedChanges}
                                         saving={saving}
                                     />
                                 )}

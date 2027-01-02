@@ -14,7 +14,6 @@
         "preview": "vite preview"
     },
     "dependencies": {
-        "@fontsource-variable/noto-sans-sc": "^5.2.10",
         "@fontsource-variable/schibsted-grotesk": "^5.2.8",
         "@fontsource/ibm-plex-mono": "^5.2.7",
         "@simplewebauthn/browser": "^13.3.0",

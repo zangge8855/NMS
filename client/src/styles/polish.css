@@ -1,3 +1,4 @@
+@layer pages {
 /* ==========================================================================
    NMS Polish Layer
    Loaded last. Resolves cascade conflicts between the legacy stylesheets
@@ -149,13 +150,13 @@ body {
 :root .btn-primary[aria-disabled="true"],
 :root .btn-secondary:disabled,
 :root .btn-secondary[aria-disabled="true"] {
-  opacity: 1 !important;
+  opacity: 1;
   cursor: not-allowed;
   box-shadow: none;
-  background-color: #272d3d !important;
-  background-image: none !important;
-  color: var(--text-secondary) !important;
-  border-color: var(--border-color) !important;
+  background-color: #272d3d;
+  background-image: none;
+  color: var(--text-secondary);
+  border-color: var(--border-color);
 }
 
 :root[data-theme="light"] .btn:disabled,
@@ -164,10 +165,10 @@ body {
 :root[data-theme="light"] .btn-primary[aria-disabled="true"],
 :root[data-theme="light"] .btn-secondary:disabled,
 :root[data-theme="light"] .btn-secondary[aria-disabled="true"] {
-  background-color: #e2e6ef !important;
-  background-image: none !important;
-  color: var(--text-secondary) !important;
-  border-color: var(--border-color) !important;
+  background-color: #e2e6ef;
+  background-image: none;
+  color: var(--text-secondary);
+  border-color: var(--border-color);
 }
 
 :root .btn-secondary {
@@ -1021,25 +1022,25 @@ body {
 /* Status badges: the legacy layer pins dark-theme hues with !important, which
    fall below AA on light backgrounds. Light theme gets deeper ink. */
 :root[data-theme="light"] .badge-success {
-  color: var(--accent-success) !important;
-  background: var(--accent-success-bg) !important;
-  border-color: var(--accent-success-border) !important;
+  color: var(--accent-success);
+  background: var(--accent-success-bg);
+  border-color: var(--accent-success-border);
 }
 
 :root[data-theme="light"] .badge-warning {
-  color: var(--accent-warning) !important;
-  background: var(--accent-warning-bg) !important;
-  border-color: var(--accent-warning-border) !important;
+  color: var(--accent-warning);
+  background: var(--accent-warning-bg);
+  border-color: var(--accent-warning-border);
 }
 
 :root[data-theme="light"] .badge-danger {
-  color: var(--accent-danger) !important;
-  background: var(--accent-danger-bg) !important;
-  border-color: var(--accent-danger-border) !important;
+  color: var(--accent-danger);
+  background: var(--accent-danger-bg);
+  border-color: var(--accent-danger-border);
 }
 
 :root[data-theme="light"] :is(.badge-info, .badge-primary) {
-  color: var(--accent-primary-hover) !important;
+  color: var(--accent-primary-hover);
 }
 
 /* Sidebar: section titles were 9px at 2.9:1 contrast */
@@ -1123,24 +1124,24 @@ body {
 
 /* One custom select chevron for both themes (dark used the native arrow) */
 :root[data-theme] :is(select.form-select, select.form-input, .inbounds-filter-select) {
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  background-color: var(--bg-input) !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
-  background-position: right 12px center !important;
-  background-repeat: no-repeat !important;
-  background-size: 12px 12px !important;
-  padding-right: 34px !important;
-  color: var(--text-primary) !important;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bg-input);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 12px center;
+  background-repeat: no-repeat;
+  background-size: 12px 12px;
+  padding-right: 34px;
+  color: var(--text-primary);
 }
 
 :root[data-theme="dark"] :is(select.form-select, select.form-input, .inbounds-filter-select) {
   color-scheme: dark;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 :root[data-theme] :is(select.form-select, select.form-input, .inbounds-filter-select):is(:hover, :focus, :focus-visible, :active) {
-  background-color: var(--bg-input) !important;
+  background-color: var(--bg-input);
 }
 
 /* Form labels: no wide tracking on CJK text */
@@ -1245,7 +1246,7 @@ body {
 }
 
 /* Dark theme: lift red / blue ink slightly so small badges clear 4.5:1 */
-:root[data-theme="dark"] .badge-danger { color: var(--accent-danger) !important; }
+:root[data-theme="dark"] .badge-danger { color: var(--accent-danger); }
 :root[data-theme="dark"] .nav-badge { color: var(--accent-danger); }
 :root[data-theme="dark"] .sidebar-user-badge { color: var(--text-secondary); }
 
@@ -1647,11 +1648,11 @@ body {
 
 :root .password-field > .btn {
   flex: 0 0 auto;
-  width: 36px !important;
-  min-width: 36px !important;
-  height: 36px !important;
-  min-height: 36px !important;
-  padding: 0 !important;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
   justify-content: center;
 }
 
@@ -1943,38 +1944,38 @@ body {
 
 /* Light theme surface & badge completion */
 :root[data-theme="light"] .modal-overlay {
-  background: var(--overlay-backdrop) !important;
+  background: var(--overlay-backdrop);
 }
 
 :root[data-theme="light"] .modal {
-  background: var(--bg-card) !important;
-  border-color: var(--border-color) !important;
-  box-shadow: var(--shadow-xl) !important;
-  color: var(--text-primary) !important;
+  background: var(--bg-card);
+  border-color: var(--border-color);
+  box-shadow: var(--shadow-xl);
+  color: var(--text-primary);
 }
 
 :root[data-theme="light"] .modal-header,
 :root[data-theme="light"] .modal-footer {
-  background: var(--surface-panel-soft) !important;
-  border-color: var(--border-color) !important;
+  background: var(--surface-panel-soft);
+  border-color: var(--border-color);
 }
 
 :root[data-theme="light"] .badge-vmess {
-  color: var(--accent-secondary) !important;
-  background: var(--accent-secondary-bg) !important;
-  border-color: var(--border-color) !important;
+  color: var(--accent-secondary);
+  background: var(--accent-secondary-bg);
+  border-color: var(--border-color);
 }
 
 :root[data-theme="light"] .badge-trojan {
-  color: #9d174d !important;
-  background: rgba(219, 39, 119, 0.1) !important;
-  border-color: rgba(219, 39, 119, 0.24) !important;
+  color: #9d174d;
+  background: rgba(219, 39, 119, 0.1);
+  border-color: rgba(219, 39, 119, 0.24);
 }
 
 :root[data-theme="light"] .badge-shadowsocks {
-  color: var(--accent-info) !important;
-  background: var(--accent-info-bg) !important;
-  border-color: var(--accent-info-border) !important;
+  color: var(--accent-info);
+  background: var(--accent-info-bg);
+  border-color: var(--accent-info-border);
 }
 
 :root[data-theme="light"] .subscription-user-workbench {
@@ -2466,16 +2467,16 @@ body {
 /* High-contrast destructive buttons, capability pills, indicators, ranks & logs */
 :root[data-theme="light"] .btn-danger,
 :root[data-theme="light"] .btn-danger.btn-sm {
-  color: var(--accent-danger) !important;
-  background: var(--accent-danger-bg) !important;
-  border-color: var(--accent-danger-border) !important;
+  color: var(--accent-danger);
+  background: var(--accent-danger-bg);
+  border-color: var(--accent-danger-border);
 }
 
 :root[data-theme="light"] .btn-danger:hover:not(:disabled),
 :root[data-theme="light"] .btn-danger.btn-sm:hover:not(:disabled) {
-  color: #ffffff !important;
-  background: var(--accent-danger) !important;
-  border-color: transparent !important;
+  color: #ffffff;
+  background: var(--accent-danger);
+  border-color: transparent;
 }
 
 :root[data-theme="light"] .cap-status-pill--success,
@@ -2560,22 +2561,22 @@ body {
 }
 
 :root .log-pane .badge-info {
-  color: var(--accent-info) !important;
-  background: var(--accent-info-bg) !important;
-  border-color: var(--accent-info-border) !important;
+  color: var(--accent-info);
+  background: var(--accent-info-bg);
+  border-color: var(--accent-info-border);
 }
 
 /* Log pane stays dark in light mode; prevent secondary buttons from inheriting light-ink over white fill */
 :root .log-pane .btn-secondary {
-  color: #e2e8f0 !important;
-  background: rgba(30, 41, 59, 0.92) !important;
-  border-color: rgba(148, 163, 184, 0.34) !important;
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.92);
+  border-color: rgba(148, 163, 184, 0.34);
 }
 
 :root .log-pane .btn-secondary:hover:not(:disabled) {
-  color: #ffffff !important;
-  background: rgba(51, 65, 85, 0.96) !important;
-  border-color: rgba(148, 163, 184, 0.52) !important;
+  color: #ffffff;
+  background: rgba(51, 65, 85, 0.96);
+  border-color: rgba(148, 163, 184, 0.52);
 }
 
 /* Keyboard focus visibility across light and dark modes */
@@ -2709,11 +2710,11 @@ body {
 
 @media (min-width: 769px) {
   :root .page-toolbar-actions :is(.btn-sm, select.form-select, select.form-input, input.form-input) {
-    min-height: var(--control-h) !important;
-    height: auto !important;
-    padding-block: 6px !important;
-    padding-inline: 12px !important;
-    font-size: 0.8125rem !important;
+    min-height: var(--control-h);
+    height: auto;
+    padding-block: 6px;
+    padding-inline: 12px;
+    font-size: 0.8125rem;
   }
 }
 
@@ -2876,13 +2877,13 @@ body {
   :root .header-search .header-search-input,
   :root .header-primary-actions .btn,
   :root .node-health-toolbar :is(.form-input, .btn) {
-    min-height: 44px !important;
+    min-height: 44px;
   }
 
   :root .header-primary-actions .btn {
-    min-width: 44px !important;
-    width: 44px !important;
-    height: 44px !important;
+    min-width: 44px;
+    width: 44px;
+    height: 44px;
   }
 
   :root :is(.inbounds-refresh-btn, .inbounds-refresh, .actions-dropdown-trigger) {
@@ -2911,9 +2912,9 @@ body {
   }
 
   :root .log-pane .btn-secondary {
-    min-width: 44px !important;
-    min-height: 44px !important;
-    padding-inline: 14px !important;
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: 14px;
   }
 }
 
@@ -3518,12 +3519,12 @@ body {
     .table-container[tabindex="0"]
   ):focus-visible,
   :root .header-search:focus-within {
-    outline: 2px solid Highlight !important;
-    outline-offset: 2px !important;
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 
   :root :is(.card, .modal, .notification-dropdown, .actions-dropdown-panel, .command-palette-modal, .table-container, .badge, .filter-chip, .notification-filter-pill, .notification-filter-unread, .notification-jump-btn, .dashboard-customize-panel, .dashboard-customize-option) {
-    border: 1px solid CanvasText !important;
+    border: 1px solid CanvasText;
   }
 
   :root :is(.sidebar .nav-item.active, .tab.active, .audit-tab.active, .users-tab.active, [role="tab"][aria-selected="true"]) {
@@ -3533,4 +3534,5 @@ body {
   :root :is(.tab.active, .audit-tab.active, .users-tab.active, [role="tab"][aria-selected="true"])::after {
     border-block-end-color: Highlight !important;
   }
+}
 }

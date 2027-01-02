@@ -100,7 +100,47 @@ function toMihomoRuleLine(rule: ParsedCustomRule, target: string): string {
     }
 }
 
-function toSurgeRuleLine(rule: ParsedCustomRule, target: string): string {
+const SURGE_GEOSITE_RULESET_PATHS: Record<string, string> = {
+    'category-ads-all': 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.list',
+    openai: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/openai.list',
+    netflix: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/netflix.list',
+    youtube: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/youtube.list',
+    disney: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/disney.list',
+    telegram: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/telegram.list',
+    google: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/google.list',
+    cn: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.list',
+};
+
+export function normalizeMirrorPrefix(prefix: unknown = ''): string {
+    const raw = String(prefix || '').trim();
+    if (!raw) return '';
+    try {
+        const parsed = new URL(raw);
+        if (!['http:', 'https:'].includes(parsed.protocol)) return '';
+        return raw.endsWith('/') ? raw : `${raw}/`;
+    } catch {
+        return '';
+    }
+}
+
+export function buildSurgeGeositeRulesetUrl(tag: string, mirrorPrefix: string = ''): string {
+    const normalizedTag = String(tag || '').trim().toLowerCase().replace(/[^a-z0-9@!._-]/g, '');
+    if (!normalizedTag) return '';
+    const baseUrl = SURGE_GEOSITE_RULESET_PATHS[normalizedTag]
+        || `https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/${encodeURIComponent(normalizedTag)}.list`;
+    const prefix = normalizeMirrorPrefix(mirrorPrefix);
+    return prefix ? `${prefix}${baseUrl}` : baseUrl;
+}
+
+export function formatSingboxDomainSuffix(domain: string): string {
+    const cleaned = String(domain || '').trim().replace(/^\*\./, '').replace(/^\.+/, '');
+    if (!cleaned) return '';
+    // Keep leading dot only for bare single-label TLDs like `.cn`; multi-label domains
+    // must omit the leading dot in sing-box so both apex (`openai.com`) and subdomains match.
+    return cleaned.includes('.') ? cleaned : `.${cleaned}`;
+}
+
+function toSurgeRuleLine(rule: ParsedCustomRule, target: string, mirrorPrefix: string = ''): string {
     switch (rule.kind) {
         case 'domain':
             return `DOMAIN,${rule.value},${target}`;
@@ -112,8 +152,10 @@ function toSurgeRuleLine(rule: ParsedCustomRule, target: string): string {
             return `${rule.value.includes(':') ? 'IP-CIDR6' : 'IP-CIDR'},${rule.value},${target},no-resolve`;
         case 'geoip':
             return `GEOIP,${rule.value},${target}`;
-        case 'geosite':
-            return `DOMAIN-SET,geosite:${rule.value},${target}`;
+        case 'geosite': {
+            const url = buildSurgeGeositeRulesetUrl(rule.value, mirrorPrefix);
+            return url ? `RULE-SET,${url},${target}` : `DOMAIN-KEYWORD,${rule.value},${target}`;
+        }
     }
 }
 
@@ -127,7 +169,10 @@ function toSingboxRuleObjects(rules: ParsedCustomRule[], outbound: string, isV11
 
     for (const r of rules) {
         if (r.kind === 'domain') domains.push(r.value);
-        else if (r.kind === 'domain_suffix') suffixes.push(r.value.startsWith('.') ? r.value : `.${r.value}`);
+        else if (r.kind === 'domain_suffix') {
+            const formatted = formatSingboxDomainSuffix(r.value);
+            if (formatted) suffixes.push(formatted);
+        }
         else if (r.kind === 'domain_keyword') keywords.push(r.value);
         else if (r.kind === 'ip_cidr') cidrs.push(r.value);
         else if (r.kind === 'geoip') geoips.push(r.value.toLowerCase());
@@ -174,16 +219,53 @@ export function matchRegionGroups(proxyNames: string[], regionGroups: RegionGrou
     return matched;
 }
 
+function stripInlineYamlComment(raw: string): string {
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < raw.length; i += 1) {
+        const ch = raw[i];
+        if (ch === "'" && !inDouble) inSingle = !inSingle;
+        else if (ch === '"' && !inSingle && raw[i - 1] !== '\\') inDouble = !inDouble;
+        else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(raw[i - 1]))) {
+            return raw.slice(0, i).trim();
+        }
+    }
+    return raw.trim();
+}
+
 function parseSimpleYamlScalar(raw: string): any {
-    const trimmed = raw.trim();
+    const trimmed = stripInlineYamlComment(raw);
     if (trimmed === 'true') return true;
     if (trimmed === 'false') return false;
     if (trimmed === 'null' || trimmed === '~') return null;
     if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        const inner = trimmed.slice(1, -1).trim();
+        if (!inner) return [];
+        return inner.split(',').map((part) => parseSimpleYamlScalar(part));
+    }
     if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
         return trimmed.slice(1, -1);
     }
     return trimmed;
+}
+
+function matchYamlKeyValueLine(content: string): { key: string; valPart: string } | null {
+    // Only treat `key: value` or `key:` (colon followed by whitespace or EOL) as a YAML
+    // mapping entry so URLs (`https://...`, `tls://8.8.8.8:853`) and `host:port` (`any:53`)
+    // remain intact string scalars.
+    const match = content.match(/^([A-Za-z0-9_.*@/+-]+|'[^']+'|"[^"]+"):\s*(.*)$/);
+    if (!match) return null;
+    const rawKey = match[1];
+    const colonPos = rawKey.length;
+    const afterColon = content[colonPos + 1];
+    if (afterColon !== undefined && !/\s/.test(afterColon)) {
+        return null;
+    }
+    const key = ((rawKey.startsWith('"') && rawKey.endsWith('"')) || (rawKey.startsWith("'") && rawKey.endsWith("'")))
+        ? rawKey.slice(1, -1)
+        : rawKey.trim();
+    return { key, valPart: stripInlineYamlComment(match[2] || '') };
 }
 
 function sanitizeSurgeGroupName(name: string): string {
@@ -192,7 +274,8 @@ function sanitizeSurgeGroupName(name: string): string {
 
 /**
  * Lightweight, safe YAML snippet parser for Mihomo expert overrides:
- * supports nested maps of arbitrary depth, scalar lists, and list-of-objects.
+ * supports nested maps of arbitrary depth, scalar lists (including URLs and host:port),
+ * flow arrays, and list-of-objects.
  */
 export function parseSimpleMihomoOverrideYaml(yamlText: string): Record<string, any> {
     const text = String(yamlText || '').trim();
@@ -231,11 +314,11 @@ export function parseSimpleMihomoOverrideYaml(yamlText: string): Record<string, 
                     }
                     continue;
                 }
-                const colonIdx = rest.indexOf(':');
-                const looksLikeInlineMap = colonIdx > 0 && !rest.startsWith('"') && !rest.startsWith("'") && !/^[A-Z0-9_-]+,/.test(rest);
-                if (looksLikeInlineMap) {
-                    const key = rest.slice(0, colonIdx).trim();
-                    const valPart = rest.slice(colonIdx + 1).trim();
+                const inlineKv = !rest.startsWith('"') && !rest.startsWith("'") && !/^[A-Z0-9_-]+,/.test(rest)
+                    ? matchYamlKeyValueLine(rest)
+                    : null;
+                if (inlineKv) {
+                    const { key, valPart } = inlineKv;
                     const obj: Record<string, any> = {};
                     if (valPart) {
                         obj[key] = parseSimpleYamlScalar(valPart);
@@ -249,10 +332,9 @@ export function parseSimpleMihomoOverrideYaml(yamlText: string): Record<string, 
                     // Consume sibling map keys indented deeper than `-`
                     while (i < tokens.length && tokens[i].indent > blockIndent) {
                         const sib = tokens[i];
-                        const sibColon = sib.content.indexOf(':');
-                        if (sibColon <= 0) break;
-                        const sibKey = sib.content.slice(0, sibColon).trim();
-                        const sibVal = sib.content.slice(sibColon + 1).trim();
+                        const sibKv = matchYamlKeyValueLine(sib.content);
+                        if (!sibKv) break;
+                        const { key: sibKey, valPart: sibVal } = sibKv;
                         i += 1;
                         if (sibVal) {
                             obj[sibKey] = parseSimpleYamlScalar(sibVal);
@@ -277,13 +359,12 @@ export function parseSimpleMihomoOverrideYaml(yamlText: string): Record<string, 
         while (i < tokens.length && tokens[i].indent === blockIndent) {
             const line = tokens[i].content;
             if (line.startsWith('- ')) break;
-            const colonIdx = line.indexOf(':');
-            if (colonIdx <= 0) {
+            const kv = matchYamlKeyValueLine(line);
+            if (!kv) {
                 i += 1;
                 continue;
             }
-            const key = line.slice(0, colonIdx).trim();
-            const valPart = line.slice(colonIdx + 1).trim();
+            const { key, valPart } = kv;
             i += 1;
             if (valPart) {
                 obj[key] = parseSimpleYamlScalar(valPart);
@@ -571,7 +652,10 @@ export function applyRuleTemplateToSingboxConfig(
         extraRouteRules.push(...toSingboxRuleObjects(parsedProxy, proxyRuleOutbound, isV112));
 
         // Ensure remote rule_set entries exist for custom geoip/geosite rules in v1.12
-        if (isV112 && config.route && Array.isArray(config.route.rule_set)) {
+        if (isV112 && config.route) {
+            if (!Array.isArray(config.route.rule_set)) {
+                config.route.rule_set = [];
+            }
             const existingRuleSets = new Set(config.route.rule_set.map((rs: any) => String(rs?.tag || '')));
             for (const rule of [...parsedDirect, ...parsedProxy]) {
                 if (rule.kind === 'geoip') {
@@ -611,7 +695,7 @@ export function applyRuleTemplateToSingboxConfig(
                     config.outbounds.push({ type: 'selector', tag: aiTag, outbounds: [mainSelectorTag, ...regionTags, ...proxyTags] });
                     existingTags.add(aiTag);
                 }
-                extraRouteRules.push({ domain_suffix: AI_DOMAINS.map((d) => `.${d}`), ...baseRoute(aiTag) });
+                extraRouteRules.push({ domain_suffix: AI_DOMAINS.map(formatSingboxDomainSuffix), ...baseRoute(aiTag) });
             } else if (template.builtin === false) {
                 config.outbounds = config.outbounds.filter((o: any) => o?.tag !== '🤖 AI 服务' && o?.tag !== '🤖 AI');
                 if (config.route && Array.isArray(config.route.rules)) {
@@ -624,7 +708,7 @@ export function applyRuleTemplateToSingboxConfig(
                     config.outbounds.push({ type: 'selector', tag: streamTag, outbounds: [mainSelectorTag, ...regionTags, ...proxyTags] });
                     existingTags.add(streamTag);
                 }
-                extraRouteRules.push({ domain_suffix: STREAMING_DOMAINS.map((d) => `.${d}`), ...baseRoute(streamTag) });
+                extraRouteRules.push({ domain_suffix: STREAMING_DOMAINS.map(formatSingboxDomainSuffix), ...baseRoute(streamTag) });
             } else if (template.builtin === false) {
                 config.outbounds = config.outbounds.filter((o: any) => o?.tag !== '🎬 国际流媒体' && o?.tag !== '🎬 Streaming');
                 if (config.route && Array.isArray(config.route.rules)) {
@@ -637,7 +721,7 @@ export function applyRuleTemplateToSingboxConfig(
                     config.outbounds.push({ type: 'selector', tag: tgTag, outbounds: [mainSelectorTag, ...regionTags, ...proxyTags] });
                     existingTags.add(tgTag);
                 }
-                extraRouteRules.push({ domain_suffix: TELEGRAM_DOMAINS.map((d) => `.${d}`), ...baseRoute(tgTag) });
+                extraRouteRules.push({ domain_suffix: TELEGRAM_DOMAINS.map(formatSingboxDomainSuffix), ...baseRoute(tgTag) });
                 extraRouteRules.push({ ip_cidr: TELEGRAM_CIDRS, ...baseRoute(tgTag) });
             }
         }
@@ -704,9 +788,11 @@ export function applyRuleTemplateToSingboxConfig(
 export function applyRuleTemplateToSurgeConfig(
     baseConfig: Record<string, any>,
     template: SubscriptionRuleTemplate,
-    proxyNames: string[]
+    proxyNames: string[],
+    options: { ruleSetMirrorPrefix?: string } = {}
 ): Record<string, any> {
     if (!baseConfig || !template) return baseConfig;
+    const mirrorPrefix = normalizeMirrorPrefix(options.ruleSetMirrorPrefix);
     const config: Record<string, any> = JSON.parse(JSON.stringify(baseConfig));
     if (config.general && typeof config.general === 'object') {
         config.general.ipv6 = template.enableIpv6 !== false ? 'true' : 'false';
@@ -724,11 +810,11 @@ export function applyRuleTemplateToSurgeConfig(
     const directRules = (template.customDirectRules || [])
         .map(parseCustomRuleToken)
         .filter((item): item is ParsedCustomRule => item !== null)
-        .map((r) => toSurgeRuleLine(r, 'DIRECT'));
+        .map((r) => toSurgeRuleLine(r, 'DIRECT', mirrorPrefix));
     const proxyRules = (template.customProxyRules || [])
         .map(parseCustomRuleToken)
         .filter((item): item is ParsedCustomRule => item !== null)
-        .map((r) => toSurgeRuleLine(r, surgeProxyTarget));
+        .map((r) => toSurgeRuleLine(r, surgeProxyTarget, mirrorPrefix));
 
     const extraGroups: string[] = [];
     const featureRules: string[] = [];

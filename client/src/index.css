@@ -1,3 +1,4 @@
+@layer base {
 /* ============================================
    NMS Design System
    ============================================ */
@@ -128,9 +129,9 @@
   --transition-spring: 260ms cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Typography */
-  --font-family: 'Outfit', 'Inter', 'Noto Sans SC Variable', 'Segoe UI', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-  --font-display: 'Outfit', 'Inter', 'Noto Sans SC Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  --font-display: 'Schibsted Grotesk Variable', 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI', system-ui, sans-serif;
   color-scheme: dark;
 
   /* Additional UI Custom Properties */
@@ -1565,7 +1566,7 @@ input[type="radio"]:focus {
   .inbound-modal .grid-auto-160,
   .inbound-modal .grid-auto-220,
   .inbound-modal .grid-auto-240 {
-    grid-template-columns: 1fr !important;
+    grid-template-columns: 1fr;
   }
 
   .inbound-modal .modal-body {
@@ -3085,7 +3086,7 @@ input[type="radio"]:focus {
 input[type="checkbox"]:focus-visible,
 input[type="radio"]:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring-shadow) !important;
+  box-shadow: var(--focus-ring-shadow);
   border-color: var(--accent-primary);
 }
 
@@ -8345,7 +8346,7 @@ body::before {
 
 .audit-filter-grid .form-input,
 .audit-filter-grid .form-select {
-  width: 100% !important;
+  width: 100%;
   min-width: 0;
   min-height: 40px;
 }
@@ -12776,7 +12777,7 @@ input[type="radio"]:focus-visible {
 input[type="checkbox"]:focus-visible,
 input[type="radio"]:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring-shadow) !important;
+  box-shadow: var(--focus-ring-shadow);
   border-color: var(--accent-primary);
 }
 
@@ -15776,20 +15777,20 @@ input[type="radio"]:focus-visible {
 [data-theme="light"] .header-context,
 [data-theme="light"] .form-check-label,
 [data-theme="light"] .checkbox-card {
-  background: rgba(255, 255, 255, 0.94) !important;
-  border-color: rgba(15, 23, 42, 0.08) !important;
-  color: var(--text-primary) !important;
-  box-shadow: none !important;
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(15, 23, 42, 0.08);
+  color: var(--text-primary);
+  box-shadow: none;
 }
 
 [data-theme="light"] .btn-icon,
 [data-theme="light"] .btn-ghost,
 [data-theme="light"] .modal-close,
 [data-theme="light"] .server-chip {
-  background: transparent !important;
-  border-color: rgba(15, 23, 42, 0.08) !important;
-  color: var(--text-primary) !important;
-  box-shadow: none !important;
+  background: transparent;
+  border-color: rgba(15, 23, 42, 0.08);
+  color: var(--text-primary);
+  box-shadow: none;
 }
 
 [data-theme="light"] .tab,
@@ -15819,10 +15820,10 @@ input[type="radio"]:focus-visible {
 [data-theme="light"] .server-chip:hover,
 [data-theme="light"] .form-check-label:hover,
 [data-theme="light"] .checkbox-card:hover {
-  background: color-mix(in srgb, var(--accent-primary) 8%, transparent) !important;
-  border-color: color-mix(in srgb, var(--accent-primary) 18%, transparent) !important;
-  color: var(--text-primary) !important;
-  box-shadow: none !important;
+  background: color-mix(in srgb, var(--accent-primary) 8%, transparent);
+  border-color: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+  color: var(--text-primary);
+  box-shadow: none;
 }
 
 [data-theme="light"] .tab.active,
@@ -16085,16 +16086,16 @@ input[type="radio"]:focus-visible {
 [data-theme="light"] .servers-selection-bar .btn-danger,
 [data-theme="light"] .inbounds-selection-bar .btn-danger,
 [data-theme="light"] .users-bulk-toolbar .btn-danger {
-  background: rgba(239, 68, 68, 0.08) !important;
-  border-color: rgba(239, 68, 68, 0.18) !important;
-  color: var(--accent-danger) !important;
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.18);
+  color: var(--accent-danger);
 }
 
 [data-theme="light"] .servers-selection-bar .btn-danger:hover,
 [data-theme="light"] .inbounds-selection-bar .btn-danger:hover,
 [data-theme="light"] .users-bulk-toolbar .btn-danger:hover {
-  background: rgba(239, 68, 68, 0.12) !important;
-  color: var(--accent-danger) !important;
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--accent-danger);
 }
 
 .node-health-tile::before,
@@ -16395,12 +16396,12 @@ input[type="radio"]:focus-visible {
 [data-theme="light"] .server-dropdown-menu,
 [data-theme="light"] .tooltip,
 [data-theme="light"] .recharts-tooltip-wrapper .recharts-default-tooltip {
-  background: var(--surface-card-bg) !important;
-  border-color: rgba(148, 163, 184, 0.15) !important;
-  box-shadow: 0 4px 6px -1px rgba(226, 232, 240, 0.4), 0 2px 4px -1px rgba(226, 232, 240, 0.2) !important;
-  color: var(--text-primary) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  background: var(--surface-card-bg);
+  border-color: rgba(148, 163, 184, 0.15);
+  box-shadow: 0 4px 6px -1px rgba(226, 232, 240, 0.4), 0 2px 4px -1px rgba(226, 232, 240, 0.2);
+  color: var(--text-primary);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 [data-theme="light"] .settings-mini-card,
@@ -16424,10 +16425,10 @@ input[type="radio"]:focus-visible {
 [data-theme="light"] .btn-ghost,
 [data-theme="light"] .btn-icon,
 [data-theme="light"] .modal-close {
-  background: rgba(255, 255, 255, 0.96) !important;
-  border-color: rgba(15, 23, 42, 0.08) !important;
-  color: var(--text-primary) !important;
-  box-shadow: none !important;
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.08);
+  color: var(--text-primary);
+  box-shadow: none;
 }
 
 [data-theme="light"] .tab,
@@ -16451,10 +16452,10 @@ input[type="radio"]:focus-visible {
 [data-theme="light"] .auth-tab:hover,
 [data-theme="light"] .header-search-item:hover,
 [data-theme="light"] .header-search-item.active {
-  background: #f3f4f6 !important;
-  border-color: color-mix(in srgb, var(--accent-primary) 14%, transparent) !important;
-  color: var(--text-primary) !important;
-  box-shadow: none !important;
+  background: #f3f4f6;
+  border-color: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+  color: var(--text-primary);
+  box-shadow: none;
 }
 
 /* Autofilled fields are excluded so the inset-fill autofill treatment in
@@ -16462,26 +16463,26 @@ input[type="radio"]:focus-visible {
 [data-theme="light"] .form-input:not(:-webkit-autofill),
 [data-theme="light"] .form-select,
 [data-theme="light"] .form-textarea {
-  background: rgba(255, 255, 255, 0.98) !important;
-  border-color: rgba(15, 23, 42, 0.1) !important;
-  box-shadow: none !important;
+  background: rgba(255, 255, 255, 0.98);
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow: none;
 }
 
 [data-theme="light"] .form-input:hover,
 [data-theme="light"] .form-select:hover,
 [data-theme="light"] .form-textarea:hover {
-  background: #ffffff !important;
-  border-color: color-mix(in srgb, var(--accent-primary) 18%, transparent) !important;
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--accent-primary) 18%, transparent);
 }
 
 [data-theme="light"] .form-input:focus,
 [data-theme="light"] .form-input:focus-visible,
 [data-theme="light"] .form-select:focus,
 [data-theme="light"] .form-textarea:focus {
-  background: #ffffff !important;
-  border-color: color-mix(in srgb, var(--accent-primary) 24%, transparent) !important;
-  outline: none !important;
-  box-shadow: var(--focus-ring-shadow) !important;
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--accent-primary) 24%, transparent);
+  outline: none;
+  box-shadow: var(--focus-ring-shadow);
 }
 
 [data-theme="light"] .table tr:hover td {
@@ -17260,18 +17261,18 @@ input[type="radio"]:focus-visible {
 }
 
 [data-theme="light"] :is(.modal, .server-dropdown-menu, .header-search-results, .notification-dropdown) {
-  background: var(--floating-panel-bg) !important;
-  border-color: rgba(148, 163, 184, 0.15) !important;
-  box-shadow: 0 12px 30px -18px rgba(148, 163, 184, 0.42), 0 4px 10px -4px rgba(226, 232, 240, 0.4) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  background: var(--floating-panel-bg);
+  border-color: rgba(148, 163, 184, 0.15);
+  box-shadow: 0 12px 30px -18px rgba(148, 163, 184, 0.42), 0 4px 10px -4px rgba(226, 232, 240, 0.4);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 /* Nested surfaces step down by tone; they do not float. */
 [data-theme="light"] :is(.card .card, .modal .card, .settings-mini-card) {
-  box-shadow: none !important;
-  background: var(--ink-raised) !important;
-  border-color: var(--border-color) !important;
+  box-shadow: none;
+  background: var(--ink-raised);
+  border-color: var(--border-color);
 }
 
 /* The log pane is ink in both themes, so it carries the dark palette locally. */
@@ -18616,4 +18617,4 @@ textarea {
   min-height: 360px;
   width: 100%;
 }
-
+}

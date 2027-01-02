@@ -288,6 +288,7 @@ function buildTwoFactorChallenge(tokenPayload: any, deps: any = {}): string {
             userId: tokenPayload.userId,
             username: tokenPayload.username,
             role: tokenPayload.role,
+            tokenVersion: Number(tokenPayload.tokenVersion || 1),
             ...(tokenPayload.persistent === true ? { persistent: true } : {}),
         },
         jwtConfig.secret,
@@ -327,6 +328,13 @@ function completeTwoFactorLogin(payload: any = {}, deps: any = {}): any {
     if (!stored) throw createHttpError(401, pickLocalizedText(locale, '账号不存在', 'Account not found'));
     if (stored.enabled === false && stored.role !== 'admin') {
         throw createHttpError(403, pickLocalizedText(locale, '账号已停用', 'Account has been disabled'));
+    }
+    const storedTokenVersion = Math.max(1, Number(stored.tokenVersion || 1));
+    if (
+        challenge.tokenVersion !== undefined
+        && Math.max(1, Number(challenge.tokenVersion || 1)) !== storedTokenVersion
+    ) {
+        throw createHttpError(401, pickLocalizedText(locale, '2FA 挑战凭证无效或已过期', '2FA challenge token is invalid or expired'));
     }
     if (getTwoFactorFailureState(stored.id).blocked) {
         throw createHttpError(
@@ -486,8 +494,49 @@ async function disableTwoFactor(payload: any = {}, currentUser: any, deps: any =
     if (!verified) throw createHttpError(401, pickLocalizedText(locale, '账号密码不正确', 'Account password is incorrect'));
 
     userRepo.clearTwoFactor(stored.id);
+    const refreshed = userRepo.getById(stored.id) || stored;
+    const rememberMe = currentUser?.persistent === true;
+    const tokenPayload = {
+        userId: refreshed.id,
+        role: refreshed.role,
+        username: refreshed.username,
+        tokenVersion: Math.max(1, Number(refreshed.tokenVersion || 1)),
+        ...(rememberMe ? { persistent: true } : {}),
+    };
     return {
         enabled: false,
+        token: buildSignedToken(tokenPayload, deps),
+        persistent: rememberMe,
+        audit: buildAuditUser(refreshed, tokenPayload),
+    };
+}
+
+async function regenerateTwoFactorBackupCodes(payload: any = {}, currentUser: any, deps: any = {}) {
+    const locale = normalizeAppLocale(deps?.locale, 'zh-CN');
+    const userRepo = deps.userRepository || userRepository;
+    const stored = userRepo.getById(currentUser?.userId)
+        || userRepo.getByUsername(currentUser?.username);
+    if (!stored) throw createHttpError(404, pickLocalizedText(locale, '账号不存在', 'Account not found'));
+
+    const existing = typeof userRepo.getTwoFactor === 'function'
+        ? userRepo.getTwoFactor(stored.id)
+        : null;
+    if (!existing || !existing.enabled) {
+        throw createHttpError(400, pickLocalizedText(locale, '当前账号尚未启用 2FA', '2FA is not enabled for this account'));
+    }
+
+    const password = typeof payload?.password === 'string' ? payload.password : '';
+    if (!password) throw createHttpError(400, pickLocalizedText(locale, '需要确认当前账号密码', 'Current account password is required'));
+    const verified = await userRepo.authenticate(stored.username, password);
+    if (!verified) throw createHttpError(401, pickLocalizedText(locale, '账号密码不正确', 'Account password is incorrect'));
+
+    const backupCodes = generateBackupCodes(10);
+    const backupCodeHashes = backupCodes.map((item) => hashBackupCode(item));
+    userRepo.setTwoFactorBackupCodes(stored.id, backupCodeHashes);
+
+    return {
+        backupCodes,
+        remaining: backupCodes.length,
         audit: buildAuditUser(stored),
     };
 }
@@ -838,5 +887,6 @@ export {
     beginTwoFactorEnrollment,
     enableTwoFactor,
     disableTwoFactor,
+    regenerateTwoFactorBackupCodes,
     getTwoFactorStatus,
 };

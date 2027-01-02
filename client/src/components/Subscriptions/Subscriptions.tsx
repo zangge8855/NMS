@@ -423,8 +423,19 @@ function buildSelectedImportActions(bundle, profileKey, locale = 'zh-CN', routin
     };
 
     if (normalizedProfileKey === 'v2rayn') {
+        const items = [];
         const shadowrocket = importActions.find((item) => item.key === 'shadowrocket');
-        return shadowrocket?.href ? [{ href: rewriteImportSchemeUrl(shadowrocket.href, routingPolicy), label: locale === 'en-US' ? `Import to ${shadowrocket.label}` : `导入到 ${shadowrocket.label}` }] : [];
+        const v2rayng = importActions.find((item) => item.key === 'v2rayng');
+        const happ = importActions.find((item) => item.key === 'happ');
+        pushLink(items, shadowrocket?.href, locale === 'en-US' ? `Import to ${shadowrocket?.label || 'Shadowrocket'}` : `导入到 ${shadowrocket?.label || 'Shadowrocket'}`);
+        pushLink(items, v2rayng?.href, locale === 'en-US' ? `Import to ${v2rayng?.label || 'v2rayNG'}` : `导入到 ${v2rayng?.label || 'v2rayNG'}`);
+        pushLink(items, happ?.href, locale === 'en-US' ? `Import to ${happ?.label || 'Happ'}` : `导入到 ${happ?.label || 'Happ'}`);
+        return items;
+    }
+
+    if (normalizedProfileKey === 'happ') {
+        const happ = importActions.find((item) => item.key === 'happ');
+        return happ?.href ? [{ href: rewriteImportSchemeUrl(happ.href, routingPolicy), label: locale === 'en-US' ? 'Import to Happ' : '导入到 Happ' }] : [];
     }
 
     if (normalizedProfileKey === 'clash') {
@@ -437,13 +448,23 @@ function buildSelectedImportActions(bundle, profileKey, locale = 'zh-CN', routin
     }
 
     if (normalizedProfileKey === 'surge') {
+        const items = [];
         const surge = importActions.find((item) => item.key === 'surge');
-        return surge?.href ? [{ href: rewriteImportSchemeUrl(surge.href, routingPolicy), label: locale === 'en-US' ? `Import to ${surge.label}` : `导入到 ${surge.label}` }] : [];
+        const loon = importActions.find((item) => item.key === 'loon');
+        pushLink(items, surge?.href, locale === 'en-US' ? `Import to ${surge?.label || 'Surge'}` : `导入到 ${surge?.label || 'Surge'}`);
+        pushLink(items, loon?.href, locale === 'en-US' ? `Import to ${loon?.label || 'Loon'}` : `导入到 ${loon?.label || 'Loon'}`);
+        return items;
     }
 
     if (normalizedProfileKey === 'singbox') {
+        const items = [];
         const singbox = importActions.find((item) => item.key === 'singbox');
-        return singbox?.href ? [{ href: rewriteImportSchemeUrl(singbox.href, routingPolicy), label: locale === 'en-US' ? `Import to ${singbox.label}` : `导入到 ${singbox.label}` }] : [];
+        const hiddify = importActions.find((item) => item.key === 'hiddify');
+        const karing = importActions.find((item) => item.key === 'karing');
+        pushLink(items, singbox?.href, locale === 'en-US' ? `Import to ${singbox?.label || 'sing-box'}` : `导入到 ${singbox?.label || 'sing-box'}`);
+        pushLink(items, hiddify?.href, locale === 'en-US' ? `Import to ${hiddify?.label || 'Hiddify'}` : `导入到 ${hiddify?.label || 'Hiddify'}`);
+        pushLink(items, karing?.href, locale === 'en-US' ? `Import to ${karing?.label || 'Karing'}` : `导入到 ${karing?.label || 'Karing'}`);
+        return items;
     }
 
     return [];
@@ -497,6 +518,10 @@ function buildSubscriptionResult(payload, { locale = 'zh-CN', resolvedEmail = ''
         trafficLimitBytes: Number(payload.trafficLimitBytes || 0),
         remainingTrafficBytes: Number(payload.remainingTrafficBytes || 0),
         expiryTime: Number(payload.expiryTime || 0),
+        trafficResetCycle: String(payload.trafficResetCycle || 'none').trim().toLowerCase() || 'none',
+        trafficResetAnchor: String(payload.trafficResetAnchor || 'calendar').trim().toLowerCase() || 'calendar',
+        nextResetAt: payload.nextResetAt ? String(payload.nextResetAt) : null,
+        nodeHealthList: Array.isArray(payload.nodeHealthList) ? payload.nodeHealthList : [],
         matchedClientsRaw: Number(payload.matchedClientsRaw || 0),
         matchedClientsActive: Number(payload.matchedClientsActive || 0),
         availability,
@@ -527,7 +552,8 @@ export default function Subscriptions() {
     const queryServerId = String(searchParams.get('serverId') || '').trim();
     const queryWorkspaceTab = String(searchParams.get('tab') || '').trim();
     const resolveWorkspaceTab = (raw: string): 'distribution' | 'templates' | 'failover' => {
-        if (isStaff && (raw === 'templates' || raw === 'failover')) return raw;
+        if (isStaff && (raw === 'templates' || raw === 'rules')) return 'templates';
+        if (isStaff && raw === 'failover') return 'failover';
         return 'distribution';
     };
     const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'distribution' | 'templates' | 'failover'>(
@@ -664,10 +690,9 @@ export default function Subscriptions() {
         () => (isUserOnly ? getUserFacingProfileLabel(activeProfile) : String(activeProfile?.label || '').trim()),
         [activeProfile, isUserOnly]
     );
-    const activeProfileUrlDisplay = useMemo(
-        () => (isCompactViewport ? compactSubscriptionUrl(activeProfile?.url || '') : (activeProfile?.url || '')),
-        [activeProfile?.url, isCompactViewport]
-    );
+    // Always keep the real, untruncated URL in the input value so users tapping to select/copy
+    // on mobile never copy an ellipsis-broken link; visual clipping is handled by CSS text-overflow.
+    const activeProfileUrlDisplay = activeProfile?.url || '';
     const shouldShowProfileContext = activeProfileSupportedClients.length > 0;
     const availableProfiles = useMemo(
         () => (Array.isArray(result?.bundle?.availableProfiles) ? result.bundle.availableProfiles : []),
@@ -729,6 +754,23 @@ export default function Subscriptions() {
         ? clampProgress((remainingTrafficBytes / trafficLimitBytes) * 100)
         : 0;
     const expiryProgressState = buildExpiryProgress(result?.expiryTime, locale);
+    const resetCountdownLabel = useMemo(() => {
+        const cycle = String(result?.trafficResetCycle || 'none');
+        if (!cycle || cycle === 'none') return '';
+        const cycleLabels: Record<string, string> = locale === 'en-US'
+            ? { hourly: 'Hourly', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' }
+            : { hourly: '每小时', daily: '每日', weekly: '每周', monthly: '每月' };
+        const cycleName = cycleLabels[cycle] || cycle;
+        if (!result?.nextResetAt) return cycleName;
+        const diffMs = Math.max(0, Date.parse(result.nextResetAt) - Date.now());
+        const diffHours = Math.ceil(diffMs / 3600000);
+        const diffDays = Math.floor(diffHours / 24);
+        const countdown = diffDays >= 1
+            ? (locale === 'en-US' ? `in ${diffDays}d ${diffHours % 24}h` : `${diffDays} 天 ${diffHours % 24} 小时后`)
+            : (locale === 'en-US' ? `in ${Math.max(1, diffHours)}h` : `${Math.max(1, diffHours)} 小时后`);
+        return `${cycleName} · ${countdown}`;
+    }, [locale, result?.nextResetAt, result?.trafficResetCycle]);
+    const ruleTemplateApplicable = ['clash', 'mihomo', 'singbox', 'surge'].includes(normalizeProfileKey(profileKey));
     const statusCards: SubscriptionMeterItem[] = [
         {
             key: 'used',
@@ -757,6 +799,15 @@ export default function Subscriptions() {
             tone: expiryProgressState.tone,
             bounded: expiryProgressState.bounded,
         },
+        ...(resetCountdownLabel ? [{
+            key: 'reset',
+            label: locale === 'en-US' ? 'Traffic Reset' : '流量重置周期',
+            value: resetCountdownLabel,
+            meta: '',
+            progress: 0,
+            tone: 'info',
+            bounded: false,
+        }] : []),
     ];
     const canShowQr = Boolean(activeProfile?.url && result?.subscriptionActive);
     const shouldShowInlineQr = !isCompactViewport;
@@ -1163,12 +1214,23 @@ export default function Subscriptions() {
                                                     id="subscription-user-routing-policy-select"
                                                     className="form-select form-select-sm subscription-routing-policy-select"
                                                     value={routingPolicy}
+                                                    disabled={!ruleTemplateApplicable}
+                                                    title={!ruleTemplateApplicable
+                                                        ? (locale === 'en-US'
+                                                            ? 'Rule templates apply to Mihomo / sing-box / Surge profiles only'
+                                                            : '路由规则模板仅对 Mihomo / sing-box / Surge 结构化配置生效')
+                                                        : undefined}
                                                     onChange={e => setRoutingPolicy(e.target.value)}
                                                 >
                                                     {routingSelectOptions.map((opt) => (
                                                         <option key={opt.value} value={opt.value}>{opt.label}</option>
                                                     ))}
                                                 </select>
+                                                {!ruleTemplateApplicable && (
+                                                    <span className="text-xs text-muted">
+                                                        {locale === 'en-US' ? 'Structured configs only' : '仅对结构化配置生效'}
+                                                    </span>
+                                                )}
                                             </div>
                                         </div>
                                     </div>
@@ -1271,12 +1333,55 @@ export default function Subscriptions() {
                 </div>
             </div>
 
+            {Array.isArray(result.nodeHealthList) && result.nodeHealthList.length > 0 && (
+                <div className="card p-4" aria-label={locale === 'en-US' ? 'Node availability overview' : '地区与节点在线状态'}>
+                    <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                        <h3 className="text-sm font-semibold m-0">
+                            {locale === 'en-US' ? 'Region & Node Availability' : '地区与节点在线状态'}
+                        </h3>
+                        <span className="text-xs text-muted">
+                            {locale === 'en-US'
+                                ? `${result.nodeHealthList.filter((n: any) => n.status === 'online').length}/${result.nodeHealthList.length} online`
+                                : `${result.nodeHealthList.filter((n: any) => n.status === 'online').length}/${result.nodeHealthList.length} 节点在线`}
+                        </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                        {result.nodeHealthList.map((node: any, idx: number) => {
+                            const dotColor = node.status === 'online'
+                                ? 'var(--accent-success)'
+                                : node.status === 'maintenance'
+                                    ? 'var(--accent-warning)'
+                                    : 'var(--accent-danger)';
+                            const statusLabel = node.status === 'online'
+                                ? (locale === 'en-US' ? 'Online' : '在线')
+                                : node.status === 'maintenance'
+                                    ? (locale === 'en-US' ? 'Maintenance' : '维护中')
+                                    : (locale === 'en-US' ? 'Offline' : '异常');
+                            return (
+                                <span
+                                    key={`${node.label}-${idx}`}
+                                    className="badge badge-neutral flex items-center gap-1.5"
+                                    title={statusLabel}
+                                >
+                                    <span
+                                        style={{ width: 8, height: 8, borderRadius: '999px', backgroundColor: dotColor, display: 'inline-block' }}
+                                        aria-hidden="true"
+                                    />
+                                    <span>{node.label}</span>
+                                    <span className="text-xs text-muted">{statusLabel}</span>
+                                </span>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+
             <div className="subscription-user-address-foot subscription-user-danger-row">
                 <button
                     type="button"
                     className="btn btn-danger btn-sm subscription-user-reset-inline-btn"
                     onClick={handleResetLink}
-                    disabled={resetLoading || !normalizedEmail || !result.subscriptionActive}
+                    disabled={resetLoading || !normalizedEmail}
                 >
                     {resetLoading ? <span className="spinner" /> : <><HiOutlineArrowPath /> {ui.resetLink}</>}
                 </button>
@@ -1819,7 +1924,7 @@ export default function Subscriptions() {
             </div>
             <ModalShell isOpen={qrModalOpen} onClose={() => setQrModalOpen(false)}>
                 {qrModalOpen ? (
-                    <div className="modal subscription-qr-modal" onClick={(event) => event.stopPropagation()}>
+                    <div className="modal subscription-qr-modal">
                         <div className="modal-header">
                             <h3 className="modal-title">{ui.scanImport}</h3>
                             <button type="button" className="modal-close" onClick={() => setQrModalOpen(false)} aria-label={t('comp.common.close')} title={t('comp.common.close')}>

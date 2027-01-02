@@ -150,6 +150,7 @@ function buildDraft(source = null) {
             converterClashConfigUrl: toText(settings.subscription?.converterClashConfigUrl, ''),
             converterSingboxConfigUrl: toText(settings.subscription?.converterSingboxConfigUrl, ''),
             converterSurgeConfigUrl: toText(settings.subscription?.converterSurgeConfigUrl, ''),
+            ruleSetMirrorPrefix: toText(settings.subscription?.ruleSetMirrorPrefix, ''),
         },
         auditIpGeo: {
             enabled: settings.auditIpGeo?.enabled === true,
@@ -163,6 +164,10 @@ function buildDraft(source = null) {
             botToken: toText(settings.telegram?.botToken, ''),
             clearBotToken: settings.telegram?.clearBotToken === true,
             chatId: toText(settings.telegram?.chatId, ''),
+            allowedUserIds: Array.isArray(settings.telegram?.allowedUserIds)
+                ? settings.telegram.allowedUserIds.join(', ')
+                : toText(settings.telegram?.allowedUserIds, ''),
+            locale: String(settings.telegram?.locale || '').trim() === 'en-US' ? 'en-US' : 'zh-CN',
             commandMenuEnabled: settings.telegram?.commandMenuEnabled === true,
             opsDigestIntervalMinutes: toBoundedInt(settings.telegram?.opsDigestIntervalMinutes, 30, 0, 1440),
             dailyDigestIntervalHours: toBoundedInt(settings.telegram?.dailyDigestIntervalHours, 24, 0, 168),
@@ -183,6 +188,55 @@ function buildDraft(source = null) {
                 trafficAlert: settings.webhook?.events?.trafficAlert !== false,
                 certExpiring: settings.webhook?.events?.certExpiring !== false,
             }
+        },
+        backup: {
+            localScheduledEnabled: settings.backup?.localScheduledEnabled === true,
+            localScheduleTime: toText(settings.backup?.localScheduleTime, '03:00'),
+            localRetentionCount: toBoundedInt(settings.backup?.localRetentionCount, 14, 1, 365),
+            offsiteEnabled: settings.backup?.offsiteEnabled === true,
+            offsiteProvider: settings.backup?.offsiteProvider === 'webdav' ? 'webdav' : 's3',
+            offsiteRetentionCount: toBoundedInt(settings.backup?.offsiteRetentionCount, 14, 1, 365),
+            s3Endpoint: toText(settings.backup?.s3Endpoint, ''),
+            s3Region: toText(settings.backup?.s3Region, 'auto'),
+            s3Bucket: toText(settings.backup?.s3Bucket, ''),
+            s3Prefix: toText(settings.backup?.s3Prefix, 'nms-backups/'),
+            s3AccessKeyId: toText(settings.backup?.s3AccessKeyId, ''),
+            s3SecretAccessKey: toText(settings.backup?.s3SecretAccessKey, ''),
+            s3ForcePathStyle: settings.backup?.s3ForcePathStyle !== false,
+            webdavUrl: toText(settings.backup?.webdavUrl, ''),
+            webdavUsername: toText(settings.backup?.webdavUsername, ''),
+            webdavPassword: toText(settings.backup?.webdavPassword, ''),
+            webdavPrefix: toText(settings.backup?.webdavPrefix, 'nms-backups/'),
+        },
+        alerts: {
+            emailEnabled: settings.alerts?.emailEnabled === true,
+            emailRecipients: Array.isArray(settings.alerts?.emailRecipients)
+                ? settings.alerts.emailRecipients.join(', ')
+                : toText(settings.alerts?.emailRecipients, ''),
+            quietHoursEnabled: settings.alerts?.quietHoursEnabled === true,
+            quietHoursStart: toText(settings.alerts?.quietHoursStart, '23:00'),
+            quietHoursEnd: toText(settings.alerts?.quietHoursEnd, '07:00'),
+            quietHoursTimezone: toText(settings.alerts?.quietHoursTimezone, 'Asia/Shanghai'),
+            destinations: (Array.isArray(settings.alerts?.destinations) ? settings.alerts.destinations : []).map((d: any) => ({
+                id: toText(d?.id, ''),
+                name: toText(d?.name, ''),
+                enabled: d?.enabled !== false,
+                channel: toText(d?.channel, 'slack'),
+                url: toText(d?.url, ''),
+                barkKey: toText(d?.barkKey, ''),
+                secret: toText(d?.secret, ''),
+                minSeverity: toText(d?.minSeverity, 'warning'),
+                events: {
+                    nodeOffline: d?.events?.nodeOffline !== false,
+                    trafficAlert: d?.events?.trafficAlert !== false,
+                    certExpiring: d?.events?.certExpiring !== false,
+                },
+            })),
+        },
+        metrics: {
+            enabled: settings.metrics?.enabled === true,
+            bearerToken: toText(settings.metrics?.bearerToken, ''),
+            allowLoopbackWithoutToken: settings.metrics?.allowLoopbackWithoutToken === true,
         },
     };
 }
@@ -546,13 +600,36 @@ export default function SystemSettings() {
         count: '1',
         usageLimit: '1',
         subscriptionDays: '30',
+        groupId: '',
+        trafficLimitGb: '',
+        limitIp: '',
+        expiresAt: '',
     });
+    const [inviteGroups, setInviteGroups] = useState<any[]>([]);
+    useEffect(() => {
+        if (!isAdmin) return undefined;
+        let active = true;
+        api.get('/user-groups')
+            .then((res) => {
+                if (active && Array.isArray(res.data?.obj)) {
+                    setInviteGroups(res.data.obj);
+                }
+            })
+            .catch(() => {});
+        return () => { active = false; };
+    }, [isAdmin]);
     const [inviteEmailDraft, setInviteEmailDraft] = useState({
         email: '',
         subscriptionDays: '30',
     });
     const [showTelegramToken, setShowTelegramToken] = useState(false);
     const [showWebhookSecret, setShowWebhookSecret] = useState(false);
+    const [scheduledBackupRunning, setScheduledBackupRunning] = useState(false);
+    const [offsiteTestLoading, setOffsiteTestLoading] = useState(false);
+    const [offsiteUploadLoading, setOffsiteUploadLoading] = useState(false);
+    const [alertEmailTestLoading, setAlertEmailTestLoading] = useState(false);
+    const [alertDestTestingId, setAlertDestTestingId] = useState('');
+    const [alertDeliveryStatus, setAlertDeliveryStatus] = useState<any>(null);
     const [latestInviteCodes, setLatestInviteCodes] = useState([]);
     const [latestInviteBatch, setLatestInviteBatch] = useState({
         count: 0,
@@ -624,6 +701,9 @@ export default function SystemSettings() {
                 subscription: false,
                 telegram: false,
                 webhook: false,
+                backup: false,
+                alerts: false,
+                metrics: false,
             };
         }
         return {
@@ -635,6 +715,9 @@ export default function SystemSettings() {
             subscription: !areComparableSettingsEqual(draft.subscription, baselineDraft.subscription),
             telegram: !areComparableSettingsEqual(draft.telegram, baselineDraft.telegram),
             webhook: !areComparableSettingsEqual(draft.webhook, baselineDraft.webhook),
+            backup: !areComparableSettingsEqual(draft.backup, baselineDraft.backup),
+            alerts: !areComparableSettingsEqual(draft.alerts, baselineDraft.alerts),
+            metrics: !areComparableSettingsEqual(draft.metrics, baselineDraft.metrics),
         };
     }, [baselineDraft, draft, settings]);
     const accessDangerState = useMemo(() => ({
@@ -646,10 +729,10 @@ export default function SystemSettings() {
     const workspaceDirtyMap = useMemo(() => ({
         status: false,
         access: dirtySectionMap.site || dirtySectionMap.registration || dirtySectionMap.subscription,
-        policy: dirtySectionMap.security || dirtySectionMap.audit || dirtySectionMap.auditIpGeo,
-        operations: dirtySectionMap.telegram || dirtySectionMap.webhook,
+        policy: dirtySectionMap.security || dirtySectionMap.audit || dirtySectionMap.auditIpGeo || dirtySectionMap.metrics,
+        operations: dirtySectionMap.telegram || dirtySectionMap.webhook || dirtySectionMap.alerts,
         automation: automationDirty,
-        backup: false,
+        backup: dirtySectionMap.backup,
     }), [automationDirty, dirtySectionMap]);
     const dirtyWorkspaceIds = useMemo(() => (
         Object.entries(workspaceDirtyMap)
@@ -1035,6 +1118,9 @@ export default function SystemSettings() {
         if (activeWorkspaceSectionId === 'operations') {
             ensureEmailStatus();
             ensureMonitorStatus();
+            api.get('/system/alerts/status')
+                .then((res) => setAlertDeliveryStatus(res.data?.obj || null))
+                .catch(() => {});
         }
     }, [activeWorkspaceSectionId, isAdmin]);
 
@@ -1162,6 +1248,113 @@ export default function SystemSettings() {
                 clearBotToken: false,
             },
         }));
+    };
+
+    const addAlertDestination = () => {
+        const nextId = `dest-${Date.now().toString(36)}`;
+        setDraft((prev) => ({
+            ...prev,
+            alerts: {
+                ...prev.alerts,
+                destinations: [
+                    ...(prev.alerts.destinations || []),
+                    {
+                        id: nextId,
+                        name: t('pages.settings.alertNewChannel'),
+                        enabled: true,
+                        channel: 'slack',
+                        url: '',
+                        barkKey: '',
+                        secret: '',
+                        minSeverity: 'warning',
+                        events: { nodeOffline: true, trafficAlert: true, certExpiring: true },
+                    },
+                ],
+            },
+        }));
+    };
+
+    const updateAlertDestination = (id: string, patch: Record<string, any>) => {
+        setDraft((prev) => ({
+            ...prev,
+            alerts: {
+                ...prev.alerts,
+                destinations: (prev.alerts.destinations || []).map((item: any) =>
+                    item.id === id ? { ...item, ...patch } : item
+                ),
+            },
+        }));
+    };
+
+    const removeAlertDestination = (id: string) => {
+        setDraft((prev) => ({
+            ...prev,
+            alerts: {
+                ...prev.alerts,
+                destinations: (prev.alerts.destinations || []).filter((item: any) => item.id !== id),
+            },
+        }));
+    };
+
+    const testAlertEmail = async () => {
+        setAlertEmailTestLoading(true);
+        try {
+            const recipients = String(draft.alerts.emailRecipients || '')
+                .split(/[\s,;]+/)
+                .map((item) => item.trim())
+                .filter(Boolean);
+            const res = await api.post('/system/alerts/test', { mode: 'email', recipients });
+            toast.success(res.data?.msg || t('pages.settings.alertEmailTestSent'));
+        } catch (error: any) {
+            toast.error(error?.response?.data?.msg || error?.message || t('pages.settings.alertEmailTestFailed'));
+        }
+        setAlertEmailTestLoading(false);
+    };
+
+    const testAlertDestination = async (dest: any) => {
+        setAlertDestTestingId(dest.id);
+        try {
+            const res = await api.post('/system/alerts/test', { destination: dest });
+            toast.success(res.data?.msg || t('pages.settings.alertDestTestSent'));
+        } catch (error: any) {
+            toast.error(error?.response?.data?.msg || error?.message || t('pages.settings.alertDestTestFailed'));
+        }
+        setAlertDestTestingId('');
+    };
+
+    const runScheduledBackupNow = async () => {
+        setScheduledBackupRunning(true);
+        try {
+            const res = await api.post('/system/backup/run-scheduled');
+            toast.success(res.data?.msg || t('pages.settings.scheduledBackupCompleted'));
+            await fetchBackupStatus({ quiet: true });
+        } catch (error: any) {
+            toast.error(error?.response?.data?.msg || error?.message || t('pages.settings.scheduledBackupFailed'));
+        }
+        setScheduledBackupRunning(false);
+    };
+
+    const testOffsiteBackup = async () => {
+        setOffsiteTestLoading(true);
+        try {
+            const res = await api.post('/system/backup/offsite/test', draft.backup);
+            toast.success(res.data?.msg || t('pages.settings.offsiteTestSucceeded'));
+        } catch (error: any) {
+            toast.error(error?.response?.data?.msg || error?.message || t('pages.settings.offsiteTestFailed'));
+        }
+        setOffsiteTestLoading(false);
+    };
+
+    const uploadBackupOffsiteNow = async () => {
+        setOffsiteUploadLoading(true);
+        try {
+            const res = await api.post('/system/backup/offsite/upload', { config: draft.backup });
+            toast.success(res.data?.msg || t('pages.settings.offsiteUploadSucceeded'));
+            await fetchBackupStatus({ quiet: true });
+        } catch (error: any) {
+            toast.error(error?.response?.data?.msg || error?.message || t('pages.settings.offsiteUploadFailed'));
+        }
+        setOffsiteUploadLoading(false);
     };
 
     const clearSavedTelegramToken = () => {
@@ -1294,12 +1487,26 @@ export default function SystemSettings() {
         const count = toBoundedInt(inviteGenerationDraft.count, 1, 1, 50);
         const usageLimit = toBoundedInt(inviteGenerationDraft.usageLimit, 1, 1, 1000);
         const subscriptionDays = toBoundedInt(inviteGenerationDraft.subscriptionDays, 30, 0, 3650);
+        const trafficGbRaw = String(inviteGenerationDraft.trafficLimitGb || '').trim();
+        const trafficLimitBytes = trafficGbRaw !== '' && Number.isFinite(Number(trafficGbRaw))
+            ? Math.max(0, Math.round(Number(trafficGbRaw) * 1024 * 1024 * 1024))
+            : undefined;
+        const limitIpRaw = String(inviteGenerationDraft.limitIp || '').trim();
+        const limitIp = limitIpRaw !== '' && Number.isFinite(Number(limitIpRaw))
+            ? Math.max(0, Math.trunc(Number(limitIpRaw)))
+            : undefined;
+        const expiresAtRaw = String(inviteGenerationDraft.expiresAt || '').trim();
+        const expiresAt = expiresAtRaw ? new Date(expiresAtRaw).toISOString() : undefined;
         setInviteCodeActionKey('create');
         try {
             const res = await api.post('/system/invite-codes', {
                 count,
                 usageLimit,
                 subscriptionDays,
+                groupId: inviteGenerationDraft.groupId || undefined,
+                trafficLimitBytes,
+                limitIp,
+                expiresAt,
             });
             const payload = res.data?.obj || {};
             const codes = Array.isArray(payload.codes)
@@ -1335,11 +1542,26 @@ export default function SystemSettings() {
             return;
         }
 
+        const trafficGbRaw = String(inviteGenerationDraft.trafficLimitGb || '').trim();
+        const trafficLimitBytes = trafficGbRaw !== '' && Number.isFinite(Number(trafficGbRaw))
+            ? Math.max(0, Math.round(Number(trafficGbRaw) * 1024 * 1024 * 1024))
+            : undefined;
+        const limitIpRaw = String(inviteGenerationDraft.limitIp || '').trim();
+        const limitIp = limitIpRaw !== '' && Number.isFinite(Number(limitIpRaw))
+            ? Math.max(0, Math.trunc(Number(limitIpRaw)))
+            : undefined;
+        const expiresAtRaw = String(inviteGenerationDraft.expiresAt || '').trim();
+        const expiresAt = expiresAtRaw ? new Date(expiresAtRaw).toISOString() : undefined;
+
         setInviteCodeActionKey('send-email');
         try {
             const res = await api.post('/system/invite-codes/send', {
                 email,
                 subscriptionDays,
+                groupId: inviteGenerationDraft.groupId || undefined,
+                trafficLimitBytes,
+                limitIp,
+                expiresAt,
             });
             setInviteEmailDraft((prev) => ({
                 ...prev,
@@ -1952,6 +2174,30 @@ export default function SystemSettings() {
                                     />
                                     <div className="text-xs text-muted mt-1">{t("pages.settings.ifLeftBlankSubscriptionsWillBeDistr")}</div>
                                 </div>
+                                <div className="form-group mb-0 mt-3">
+                                    <label className="form-label" htmlFor="subscription-ruleset-mirror-prefix">
+                                        {t('pages.settings.ruleSetMirrorPrefixLabel')}
+                                    </label>
+                                    <input
+                                        id="subscription-ruleset-mirror-prefix"
+                                        className="form-input font-mono"
+                                        placeholder="https://gh-proxy.com/"
+                                        value={draft.subscription.ruleSetMirrorPrefix || ''}
+                                        onChange={(e) => patchField('subscription', 'ruleSetMirrorPrefix', e.target.value)}
+                                    />
+                                    <div className="text-xs text-muted mt-1 flex flex-wrap items-center justify-between gap-2">
+                                        <span>
+                                            {t('pages.settings.ruleSetMirrorPrefixHint')}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="btn btn-ghost btn-xs"
+                                            onClick={() => navigate('/subscriptions?tab=rules')}
+                                        >
+                                            {t('pages.settings.manageRuleTemplatesBtn')}
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
                             <div className="settings-form-cluster settings-form-cluster--address">
                                 <div className="settings-form-cluster-head">
@@ -2126,6 +2372,64 @@ export default function SystemSettings() {
                                                         ...prev,
                                                         subscriptionDays: e.target.value,
                                                     }))}
+                                                />
+                                            </div>
+                                            <div className="form-group mb-0">
+                                                <label htmlFor="system-settings-invite-group" className="form-label">
+                                                    {t('pages.settings.inviteGroupLabel')}
+                                                </label>
+                                                <select
+                                                    id="system-settings-invite-group"
+                                                    className="form-select"
+                                                    value={inviteGenerationDraft.groupId}
+                                                    onChange={(e) => setInviteGenerationDraft((prev) => ({ ...prev, groupId: e.target.value }))}
+                                                >
+                                                    <option value="">{t('pages.settings.inviteGroupDefault')}</option>
+                                                    {inviteGroups.map((g: any) => (
+                                                        <option key={g.id} value={g.id}>{g.name}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div className="form-group mb-0">
+                                                <label htmlFor="system-settings-invite-traffic" className="form-label">
+                                                    {t('pages.settings.inviteTrafficCapLabel')}
+                                                </label>
+                                                <input
+                                                    id="system-settings-invite-traffic"
+                                                    className="form-input"
+                                                    type="number"
+                                                    min={0}
+                                                    step={1}
+                                                    placeholder={t('pages.settings.inviteInheritGroup')}
+                                                    value={inviteGenerationDraft.trafficLimitGb}
+                                                    onChange={(e) => setInviteGenerationDraft((prev) => ({ ...prev, trafficLimitGb: e.target.value }))}
+                                                />
+                                            </div>
+                                            <div className="form-group mb-0">
+                                                <label htmlFor="system-settings-invite-limit-ip" className="form-label">
+                                                    {t('pages.settings.inviteLimitIpLabel')}
+                                                </label>
+                                                <input
+                                                    id="system-settings-invite-limit-ip"
+                                                    className="form-input"
+                                                    type="number"
+                                                    min={0}
+                                                    step={1}
+                                                    placeholder={t('pages.settings.inviteInheritGroup')}
+                                                    value={inviteGenerationDraft.limitIp}
+                                                    onChange={(e) => setInviteGenerationDraft((prev) => ({ ...prev, limitIp: e.target.value }))}
+                                                />
+                                            </div>
+                                            <div className="form-group mb-0">
+                                                <label htmlFor="system-settings-invite-expires" className="form-label">
+                                                    {t('pages.settings.inviteExpiresAtLabel')}
+                                                </label>
+                                                <input
+                                                    id="system-settings-invite-expires"
+                                                    className="form-input"
+                                                    type="datetime-local"
+                                                    value={inviteGenerationDraft.expiresAt}
+                                                    onChange={(e) => setInviteGenerationDraft((prev) => ({ ...prev, expiresAt: e.target.value }))}
                                                 />
                                             </div>
                                             <div className="form-group mb-0 settings-form-actions">
@@ -2456,6 +2760,52 @@ export default function SystemSettings() {
                                 </div>
                             </div>
                         </div>
+
+                        <div className="settings-form-cluster">
+                            <div className="settings-form-cluster-head">
+                                <div className="settings-form-cluster-title">
+                                    {t('pages.settings.metricsTitle')}
+                                </div>
+                            </div>
+                            <div className="settings-toggle-strip">
+                                <SettingsToggleCard
+                                    compact
+                                    checked={draft.metrics.enabled}
+                                    onChange={(e) => patchField('metrics', 'enabled', e.target.checked)}
+                                    label={t('pages.settings.metricsEnableLabel')}
+                                    description={t('pages.settings.metricsEnableDesc')}
+                                />
+                            </div>
+                            <div className="settings-field-grid settings-field-grid--compact">
+                                <div className="form-group settings-field-wide">
+                                    <label htmlFor="settings-metrics-bearer-token" className="form-label">
+                                        {t('pages.settings.metricsBearerTokenLabel')}
+                                    </label>
+                                    <input
+                                        id="settings-metrics-bearer-token"
+                                        className="form-input font-mono"
+                                        type="password"
+                                        autoComplete="new-password"
+                                        value={draft.metrics.bearerToken}
+                                        onChange={(e) => patchField('metrics', 'bearerToken', e.target.value)}
+                                        placeholder={t('pages.settings.metricsBearerTokenPlaceholder')}
+                                    />
+                                </div>
+                                <div className="form-group settings-field-wide">
+                                    <label className="form-check-label" htmlFor="settings-metrics-loopback">
+                                        <input
+                                            id="settings-metrics-loopback"
+                                            type="checkbox"
+                                            checked={draft.metrics.allowLoopbackWithoutToken}
+                                            onChange={(e) => patchField('metrics', 'allowLoopbackWithoutToken', e.target.checked)}
+                                        />
+                                        <span>
+                                            {t('pages.settings.metricsAllowLoopbackLabel')}
+                                        </span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -2660,6 +3010,36 @@ export default function SystemSettings() {
                             </div>
                         </div>
                         <div className="form-group">
+                            <label className="form-label" htmlFor="telegram-allowed-user-ids">
+                                {t('pages.settings.telegramAllowedUserIdsLabel')}
+                            </label>
+                            <input
+                                id="telegram-allowed-user-ids"
+                                className="form-input font-mono"
+                                type="text"
+                                value={draft.telegram.allowedUserIds}
+                                onChange={(event) => patchField('telegram', 'allowedUserIds', event.target.value)}
+                                placeholder="123456789, 987654321"
+                            />
+                            <div className="text-xs text-muted mt-1">
+                                {t('pages.settings.telegramAllowedUserIdsHint')}
+                            </div>
+                        </div>
+                        <div className="form-group">
+                            <label className="form-label" htmlFor="telegram-bot-locale">
+                                {t('pages.settings.telegramBotLocaleLabel')}
+                            </label>
+                            <select
+                                id="telegram-bot-locale"
+                                className="form-select"
+                                value={draft.telegram.locale}
+                                onChange={(event) => patchField('telegram', 'locale', event.target.value)}
+                            >
+                                <option value="zh-CN">简体中文 (zh-CN)</option>
+                                <option value="en-US">English (en-US)</option>
+                            </select>
+                        </div>
+                        <div className="form-group">
                             <label className="form-label" htmlFor="telegram-ops-digest-interval">{t("pages.settings.opsSummaryInterval")}</label>
                             <input
                                 id="telegram-ops-digest-interval"
@@ -2802,6 +3182,8 @@ export default function SystemSettings() {
                                 >
                                     <option value="bark">{t('pages.settings.webhookChannelBark')}</option>
                                     <option value="discord">{t('pages.settings.webhookChannelDiscord')}</option>
+                                    <option value="slack">Slack Incoming Webhook</option>
+                                    <option value="dingtalk">{t('pages.settings.webhookChannelDingtalkHmac')}</option>
                                     <option value="feishu">{t('pages.settings.webhookChannelFeishu')}</option>
                                     <option value="wechat">{t('pages.settings.webhookChannelWechat')}</option>
                                     <option value="custom">{t('pages.settings.webhookChannelCustom')}</option>
@@ -2846,7 +3228,7 @@ export default function SystemSettings() {
                             )}
                         </div>
 
-                        {draft.webhook.channel === 'custom' && (
+                        {(draft.webhook.channel === 'custom' || draft.webhook.channel === 'dingtalk' || draft.webhook.channel === 'feishu') && (
                             <div className="form-group mt-2">
                                 <label className="form-label font-semibold" htmlFor="settings-webhook-secret">{t('pages.settings.webhookSecret')}</label>
                                 <div className="input-icon-wrapper">
@@ -2908,6 +3290,211 @@ export default function SystemSettings() {
                             </div>
                         </div>
                     </form>
+                </div>
+
+                {/* Multi-Destination Alert Routing, SMTP Email Alerts & Quiet Hours */}
+                <div className="card p-4 settings-panel settings-panel--wide mt-4">
+                    <SectionHeader
+                        className="mb-3"
+                        compact
+                        title={t('pages.settings.alertRoutingTitle')}
+                        subtitle={t('pages.settings.alertRoutingSubtitle')}
+                        actions={(
+                            <div className="flex items-center gap-2">
+                                {alertDeliveryStatus?.quietHoursActive && (
+                                    <span className="badge badge-warning">
+                                        {t('pages.settings.quietHoursActive')}
+                                    </span>
+                                )}
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={addAlertDestination}>
+                                    + {t('pages.settings.addAlertChannel')}
+                                </button>
+                            </div>
+                        )}
+                    />
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                        <div className="settings-form-cluster">
+                            <SettingsToggleCard
+                                compact
+                                checked={draft.alerts.emailEnabled}
+                                onChange={(e) => patchField('alerts', 'emailEnabled', e.target.checked)}
+                                label={t('pages.settings.smtpEmailAlerts')}
+                                description={t('pages.settings.smtpEmailAlertsDesc')}
+                            />
+                            <div className="form-group mt-2">
+                                <label htmlFor="settings-alerts-email-recipients" className="form-label">
+                                    {t('pages.settings.alertRecipientsLabel')}
+                                </label>
+                                <div className="flex gap-2">
+                                    <input
+                                        id="settings-alerts-email-recipients"
+                                        className="form-input font-mono text-xs"
+                                        value={draft.alerts.emailRecipients}
+                                        onChange={(e) => patchField('alerts', 'emailRecipients', e.target.value)}
+                                        placeholder="ops@example.com, admin@example.com"
+                                    />
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={testAlertEmail}
+                                        disabled={alertEmailTestLoading || !emailStatus?.configured}
+                                    >
+                                        {alertEmailTestLoading ? <span className="spinner" /> : t('pages.settings.alertTestBtn')}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="settings-form-cluster">
+                            <SettingsToggleCard
+                                compact
+                                checked={draft.alerts.quietHoursEnabled}
+                                onChange={(e) => patchField('alerts', 'quietHoursEnabled', e.target.checked)}
+                                label={t('pages.settings.quietHoursTitle')}
+                                description={t('pages.settings.quietHoursDesc')}
+                            />
+                            <div className="grid grid-cols-3 gap-2 mt-2">
+                                <div className="form-group">
+                                    <label htmlFor="settings-quiet-start" className="form-label text-xs">{t('pages.settings.quietHoursStart')}</label>
+                                    <input
+                                        id="settings-quiet-start"
+                                        type="time"
+                                        className="form-input"
+                                        value={draft.alerts.quietHoursStart}
+                                        onChange={(e) => patchField('alerts', 'quietHoursStart', e.target.value || '23:00')}
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label htmlFor="settings-quiet-end" className="form-label text-xs">{t('pages.settings.quietHoursEnd')}</label>
+                                    <input
+                                        id="settings-quiet-end"
+                                        type="time"
+                                        className="form-input"
+                                        value={draft.alerts.quietHoursEnd}
+                                        onChange={(e) => patchField('alerts', 'quietHoursEnd', e.target.value || '07:00')}
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label htmlFor="settings-quiet-tz" className="form-label text-xs">{t('pages.settings.quietHoursTimezone')}</label>
+                                    <input
+                                        id="settings-quiet-tz"
+                                        type="text"
+                                        className="form-input font-mono text-xs"
+                                        value={draft.alerts.quietHoursTimezone}
+                                        onChange={(e) => patchField('alerts', 'quietHoursTimezone', e.target.value)}
+                                        placeholder="Asia/Shanghai"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {(draft.alerts.destinations || []).length > 0 && (
+                        <div className="space-y-3">
+                            {(draft.alerts.destinations || []).map((dest: any) => {
+                                const delivery = alertDeliveryStatus?.destinations?.[dest.id];
+                                return (
+                                    <div key={dest.id} className="card p-3 settings-mini-card">
+                                        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+                                            <div className="form-group">
+                                                <label htmlFor={`alert-dest-name-${dest.id}`} className="form-label text-xs">{t('pages.settings.alertDestName')}</label>
+                                                <input
+                                                    id={`alert-dest-name-${dest.id}`}
+                                                    className="form-input"
+                                                    value={dest.name}
+                                                    onChange={(e) => updateAlertDestination(dest.id, { name: e.target.value })}
+                                                />
+                                            </div>
+                                            <div className="form-group">
+                                                <label htmlFor={`alert-dest-channel-${dest.id}`} className="form-label text-xs">{t('pages.settings.alertDestChannel')}</label>
+                                                <select
+                                                    id={`alert-dest-channel-${dest.id}`}
+                                                    className="form-select"
+                                                    value={dest.channel}
+                                                    onChange={(e) => updateAlertDestination(dest.id, { channel: e.target.value })}
+                                                >
+                                                    <option value="slack">Slack</option>
+                                                    <option value="dingtalk">{t('pages.settings.alertDestDingtalk')}</option>
+                                                    <option value="discord">Discord</option>
+                                                    <option value="feishu">{t('pages.settings.alertDestFeishu')}</option>
+                                                    <option value="wechat">{t('pages.settings.alertDestWechat')}</option>
+                                                    <option value="bark">Bark</option>
+                                                    <option value="custom">Custom</option>
+                                                </select>
+                                            </div>
+                                            <div className="form-group">
+                                                <label htmlFor={`alert-dest-sev-${dest.id}`} className="form-label text-xs">{t('pages.settings.alertDestMinSeverity')}</label>
+                                                <select
+                                                    id={`alert-dest-sev-${dest.id}`}
+                                                    className="form-select"
+                                                    value={dest.minSeverity}
+                                                    onChange={(e) => updateAlertDestination(dest.id, { minSeverity: e.target.value })}
+                                                >
+                                                    <option value="info">Info+</option>
+                                                    <option value="warning">Warning+</option>
+                                                    <option value="critical">Critical</option>
+                                                </select>
+                                            </div>
+                                            <div className="flex items-center justify-end gap-2">
+                                                {delivery?.consecutiveFailures > 0 ? (
+                                                    <span className="badge badge-danger" title={delivery.lastError}>
+                                                        {t('pages.settings.alertDestFailedCount', { count: delivery.consecutiveFailures })}
+                                                    </span>
+                                                ) : delivery?.lastSuccessAt ? (
+                                                    <span className="badge badge-success">{t('pages.settings.alertDestHealthy')}</span>
+                                                ) : null}
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-secondary btn-xs"
+                                                    onClick={() => testAlertDestination(dest)}
+                                                    disabled={alertDestTestingId === dest.id}
+                                                >
+                                                    {alertDestTestingId === dest.id ? <span className="spinner" /> : t('pages.settings.alertTestBtn')}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-ghost btn-xs"
+                                                    onClick={() => removeAlertDestination(dest.id)}
+                                                >
+                                                    {t('pages.settings.alertDestRemove')}
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2">
+                                            <div className="form-group">
+                                                <label htmlFor={`alert-dest-target-${dest.id}`} className="form-label text-xs">
+                                                    {dest.channel === 'bark' ? 'Bark Key / URL' : 'Webhook URL'}
+                                                </label>
+                                                <input
+                                                    id={`alert-dest-target-${dest.id}`}
+                                                    className="form-input font-mono text-xs"
+                                                    value={dest.channel === 'bark' ? dest.barkKey : dest.url}
+                                                    onChange={(e) => updateAlertDestination(
+                                                        dest.id,
+                                                        dest.channel === 'bark' ? { barkKey: e.target.value } : { url: e.target.value }
+                                                    )}
+                                                />
+                                            </div>
+                                            <div className="form-group">
+                                                <label htmlFor={`alert-dest-secret-${dest.id}`} className="form-label text-xs">
+                                                    {t('pages.settings.alertDestSecretOptional')}
+                                                </label>
+                                                <input
+                                                    id={`alert-dest-secret-${dest.id}`}
+                                                    type="password"
+                                                    autoComplete="new-password"
+                                                    className="form-input font-mono text-xs"
+                                                    value={dest.secret}
+                                                    onChange={(e) => updateAlertDestination(dest.id, { secret: e.target.value })}
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
                 </div>
             </div>
         </div>
@@ -3028,6 +3615,221 @@ export default function SystemSettings() {
                             ))}
                         </div>
                     ) : null}
+                </div>
+
+                <div className="card p-3 mt-3 settings-mini-card settings-detail-card">
+                    <div className="settings-backup-local-head">
+                        <div>
+                            <div className="text-sm font-medium">
+                                {t('pages.settings.scheduledBackupTitle')}
+                            </div>
+                            <div className="text-xs text-muted mt-1">
+                                {t('pages.settings.scheduledBackupDesc')}
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={runScheduledBackupNow}
+                            disabled={scheduledBackupRunning}
+                        >
+                            {scheduledBackupRunning ? <span className="spinner" /> : t('pages.settings.runScheduledBackupNow')}
+                        </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+                        <SettingsToggleCard
+                            compact
+                            checked={draft.backup.localScheduledEnabled}
+                            onChange={(e) => patchField('backup', 'localScheduledEnabled', e.target.checked)}
+                            label={t('pages.settings.dailyLocalSchedule')}
+                            description={backupStatus?.scheduler?.nextRunAt
+                                ? t('pages.settings.scheduledBackupNext', { time: formatDateTime(backupStatus.scheduler.nextRunAt, locale) })
+                                : undefined}
+                        />
+                        <div className="form-group">
+                            <label htmlFor="settings-backup-schedule-time" className="form-label text-xs">{t('pages.settings.dailyRunTime')}</label>
+                            <input
+                                id="settings-backup-schedule-time"
+                                type="time"
+                                className="form-input"
+                                value={draft.backup.localScheduleTime}
+                                onChange={(e) => patchField('backup', 'localScheduleTime', e.target.value || '03:00')}
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label htmlFor="settings-backup-local-retention" className="form-label text-xs">{t('pages.settings.localRetentionCount')}</label>
+                            <input
+                                id="settings-backup-local-retention"
+                                type="number"
+                                min={1}
+                                max={365}
+                                className="form-input"
+                                value={draft.backup.localRetentionCount}
+                                onChange={(e) => patchField('backup', 'localRetentionCount', e.target.value)}
+                            />
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+                        <SettingsToggleCard
+                            compact
+                            checked={draft.backup.offsiteEnabled}
+                            onChange={(e) => patchField('backup', 'offsiteEnabled', e.target.checked)}
+                            label={t('pages.settings.encryptedOffsiteUpload')}
+                            description={backupStatus?.offsite?.lastUploadAt
+                                ? `${backupStatus.offsite.lastProvider}: ${formatDateTime(backupStatus.offsite.lastUploadAt, locale)}`
+                                : undefined}
+                        />
+                        <div className="form-group">
+                            <label htmlFor="settings-backup-offsite-provider" className="form-label text-xs">{t('pages.settings.offsiteProvider')}</label>
+                            <select
+                                id="settings-backup-offsite-provider"
+                                className="form-select"
+                                value={draft.backup.offsiteProvider}
+                                onChange={(e) => patchField('backup', 'offsiteProvider', e.target.value)}
+                            >
+                                <option value="s3">S3 Compatible (AWS / R2 / MinIO / B2)</option>
+                                <option value="webdav">WebDAV</option>
+                            </select>
+                        </div>
+                        <div className="form-group">
+                            <label htmlFor="settings-backup-offsite-retention" className="form-label text-xs">{t('pages.settings.remoteRetentionCount')}</label>
+                            <input
+                                id="settings-backup-offsite-retention"
+                                type="number"
+                                min={1}
+                                max={365}
+                                className="form-input"
+                                value={draft.backup.offsiteRetentionCount}
+                                onChange={(e) => patchField('backup', 'offsiteRetentionCount', e.target.value)}
+                            />
+                        </div>
+                    </div>
+
+                    {draft.backup.offsiteProvider === 's3' ? (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2">
+                            <div className="form-group">
+                                <label htmlFor="settings-backup-s3-endpoint" className="form-label text-xs">S3 Endpoint URL</label>
+                                <input
+                                    id="settings-backup-s3-endpoint"
+                                    className="form-input font-mono text-xs"
+                                    placeholder="https://<account>.r2.cloudflarestorage.com"
+                                    value={draft.backup.s3Endpoint}
+                                    onChange={(e) => patchField('backup', 's3Endpoint', e.target.value)}
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="settings-backup-s3-bucket" className="form-label text-xs">Bucket</label>
+                                <input
+                                    id="settings-backup-s3-bucket"
+                                    className="form-input font-mono text-xs"
+                                    placeholder="nms-backups"
+                                    value={draft.backup.s3Bucket}
+                                    onChange={(e) => patchField('backup', 's3Bucket', e.target.value)}
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="settings-backup-s3-region" className="form-label text-xs">Region / Prefix</label>
+                                <div className="flex gap-2">
+                                    <input
+                                        id="settings-backup-s3-region"
+                                        className="form-input font-mono text-xs"
+                                        placeholder="auto"
+                                        value={draft.backup.s3Region}
+                                        onChange={(e) => patchField('backup', 's3Region', e.target.value)}
+                                    />
+                                    <input
+                                        aria-label="S3 Prefix"
+                                        className="form-input font-mono text-xs"
+                                        placeholder="nms-backups/"
+                                        value={draft.backup.s3Prefix}
+                                        onChange={(e) => patchField('backup', 's3Prefix', e.target.value)}
+                                    />
+                                </div>
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="settings-backup-s3-ak" className="form-label text-xs">Access Key ID</label>
+                                <input
+                                    id="settings-backup-s3-ak"
+                                    type="password"
+                                    autoComplete="new-password"
+                                    className="form-input font-mono text-xs"
+                                    value={draft.backup.s3AccessKeyId}
+                                    onChange={(e) => patchField('backup', 's3AccessKeyId', e.target.value)}
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="settings-backup-s3-sk" className="form-label text-xs">Secret Access Key</label>
+                                <input
+                                    id="settings-backup-s3-sk"
+                                    type="password"
+                                    autoComplete="new-password"
+                                    className="form-input font-mono text-xs"
+                                    value={draft.backup.s3SecretAccessKey}
+                                    onChange={(e) => patchField('backup', 's3SecretAccessKey', e.target.value)}
+                                />
+                            </div>
+                            <div className="form-group flex items-end gap-2">
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={testOffsiteBackup} disabled={offsiteTestLoading}>
+                                    {offsiteTestLoading ? <span className="spinner" /> : t('pages.settings.testS3Btn')}
+                                </button>
+                                <button type="button" className="btn btn-primary btn-sm" onClick={uploadBackupOffsiteNow} disabled={offsiteUploadLoading}>
+                                    {offsiteUploadLoading ? <span className="spinner" /> : t('pages.settings.uploadNowBtn')}
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2">
+                            <div className="form-group">
+                                <label htmlFor="settings-backup-dav-url" className="form-label text-xs">WebDAV URL</label>
+                                <input
+                                    id="settings-backup-dav-url"
+                                    className="form-input font-mono text-xs"
+                                    placeholder="https://dav.example.com/remote.php/dav/files/user"
+                                    value={draft.backup.webdavUrl}
+                                    onChange={(e) => patchField('backup', 'webdavUrl', e.target.value)}
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="settings-backup-dav-user" className="form-label text-xs">Username</label>
+                                <input
+                                    id="settings-backup-dav-user"
+                                    className="form-input font-mono text-xs"
+                                    value={draft.backup.webdavUsername}
+                                    onChange={(e) => patchField('backup', 'webdavUsername', e.target.value)}
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="settings-backup-dav-pass" className="form-label text-xs">Password / App Token</label>
+                                <input
+                                    id="settings-backup-dav-pass"
+                                    type="password"
+                                    autoComplete="new-password"
+                                    className="form-input font-mono text-xs"
+                                    value={draft.backup.webdavPassword}
+                                    onChange={(e) => patchField('backup', 'webdavPassword', e.target.value)}
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="settings-backup-dav-prefix" className="form-label text-xs">Remote Directory Prefix</label>
+                                <input
+                                    id="settings-backup-dav-prefix"
+                                    className="form-input font-mono text-xs"
+                                    placeholder="nms-backups/"
+                                    value={draft.backup.webdavPrefix}
+                                    onChange={(e) => patchField('backup', 'webdavPrefix', e.target.value)}
+                                />
+                            </div>
+                            <div className="form-group flex items-end gap-2">
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={testOffsiteBackup} disabled={offsiteTestLoading}>
+                                    {offsiteTestLoading ? <span className="spinner" /> : t('pages.settings.testWebdavBtn')}
+                                </button>
+                                <button type="button" className="btn btn-primary btn-sm" onClick={uploadBackupOffsiteNow} disabled={offsiteUploadLoading}>
+                                    {offsiteUploadLoading ? <span className="spinner" /> : t('pages.settings.uploadNowBtn')}
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </div>
 
                 <div className="card p-3 mt-3 settings-mini-card settings-detail-card settings-backup-local-panel">
@@ -3756,7 +4558,7 @@ export default function SystemSettings() {
                 saving={saving}
             />
             <ModalShell isOpen={noticeModalOpen} onClose={() => setNoticeModalOpen(false)}>
-                <div className="modal modal-wide settings-notice-modal" onClick={(event) => event.stopPropagation()}>
+                <div className="modal modal-wide settings-notice-modal">
                     <div className="modal-header">
                         <h3 className="modal-title">{t("pages.settings.sendUserNoticeModalTitle")}</h3>
                         <button type="button" className="modal-close" onClick={() => setNoticeModalOpen(false)} aria-label={t("pages.settings.closeBtn")} title={t("pages.settings.closeBtn")}>
@@ -3903,7 +4705,7 @@ export default function SystemSettings() {
                 onClose={() => setNoticeTaskId(null)}
             />
             <ModalShell isOpen={backupRestoreModalOpen} onClose={() => setBackupRestoreModalOpen(false)}>
-                <div className="modal settings-restore-modal" onClick={(event) => event.stopPropagation()}>
+                <div className="modal settings-restore-modal">
                     <div className="modal-header">
                         <h3 className="modal-title">{t("pages.settings.restoreSystemBackupTitle")}</h3>
                         <button type="button" className="modal-close" onClick={() => setBackupRestoreModalOpen(false)} aria-label={t("pages.settings.closeBtn")} title={t("pages.settings.closeBtn")}>

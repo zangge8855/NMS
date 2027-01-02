@@ -13,12 +13,37 @@
  * sends panelApiCompat down the v3 path.
  */
 import crypto from 'crypto';
+import httpModule from 'http';
+import httpsModule from 'https';
 import axios, { AxiosError, AxiosHeaders } from 'axios';
 import type { AxiosInstance, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import FormData from 'form-data';
+import config from '../config.js';
 import { PANEL_TYPE_SUI } from './panelType.js';
 import { SUI_CLIENT_PROTOCOLS } from './clientProtocols.js';
 import { mergeCookieHeader } from './panelClient.js';
+import { createSsrfSafeLookup } from './ssrfProtection.js';
+
+const suiSafeLookup = createSsrfSafeLookup({
+    label: 's-ui panel server',
+    allowPrivate: () => config.servers?.allowPrivateServerUrl === true,
+});
+
+const defaultSuiHttpAgent = new httpModule.Agent({
+    keepAlive: true,
+    maxSockets: 50,
+    maxFreeSockets: 10,
+    timeout: 60000,
+    lookup: suiSafeLookup as any,
+});
+
+const defaultSuiHttpsAgent = new httpsModule.Agent({
+    keepAlive: true,
+    maxSockets: 50,
+    maxFreeSockets: 10,
+    timeout: 60000,
+    lookup: suiSafeLookup as any,
+});
 import {
     decodeX25519Key,
     encodeRealityKey,
@@ -306,8 +331,8 @@ export function createSuiTransport(server: any, options: SuiTransportOptions = {
     const http = options.httpClient || axios.create({
         baseURL: buildSuiBaseUrl(server),
         timeout: options.timeout ?? 30000,
-        httpAgent: options.httpAgent,
-        httpsAgent: options.httpsAgent,
+        httpAgent: options.httpAgent ?? defaultSuiHttpAgent,
+        httpsAgent: options.httpsAgent ?? defaultSuiHttpsAgent,
         maxRedirects: 0,
         validateStatus: () => true,
     });

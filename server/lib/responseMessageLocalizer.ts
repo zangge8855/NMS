@@ -28,6 +28,7 @@ const EXACT_MESSAGES: Record<string, string> = {
     // store/inviteCodeStore.ts
     '生成邀请码失败，请重试': 'Failed to generate an invite code; please try again',
     '邀请码无效': 'Invalid invite code',
+    '邀请码已过期': 'The invite code has expired',
     '邀请码已失效': 'The invite code has expired',
     '邀请码不存在': 'Invite code not found',
     // store/userGroupStore.ts
